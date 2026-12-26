@@ -1,0 +1,100 @@
+package internal
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/syumai/go-ruby/internal/internal/wasm2go"
+	"github.com/syumai/go-ruby/internal/internal/wasm2go/base"
+)
+
+type Reactor struct {
+	m      *Module
+	wasi   *base.WasiStubs
+	handle uint64
+}
+type Config = base.WASIConfig
+
+func (r *Reactor) Release() {
+	if r.m != nil {
+		wasm2go.ReleaseMemory(r.m.g)
+	}
+	if r.wasi != nil {
+		r.wasi.CloseAll()
+	}
+	*r = Reactor{}
+}
+
+func (r *Reactor) call(ctx context.Context, fn func() (string, error)) (result string, err error) {
+	if err = ctx.Err(); err != nil {
+		return
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("Ruby guest trap: %v", p)
+		}
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+	}()
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { r.m.g.Interrupt(); close(done) })
+	defer func() {
+		if !stop() {
+			<-done
+		}
+	}()
+	return fn()
+}
+
+func (r *Reactor) Open(ctx context.Context, cfg Config) error {
+	r.wasi = base.NewWASI(cfg)
+	r.m = &Module{g: wasm2go.NewWithWASI(r.wasi)}
+	wasm2go.SetMaxMemory(r.m.g, 256<<20)
+	_, err := r.call(ctx, func() (string, error) {
+		wasm2go.Initialize(r.m.g)
+		wasm2go.WasmInit(r.m.g)
+		resp, err := r.m.invoke(0, 2, nil, wasm2go.Inv_0_2)
+		if err != nil {
+			return "", err
+		}
+		if err = pbExtractError(resp); err != nil {
+			return "", err
+		}
+		r.handle = readScalarAtField(resp, 1, (*pbReader).readUint64)
+		if r.handle == 0 {
+			return "", errors.New("Ruby startup failed")
+		}
+		return "", nil
+	})
+	return err
+}
+
+func (r *Reactor) Eval(ctx context.Context, code, file string, script bool) (string, error) {
+	return r.call(ctx, func() (string, error) {
+		req := pbAppendUint64(nil, 1, r.handle)
+		req = pbAppendString(req, 2, code)
+		req = pbAppendString(req, 3, file)
+		if script {
+			req = pbAppendUint64(req, 4, 1)
+		}
+		return frame(r.m.invoke(0, 1, req, wasm2go.Inv_0_1))
+	})
+}
+
+func (r *Reactor) Close(ctx context.Context) (string, error) {
+	return r.call(ctx, func() (string, error) {
+		return frame(r.m.invoke(0, 0, pbAppendUint64(nil, 1, r.handle), wasm2go.Inv_0_0))
+	})
+}
+
+func frame(resp []byte, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	if err = pbExtractError(resp); err != nil {
+		return "", err
+	}
+	return readScalarAtField(resp, 1, (*pbReader).readString), nil
+}

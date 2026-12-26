@@ -1,0 +1,92 @@
+package ruby_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	ruby "github.com/syumai/go-ruby"
+)
+
+func session(t *testing.T) *ruby.Session {
+	t.Helper()
+	s, err := ruby.NewSession(t.Context(), ruby.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close(context.Background()) })
+	return s
+}
+
+func TestSession(t *testing.T) {
+	s, other := session(t), session(t)
+	ctx := t.Context()
+	r, err := s.Eval(ctx, `x = 40; puts "こんにちは"; warn "err"; x`)
+	if err != nil || r.Value != "40" || r.Stdout != "こんにちは\n" || r.Stderr != "err\n" {
+		t.Fatal(r, err)
+	}
+	for _, code := range []string{"if", `raise "oops"`} {
+		r, err = s.Eval(ctx, code)
+		if err != nil || r.Exception == "" || r.Stdout != "" || r.Stderr != "" {
+			t.Fatal(r, err)
+		}
+	}
+	r, err = other.Eval(ctx, "defined?(x)")
+	if err != nil || r.Value != "nil" {
+		t.Fatal(r, err)
+	}
+	r, err = s.Eval(ctx, `GC.start; require 'json'; JSON.parse(JSON.generate([x,2])).sum`)
+	if err != nil || r.Value != "42" {
+		t.Fatal(r, err)
+	}
+	r, err = s.Eval(ctx, `at_exit {puts "done"}; exit 7`)
+	if err != nil || !r.Exited || r.Status != 7 {
+		t.Fatal(r, err)
+	}
+	r, err = s.Close(ctx)
+	if err != nil || r.Stdout != "done\n" {
+		t.Fatal(r, err)
+	}
+	if _, err = s.Eval(ctx, "1"); !errors.Is(err, ruby.ErrClosed) {
+		t.Fatal(err)
+	}
+}
+
+func TestRun(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `puts [ARGV.first,ENV["A"],STDIN.gets.chomp].join(":"); o=Object.new; def o.inspect; raise; end; o`, ruby.Config{Args: []string{"#{1}"}, Stdin: strings.NewReader("hello\n"), Env: []string{"A=JP"}})
+	if err != nil || r.Status != 0 || r.Stdout != "#{1}:JP:hello\n" {
+		t.Fatal(r, err)
+	}
+}
+
+func TestConcurrentEval(t *testing.T) {
+	s := session(t)
+	var group sync.WaitGroup
+	for range 8 {
+		group.Go(func() {
+			r, err := s.Eval(t.Context(), "x ||= 0; x += 1")
+			if err != nil || r.Exception != "" {
+				t.Error(r, err)
+			}
+		})
+	}
+	group.Wait()
+	if r, err := s.Eval(t.Context(), "x"); err != nil || r.Value != "8" {
+		t.Fatal(r, err)
+	}
+}
+
+func TestDeadline(t *testing.T) {
+	s := session(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := s.Eval(ctx, "loop {}"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if _, err := s.Eval(t.Context(), "1"); !errors.Is(err, ruby.ErrClosed) {
+		t.Fatal(err)
+	}
+}
