@@ -169,3 +169,21 @@ The design follows [go-perl](https://github.com/goccy/go-perl) and
 
 See [CRuby 4.1.0](https://cache.ruby-lang.org/pub/ruby/4.1/ruby-4.1.0.tar.xz),
 [licenses](licenses), [Wasmify](LICENSE.wasmify) and [wasm2go](LICENSE.wasm2go).
+
+## Build an application-specific gruby
+
+Prepare the sibling ruby-wasm SDK with `make -C ../ruby-wasm wasm`. For a
+trusted application with a checksummed Gemfile.lock, run from go-ruby:
+
+```sh
+make gruby
+bin/gruby ext build -sdk ../ruby-wasm -lock /path/to/Gemfile.lock -output /tmp/ruby-app
+bash bundle.sh /tmp/ruby-app/current
+/tmp/ruby-app/current/go-ruby/bin/gruby -e 'p GRUBY_NATIVE_GEMS'
+```
+
+The SDK executes host-side extconf.rb scripts, builds supported C extensions
+for WASI and generates Go sources. The helper builds a separate Go module.
+Use a Go module replace directive pointing at that directory to embed the
+same VM. Supply the application's Ruby files and Bundler repository separately.
+See the ruby-wasm README for recipe coverage and required checksums.

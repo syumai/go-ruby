@@ -37,7 +37,7 @@ func run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 	version := flags.Bool("v", false, "show the embedded Ruby version")
 	flags.Usage = func() {
 		fmt.Fprintln(diagnostics, "Usage: gruby [-i] [-e code | script.rb | -] [args...]")
-		fmt.Fprintln(diagnostics, "       gruby ext build [-sdk ../ruby-wasm]")
+		fmt.Fprintln(diagnostics, "       gruby ext build [-sdk ../ruby-wasm] [-lock Gemfile.lock -output DIR]")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
