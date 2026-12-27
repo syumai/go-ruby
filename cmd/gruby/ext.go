@@ -15,15 +15,21 @@ func buildExtensions(ctx context.Context, args []string, out, diagnostics io.Wri
 	fs := flag.NewFlagSet("gruby ext build", flag.ContinueOnError)
 	fs.SetOutput(diagnostics)
 	sdk := fs.String("sdk", "../ruby-wasm", "prepared ruby-wasm checkout containing extensions.lock")
-	lock := fs.String("lock", "", "trusted, checksummed application Gemfile.lock")
+	lock := fs.String("lock", "", "trusted application Gemfile.lock")
 	output := fs.String("output", "", "isolated build directory for -lock")
+	plan := fs.Bool("plan", false, "write extensions.lock without executing gem build scripts")
+	resolve := fs.Bool("resolve", false, "look up missing source hashes on RubyGems with -plan")
+	pins := fs.String("pins", "", "reviewed extensions.lock for missing source hashes")
+	wasmOnly := fs.Bool("wasm-only", false, "skip Go source generation")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
 		}
 		return 2
 	}
-	if fs.NArg() != 0 || (*lock == "") != (*output == "") {
+	if fs.NArg() != 0 || (*lock == "") != (*output == "") ||
+		(*lock == "" && (*plan || *resolve || *pins != "" || *wasmOnly)) ||
+		(*resolve && !*plan) || (*wasmOnly && *plan) {
 		fs.Usage()
 		return 2
 	}
@@ -42,6 +48,23 @@ func buildExtensions(ctx context.Context, args []string, out, diagnostics io.Wri
 				return 1
 			}
 			args = []string{"bundle.py", src, dst}
+			if *plan {
+				args = append(args, "--plan")
+			}
+			if *resolve {
+				args = append(args, "--resolve")
+			}
+			if *wasmOnly {
+				args = append(args, "--wasm-only")
+			}
+			if *pins != "" {
+				path, err := filepath.Abs(*pins)
+				if err != nil {
+					fmt.Fprintln(diagnostics, err)
+					return 1
+				}
+				args = append(args, "--pins", path)
+			}
 		}
 		cmd := exec.CommandContext(ctx, "python3", args...)
 		cmd.Dir = dir
@@ -52,6 +75,13 @@ func buildExtensions(ctx context.Context, args []string, out, diagnostics io.Wri
 	if err != nil {
 		fmt.Fprintln(diagnostics, "gruby ext build:", err)
 		return 1
+	}
+	if *plan {
+		return 0
+	}
+	if *wasmOnly {
+		fmt.Fprintln(out, "Generated locked reactor in", filepath.Join(*output, "current"))
+		return 0
 	}
 	if *lock != "" {
 		fmt.Fprintln(out, "Generated locked reactor and Go sources in", filepath.Join(*output, "current"))

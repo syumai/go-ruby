@@ -187,3 +187,24 @@ for WASI and generates Go sources. The helper builds a separate Go module.
 Use a Go module replace directive pointing at that directory to embed the
 same VM. Supply the application's Ruby files and Bundler repository separately.
 See the ruby-wasm README for recipe coverage and required checksums.
+
+### Older lockfiles and platform packages
+
+For a Gemfile.lock without CHECKSUMS, or with checksums only for binary
+packages, create a separate list of source pins. Run the following from
+go-ruby, using a dedicated output directory.
+
+```sh
+bin/gruby ext build -lock /path/to/Gemfile.lock -output /tmp/ruby-app -plan -resolve
+cat /tmp/ruby-app/extensions.lock
+# After reviewing the source versions and SHA-256 digests
+bin/gruby ext build -lock /path/to/Gemfile.lock -output /tmp/ruby-app -pins /tmp/ruby-app/extensions.lock
+bash bundle.sh /tmp/ruby-app/current
+```
+
+The planning step does not run gem build scripts. It queries RubyGems.org for
+missing source hashes when explicitly given `-resolve`. Commit reviewed pins
+alongside the project to reuse them without a metadata lookup. Builds verify
+downloaded archives against these pins and reject conflicts with the lockfile.
+Use `-wasm-only` to test a reactor before generating the Go module. The next
+full build must omit this flag before running bundle.sh.
