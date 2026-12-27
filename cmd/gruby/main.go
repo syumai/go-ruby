@@ -28,6 +28,7 @@ func run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 	flags := flag.NewFlagSet("gruby", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
 	root := flags.String("root", "", "copy a directory into the guest filesystem")
+	dataDir := flags.String("data-dir", "", "mount an existing writable host directory at /data")
 	var paths []string
 	flags.Func("I", "guest library path (repeatable)", func(path string) error { paths = append(paths, path); return nil })
 	var expr []string
@@ -74,7 +75,7 @@ func run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 			code = string(data)
 		}
 	}
-	cfg := ruby.Config{Args: args, LoadPaths: paths}
+	cfg := ruby.Config{DataDir: *dataDir, Args: args, LoadPaths: paths}
 	if *root != "" {
 		dir, err := os.OpenRoot(*root)
 		if err != nil {

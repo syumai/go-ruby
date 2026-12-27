@@ -70,9 +70,24 @@ externally for untrusted workloads. Captured output buffers are unbounded.
 
 Config accepts Args, Env (KEY=VALUE entries), Stdin, FS and LoadPaths.
 The VM has a private writable in-memory filesystem. FS is a snapshot copied
-at startup with symlinks skipped. Guest writes are discarded on shutdown.
+at startup with symlinks skipped. Writes to this snapshot are discarded on shutdown.
 Choose a small dedicated app directory and exclude credentials. No host
 directory is mounted by default.
+
+## Persistent storage
+
+Set `ruby.Config{DataDir: "/path/to/store"}` or supply `-data-dir` to
+give a trusted guest read and write access to one existing directory at
+`/data`. The path must be unused in the application snapshot. Use a
+dedicated directory outside the application tree and a single writer for
+SQLite. Host files in the mount can be changed or deleted immediately.
+Other guest paths remain private. The host filesystem root is rejected.
+
+```sh
+store=$(mktemp -d)
+bin/gruby -data-dir "$store" -e 'File.write("/data/message", "hello")'
+bin/gruby -data-dir "$store" -e 'puts File.read("/data/message")'
+```
 
 ## Hosting applications
 
@@ -80,7 +95,7 @@ Use `bin/gruby -root ./app -I /lib -e 'load "/main.rb"'` to run a multi-file
 program. For HTTP, use [rack.New](rack/rack.go) with an fs.FS containing the
 application, the Ruby sources of Rack 3 and its gems. Put their lib directories
 on Config.LoadPaths. The [examples](https://github.com/syumai/go-ruby-examples)
-include independent Rack, Roda and Sinatra applications and upstream tests.
+include independent Rails, Rack, Roda and Sinatra applications and upstream tests.
 
 The handler serializes requests in one persistent VM and shares application
 state. Instantiate separate handlers for separate tenants. A canceled evaluation
@@ -105,7 +120,8 @@ additional controls outside the interpreter.
 The [Rails example](https://github.com/syumai/go-ruby-examples/tree/main/rails)
 uses Rails 8.1.4.1, Action View, encrypted cookies and Active Record.
 SQLite3 and MessagePack are compiled into the guest. The database lives
-in the session's filesystem. Closing the session discards writes.
+in the session's filesystem by default. Use the example's `-data-dir` option
+to keep the SQLite database across restarts.
 
 Following gperl's SDK approach, build extensions in a prepared
 [ruby-wasm checkout](https://github.com/syumai/ruby-wasm) with

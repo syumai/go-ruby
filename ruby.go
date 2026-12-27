@@ -19,7 +19,9 @@ var ErrClosed = errors.New("Ruby session closed")
 
 type Config struct {
 	// FS is copied into a private writable filesystem. Symlinks are skipped.
-	FS        fs.FS
+	FS fs.FS
+	// DataDir optionally exposes an existing writable host directory at /data.
+	DataDir   string
 	LoadPaths []string
 	Stdin     io.Reader
 	Env       []string
@@ -46,6 +48,12 @@ func NewSession(ctx context.Context, cfg Config) (*Session, error) {
 	if err := s.vm.Mount(cfg.FS); err != nil {
 		s.vm.Release()
 		return nil, err
+	}
+	if cfg.DataDir != "" {
+		if err := s.vm.MountData(cfg.DataDir); err != nil {
+			s.vm.Release()
+			return nil, fmt.Errorf("mount /data: %w", err)
+		}
 	}
 	err := s.vm.Open(ctx, internal.Config{Stdin: cfg.Stdin, Stdout: &s.out, Stderr: &s.err, Env: cfg.Env})
 	if err != nil {
