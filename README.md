@@ -106,6 +106,22 @@ See the [five benchmark configurations](bench/README.md) and
 [measurements](bench/results/results.md). Run `make bench-compare` and
 `make bench` to repeat them.
 
+Median milliseconds on an Apple M2 Pro with CRuby 4.1.0. The Node column
+uses WASI. The metered column uses the sandbox-workers adapter on Node.
+The Go column uses the default gruby compiler flags.
+
+| Workload | Native | Node | Metered | Go |
+| --- | ---: | ---: | ---: | ---: |
+| Launch through first result | 8.28 | 180.56 | 182.40 | 188.29 |
+| Warm evaluation of 6 * 7 | 0.095 | 0.258 | 0.270 | 0.475 |
+| Compare 200 semantic versions | 0.326 | 1.597 | 2.138 | 2.924 |
+| Sum 10,000 squares | 0.382 | 1.949 | 4.094 | 2.420 |
+
+The harness verifies matching results across all five configurations.
+Timings include pipe I/O and host scheduling. See the
+[framework results](https://github.com/syumai/go-ruby-examples/blob/main/results/http.txt)
+for warm Rack requests.
+
 ## Development
 
 Run `make test`. The Makefile disables compiler optimization only for the largest

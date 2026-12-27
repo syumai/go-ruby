@@ -26,3 +26,17 @@ func BenchmarkEval(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkSum(b *testing.B) {
+	s, err := ruby.NewSession(b.Context(), ruby.Config{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close(b.Context())
+	for b.Loop() {
+		r, err := s.Eval(b.Context(), "(1..10000).reduce(0){|a,i|a+i*i}")
+		if err != nil || r.Value != "333383335000" {
+			b.Fatal(r, err)
+		}
+	}
+}
