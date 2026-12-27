@@ -9,6 +9,14 @@ class IO
     class << reader
       undef_method :size, :length, :seek, :rewind
     end
+    reader.define_singleton_method(:writer_closed?) { writer.closed? }
+    reader.define_singleton_method(:read_nonblock) do |length, buffer = nil, exception: true|
+      if !writer.closed? && eof? && length > 0
+        raise IO::EAGAINWaitReadable if exception
+        next :wait_readable
+      end
+      super(length, buffer, exception: exception)
+    end
     reader.define_singleton_method(:read) do |*args|
       raise Errno::EAGAIN if !writer.closed? && eof? && args.first != 0
       super(*args)

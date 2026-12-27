@@ -15,6 +15,7 @@ module OpenSSL
   end
   module Digest
     def self.new(name)
+      name = name.to_s.upcase.delete("-")
       raise OpenSSLError unless %w[SHA1 SHA256 SHA384 SHA512].include?(name)
       const_get(name, false).new
     end
@@ -36,6 +37,7 @@ module OpenSSL
       name = (hash.is_a?(String) ? hash : (hash.is_a?(Class) ? hash : hash.class).name).split('::').last.upcase
       OpenSSL.dispatch(name, key, '', data)
     end
+    def self.base64digest(*) = [digest(*)].pack("m0")
     def self.hexdigest(*) = digest(*).unpack1('H*')
   end
   class Cipher
@@ -65,7 +67,7 @@ module OpenSSL
       raise CipherError unless n == @size
     end
     def random_iv
-      @iv = Random.urandom(@size)
+      @iv = ::Random.urandom(@size)
     end
     def auth_tag(n = 16)
       raise CipherError unless n == 16 && @auth_tag && !@decrypt
@@ -108,6 +110,34 @@ module OpenSSL
     end
     class EC
       def initialize(*) = raise(PKeyError, 'EC is unavailable')
+    end
+  end
+end
+
+module OpenSSL
+  module Random
+    def self.random_bytes(length)
+      raise ArgumentError, "negative length" if length < 0
+      ::Random.urandom(length) or raise OpenSSLError, "random source unavailable"
+    end
+  end
+
+  def self.fixed_length_secure_compare(left, right)
+    raise ArgumentError, "inputs must be of equal length" unless left.bytesize == right.bytesize
+    dispatch("compare", left, "", right) == "\x01"
+  end
+
+  def self.secure_compare(left, right)
+    left.bytesize == right.bytesize && fixed_length_secure_compare(left, right)
+  end
+
+  module KDF
+    def self.hkdf(key, salt:, info:, length:, hash:)
+      name = (hash.is_a?(String) ? hash : hash.class.name.split('::').last).upcase.delete("-")
+      OpenSSL.dispatch("hkdf-#{name}", key, salt, info, length: length)
+    end
+    def self.pbkdf2_hmac(password, salt:, iterations:, length:, hash:)
+      PKCS5.pbkdf2_hmac(password, salt, iterations, length, hash)
     end
   end
 end

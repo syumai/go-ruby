@@ -48,7 +48,11 @@ var library = sync.OnceValues(func() (map[string][]byte, error) {
 		if err != nil {
 			return err
 		}
-		libs["usr/local/lib/ruby/4.1.0/"+name[len("compat/"):]] = data
+		path := "usr/local/lib/ruby/4.1.0/" + name[len("compat/"):]
+		if name == "compat/bcrypt.rb" && libs[path] != nil {
+			return nil // The locked build supplies the gem and bcrypt_ext.
+		}
+		libs[path] = data
 		return nil
 	})
 	if err != nil {

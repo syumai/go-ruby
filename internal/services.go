@@ -95,14 +95,26 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	}
 	defer src.Close()
 	var q struct {
-		Op, HTML   string
-		Attributes []string
+		Op, HTML, Format, Selector, Mode, Driver, SQL, Action string
+		Secret, Hash                                          string
+		Cost                                                  int
+		ID                                                    int
+		Args                                                  []any
+		Attributes                                            []string
 	}
-	if err = json.NewDecoder(io.LimitReader(src, 16<<20)).Decode(&q); err != nil {
+	dec := json.NewDecoder(io.LimitReader(src, 16<<20))
+	dec.UseNumber()
+	if err = dec.Decode(&q); err != nil {
 		return nil, os.ErrInvalid
 	}
 	var text string
 	switch q.Op {
+	case "sql":
+		return f.respond(name, flags, f.db.run(q.Driver, q.ID, q.Action, q.SQL, q.Args))
+	case "dom":
+		return f.respond(name, flags, domQuery(q.HTML, q.Format, q.Mode, q.Selector))
+	case "password":
+		return f.respond(name, flags, password(q.Action, q.Secret, q.Hash, q.Cost))
 	case "sanitize":
 		text = railsHTML(q.HTML, q.Attributes)
 	case "strip":
@@ -120,7 +132,10 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	default:
 		return nil, os.ErrInvalid
 	}
-	data, err := json.Marshal(map[string]string{"text": text})
+	return f.respond(name, flags, map[string]string{"text": text})
+}
+func (f *guestFS) respond(name string, flags int, reply any) (base.File, error) {
+	data, err := json.Marshal(reply)
 	if err != nil {
 		return nil, err
 	}

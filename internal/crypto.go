@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/sha1"
@@ -23,10 +24,12 @@ import (
 type guestFS struct {
 	base.FS
 	transport *base.MemFS
+	db        dbState
 }
 
 func (f *guestFS) Close() error {
 
+	f.db.release()
 	f.transport.Close()
 	return f.FS.Close()
 }
@@ -54,7 +57,9 @@ func (f *guestFS) OpenFile(name string, flags int, perm os.FileMode) (base.File,
 			return nil, os.ErrInvalid
 		}
 		var reply []byte
-		if req.Op == "gcm-seal" || req.Op == "gcm-open" {
+		if req.Op == "compare" {
+			reply = []byte{byte(subtle.ConstantTimeCompare(req.Key, req.Data))}
+		} else if req.Op == "gcm-seal" || req.Op == "gcm-open" {
 			if len(req.Key) != 32 || len(req.IV) != 12 {
 				return nil, os.ErrInvalid
 			}
@@ -107,11 +112,19 @@ func (f *guestFS) OpenFile(name string, flags int, perm os.FileMode) (base.File,
 				reply = reply[:len(reply)-n]
 			}
 		} else {
-			hf := map[string]func() hash.Hash{"SHA1": sha1.New, "SHA256": sha256.New, "SHA384": sha512.New384, "SHA512": sha512.New}[strings.TrimPrefix(req.Op, "pbkdf2-")]
+			hf := map[string]func() hash.Hash{"SHA1": sha1.New, "SHA256": sha256.New, "SHA384": sha512.New384, "SHA512": sha512.New}[strings.TrimPrefix(strings.TrimPrefix(req.Op, "pbkdf2-"), "hkdf-")]
 			if hf == nil {
 				return nil, os.ErrInvalid
 			}
-			if strings.HasPrefix(req.Op, "pbkdf2-") {
+			if strings.HasPrefix(req.Op, "hkdf-") {
+				if req.Length < 1 || req.Length > 255*hf().Size() {
+					return nil, os.ErrInvalid
+				}
+				reply, err = hkdf.Key(hf, req.Key, req.IV, string(req.Data), req.Length)
+				if err != nil {
+					return nil, os.ErrInvalid
+				}
+			} else if strings.HasPrefix(req.Op, "pbkdf2-") {
 				if req.Iterations < 1 || req.Iterations > 1000000 || req.Length < 1 || req.Length > 128 {
 					return nil, os.ErrInvalid
 				}

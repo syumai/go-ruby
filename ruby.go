@@ -4,6 +4,7 @@ package ruby
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,9 @@ var ErrClosed = errors.New("Ruby session closed")
 type Config struct {
 	// FS is copied into a private writable filesystem. Symlinks are skipped.
 	FS fs.FS
+	// Databases grants trusted Ruby code full SQL access to these pools.
+	// Supported keys are "pg" and "mysql2". The caller owns the pools.
+	Databases map[string]*sql.DB
 	// DataDir optionally exposes an existing writable host directory at /data.
 	DataDir   string
 	LoadPaths []string
@@ -49,6 +53,7 @@ func NewSession(ctx context.Context, cfg Config) (*Session, error) {
 		s.vm.Release()
 		return nil, err
 	}
+	s.vm.SetDatabases(cfg.Databases)
 	if cfg.DataDir != "" {
 		if err := s.vm.MountData(cfg.DataDir); err != nil {
 			s.vm.Release()

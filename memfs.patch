@@ -1,8 +1,11 @@
-diff --git a/internal/internal/wasm2go/base/base.go b/internal/internal/wasm2go/base/base.go
-index 50e23f9..4904512 100644
 --- a/internal/internal/wasm2go/base/base.go
 +++ b/internal/internal/wasm2go/base/base.go
-@@ -1866,0 +1867,36 @@ func memSplit(name string) []string {
+@@ -1862,10 +1862,53 @@
+ 		return nil
+ 	}
+ 	return strings.Split(name[1:], "/")
++}
++
 +// resolveLinks follows existing pathname components, including a final
 +// dangling link for O_CREATE. memSplit clamps parent references at the root.
 +func (fsys *MemFS) resolveLinks(name string, follow bool) (string, error) {
@@ -37,9 +40,10 @@ index 50e23f9..4904512 100644
 +		}
 +	}
 +	return "", syscall.ELOOP
-+}
-+
-@@ -1868,0 +1905,7 @@ func (fsys *MemFS) lookup(name string) (*memNode, error) {
+ }
+ 
+ // lookup resolves name to a node. Caller holds fsys.mu.
+ func (fsys *MemFS) lookup(name string) (*memNode, error) {
 +	return fsys.lookupFollow(name, true)
 +}
 +func (fsys *MemFS) lookupFollow(name string, follow bool) (*memNode, error) {
@@ -47,12 +51,24 @@ index 50e23f9..4904512 100644
 +	if err != nil {
 +		return nil, err
 +	}
-@@ -1890,0 +1934,4 @@ func (fsys *MemFS) lookupParent(name string) (*memNode, string, error) {
+ 	n := fsys.root
+ 	if n.unlinked {
+ 		return nil, fs.ErrNotExist
+@@ -1888,6 +1931,10 @@
+ 
+ // lookupParent resolves the parent dir of name. Caller holds fsys.mu.
+ func (fsys *MemFS) lookupParent(name string) (*memNode, string, error) {
 +	name, err := fsys.resolveLinks(name, false)
 +	if err != nil {
 +		return nil, "", err
 +	}
-@@ -1914,0 +1962,17 @@ func (fsys *MemFS) OpenFile(name string, flag int, perm os.FileMode) (File, erro
+ 	parts := memSplit(name)
+ 	if len(parts) == 0 {
+ 		return nil, "", fs.ErrInvalid
+@@ -1912,6 +1959,23 @@
+ func (fsys *MemFS) OpenFile(name string, flag int, perm os.FileMode) (File, error) {
+ 	fsys.mu.Lock()
+ 	defer fsys.mu.Unlock()
 +	if flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0 {
 +		if _, err := fsys.lookupFollow(name, false); err == nil {
 +			return nil, fs.ErrExist
@@ -70,7 +86,13 @@ index 50e23f9..4904512 100644
 +		}
 +		name = resolved
 +	}
-@@ -2098 +2162,9 @@ func (fsys *MemFS) Stat(name string) (os.FileInfo, error) {
+ 	node, err := fsys.lookup(name)
+ 	if err != nil {
+ 		switch {
+@@ -2095,13 +2159,45 @@
+ 	return n.info(), nil
+ }
+ 
 -func (fsys *MemFS) Lstat(name string) (os.FileInfo, error) { return fsys.Stat(name) }
 +func (fsys *MemFS) Lstat(name string) (os.FileInfo, error) {
 +	fsys.mu.Lock()
@@ -81,7 +103,7 @@ index 50e23f9..4904512 100644
 +	}
 +	return n.info(), nil
 +}
-@@ -2100,3 +2172,18 @@ func (fsys *MemFS) Lstat(name string) (os.FileInfo, error) { return fsys.Stat(na
+ 
 -// memfs has no symlinks/hardlinks.
 -func (fsys *MemFS) Symlink(_, _ string) error { return fs.ErrPermission }
 -func (fsys *MemFS) Link(_, _ string) error    { return fs.ErrPermission }
@@ -103,7 +125,7 @@ index 50e23f9..4904512 100644
 +	return nil
 +}
 +func (fsys *MemFS) Link(_, _ string) error { return fs.ErrPermission }
-@@ -2104 +2191,10 @@ func (fsys *MemFS) Readlink(name string) (string, error) {
+ func (fsys *MemFS) Readlink(name string) (string, error) {
 -	return "", &fs.PathError{Op: "readlink", Path: name, Err: fs.ErrInvalid}
 +	fsys.mu.Lock()
 +	defer fsys.mu.Unlock()
@@ -115,6 +137,15 @@ index 50e23f9..4904512 100644
 +		return "", fs.ErrInvalid
 +	}
 +	return string(node.data), nil
-@@ -2185 +2281 @@ func (n *memNode) info() memFileInfo {
+ }
+ 
+ // memModeBits are the mode bits Chmod sets of a MemFS file: the
+@@ -2182,7 +2278,7 @@
+ }
+ 
+ func (n *memNode) info() memFileInfo {
 -	fi := memFileInfo{ino: n.ino, name: n.name, size: int64(len(n.data)), mode: n.mode & memModeBits, modTime: n.modTime, unlinked: n.unlinked}
 +	fi := memFileInfo{ino: n.ino, name: n.name, size: int64(len(n.data)), mode: n.mode & (memModeBits | os.ModeSymlink), modTime: n.modTime, unlinked: n.unlinked}
+ 	if n.dir {
+ 		fi.size = 0
+ 		fi.mode |= os.ModeDir
