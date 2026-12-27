@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"strings"
 	"sync"
 
 	"github.com/syumai/go-ruby/internal/internal/wasm2go/base"
@@ -14,7 +15,7 @@ import (
 //go:embed stdlib.zip
 var archive []byte
 
-//go:embed compat/*.rb
+//go:embed compat
 var compat embed.FS
 
 var library = sync.OnceValues(func() (map[string][]byte, error) {
@@ -28,18 +29,25 @@ var library = sync.OnceValues(func() (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		libs["usr/local/lib/ruby/4.1.0/"+f.Name] = data
+		if strings.HasPrefix(f.Name, "specifications/") {
+			libs["usr/local/lib/ruby/gems/4.1.0/"+f.Name] = data
+		} else {
+			libs["usr/local/lib/ruby/4.1.0/"+f.Name] = data
+		}
 	}
-	entries, err := compat.ReadDir("compat")
+	err = fs.WalkDir(compat, "compat", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := compat.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		libs["usr/local/lib/ruby/4.1.0/"+name[len("compat/"):]] = data
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	for _, entry := range entries {
-		data, err := compat.ReadFile("compat/" + entry.Name())
-		if err != nil {
-			return nil, err
-		}
-		libs["usr/local/lib/ruby/4.1.0/"+entry.Name()] = data
 	}
 	return libs, nil
 })

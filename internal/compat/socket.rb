@@ -9,3 +9,5 @@ class Socket < BasicSocket
   AF_INET6 = 10
 end
 class SocketError < StandardError; end
+class UNIXSocket < BasicSocket; end
+class UNIXServer < UNIXSocket; end

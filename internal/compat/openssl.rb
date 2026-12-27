@@ -1,12 +1,13 @@
 # Limited Rack/Roda compatibility using Go crypto. No TLS or certificate API.
 require 'json'
 require 'digest'
+require 'digest/md5'
 require 'digest/sha1'
 require 'digest/sha2'
 module OpenSSL
   class OpenSSLError < StandardError; end
-  def self.dispatch(op,key,iv,data,aad='')
-    req = {op: op, aad: [aad].pack('m0'), key: [key].pack('m0'), iv: [iv].pack('m0'), data: [data].pack('m0')}
+  def self.dispatch(op,key,iv,data,aad='', iterations: 0, length: 0)
+    req = {op: op, iterations: iterations, length: length, aad: [aad].pack('m0'), key: [key].pack('m0'), iv: [iv].pack('m0'), data: [data].pack('m0')}
     File.binwrite('/.crypto-in', JSON.generate(req))
     File.binread('/.crypto-out')
   ensure
@@ -17,10 +18,18 @@ module OpenSSL
       raise OpenSSLError unless %w[SHA1 SHA256 SHA384 SHA512].include?(name)
       const_get(name, false).new
     end
+    MD5 = ::Digest::MD5
     SHA1 = ::Digest::SHA1
     SHA256 = ::Digest::SHA256
     SHA384 = ::Digest::SHA384
     SHA512 = ::Digest::SHA512
+    [MD5,SHA1,SHA256,SHA384,SHA512].each { |klass| klass.include(self) }
+  end
+  module PKCS5
+    def self.pbkdf2_hmac(password, salt, iterations, length, digest)
+      name = (digest.is_a?(String) ? digest : digest.class.name.split('::').last).upcase
+      OpenSSL.dispatch("pbkdf2-#{name}", password, salt, '', iterations: iterations, length: length)
+    end
   end
   module HMAC
     def self.digest(hash, key, data)
@@ -33,7 +42,7 @@ module OpenSSL
     class CipherError < OpenSSLError; end
     def initialize(name)
       @mode = name.downcase
-      raise CipherError, 'unsupported cipher' unless %w[aes-256-ctr aes-256-gcm].include?(@mode)
+      raise CipherError, 'unsupported cipher' unless %w[aes-256-ctr aes-256-cbc aes-256-gcm].include?(@mode)
       @size = @mode == 'aes-256-gcm' ? 12 : 16
       encrypt
     end
@@ -49,6 +58,9 @@ module OpenSSL
       self
     end
     attr_writer :key, :iv, :auth_data, :auth_tag
+    def key_len = 32
+    def iv_len = @size
+    def authenticated? = @mode == 'aes-256-gcm'
     def iv_len=(n)
       raise CipherError unless n == @size
     end
@@ -63,6 +75,9 @@ module OpenSSL
       raise CipherError unless @key&.bytesize == 32 && @iv&.bytesize == @size
       iv, @iv = @iv, nil
       return OpenSSL.dispatch(@mode, @key, iv, bytes) if @mode == 'aes-256-ctr'
+      if @mode == 'aes-256-cbc'
+        return OpenSSL.dispatch(@decrypt ? 'cbc-decrypt' : 'cbc-encrypt', @key, iv, bytes)
+      end
       if @decrypt
         raise CipherError unless @auth_tag&.bytesize == 16
         OpenSSL.dispatch('gcm-open', @key, iv, bytes.b + @auth_tag.b, @auth_data)

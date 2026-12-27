@@ -80,3 +80,27 @@ end
 		t.Fatal(r, err)
 	}
 }
+
+func TestLinkedGems(t *testing.T) {
+	for range 2 {
+		r, err := ruby.Run(t.Context(), `
+require "rubygems"
+gem "sqlite3", ">= 2.1"
+require "sqlite3"
+gem "msgpack", ">= 1.7"
+require "msgpack"
+db = SQLite3::Database.new("/tmp/items.sqlite3")
+db.execute("CREATE TABLE items (name text)")
+db.execute("INSERT INTO items VALUES (?)", ["紅茶"])
+db.close
+db = SQLite3::Database.new("/tmp/items.sqlite3")
+rows = db.execute("SELECT name FROM items")
+raise unless MessagePack.unpack(rows.to_msgpack) == [["紅茶"]]
+db.close
+puts "ok"
+`, ruby.Config{})
+		if err != nil || r.Status != 0 || r.Stdout != "ok\n" {
+			t.Fatal(r, err)
+		}
+	}
+}
