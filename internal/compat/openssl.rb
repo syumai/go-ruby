@@ -5,14 +5,18 @@ require 'digest/sha1'
 require 'digest/sha2'
 module OpenSSL
   class OpenSSLError < StandardError; end
-  def self.dispatch(op,key,iv,data)
-    req = {op: op, key: [key].pack('m0'), iv: [iv].pack('m0'), data: [data].pack('m0')}
+  def self.dispatch(op,key,iv,data,aad='')
+    req = {op: op, aad: [aad].pack('m0'), key: [key].pack('m0'), iv: [iv].pack('m0'), data: [data].pack('m0')}
     File.binwrite('/.crypto-in', JSON.generate(req))
     File.binread('/.crypto-out')
   ensure
     File.binwrite('/.crypto-in','')
   end
   module Digest
+    def self.new(name)
+      raise OpenSSLError unless %w[SHA1 SHA256 SHA384 SHA512].include?(name)
+      const_get(name, false).new
+    end
     SHA1 = ::Digest::SHA1
     SHA256 = ::Digest::SHA256
     SHA384 = ::Digest::SHA384
@@ -28,22 +32,47 @@ module OpenSSL
   class Cipher
     class CipherError < OpenSSLError; end
     def initialize(name)
-      raise CipherError, 'unsupported cipher' unless name.downcase == 'aes-256-ctr'
+      @mode = name.downcase
+      raise CipherError, 'unsupported cipher' unless %w[aes-256-ctr aes-256-gcm].include?(@mode)
+      @size = @mode == 'aes-256-gcm' ? 12 : 16
+      encrypt
     end
     def encrypt
-      @key = @iv = nil
+      @key = @iv = @auth_tag = nil
+      @auth_data = ''.b
+      @decrypt = false
       self
     end
-    alias decrypt encrypt
-    attr_writer :key, :iv
+    def decrypt
+      encrypt
+      @decrypt = true
+      self
+    end
+    attr_writer :key, :iv, :auth_data, :auth_tag
+    def iv_len=(n)
+      raise CipherError unless n == @size
+    end
     def random_iv
-      @iv = Random.urandom(16)
+      @iv = Random.urandom(@size)
+    end
+    def auth_tag(n = 16)
+      raise CipherError unless n == 16 && @auth_tag && !@decrypt
+      @auth_tag
     end
     def update(bytes)
-      raise CipherError, 'expected a fresh key and IV' unless @key&.bytesize == 32 && @iv&.bytesize == 16
-      result = OpenSSL.dispatch('aes-256-ctr',@key,@iv,bytes)
-      @iv = nil
-      result
+      raise CipherError unless @key&.bytesize == 32 && @iv&.bytesize == @size
+      iv, @iv = @iv, nil
+      return OpenSSL.dispatch(@mode, @key, iv, bytes) if @mode == 'aes-256-ctr'
+      if @decrypt
+        raise CipherError unless @auth_tag&.bytesize == 16
+        OpenSSL.dispatch('gcm-open', @key, iv, bytes.b + @auth_tag.b, @auth_data)
+      else
+        data = OpenSSL.dispatch('gcm-seal', @key, iv, bytes, @auth_data)
+        @auth_tag = data.slice!(-16, 16)
+        data
+      end
+    rescue SystemCallError
+      raise CipherError, 'cipher operation failed'
     end
     def final = ''.b
   end

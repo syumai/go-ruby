@@ -2,7 +2,7 @@
 
 Run `make bench-compare` from go-ruby with ruby-wasm checked out beside
 it. Requires Go 1.25+, Python 3.9+, Node 22+, npm, curl, shasum, tar and
-the CRuby native build prerequisites. The script builds CRuby 3.4.9 without
+the CRuby native build prerequisites. The script builds CRuby 4.1.0 without
 JIT from a verified tarball or uses the executable in NATIVE_RUBY. It checks
 the sibling reactor hash and each interpreter's RUBY_VERSION. Run `make bench`
 separately for Go heap allocation counts. Guest linear memory and RSS are

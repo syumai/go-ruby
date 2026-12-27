@@ -48,3 +48,35 @@ func TestLibraries(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthenticatedSession(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+require 'openssl'
+key = Random.urandom(32)
+c = OpenSSL::Cipher.new('aes-256-gcm')
+c.encrypt
+c.key = key
+iv = c.random_iv
+c.auth_data = 'session'
+data = c.update('42') + c.final
+tag = c.auth_tag(16)
+read = lambda do |purpose|
+  c.decrypt
+  c.key = key
+  c.iv = iv
+  c.auth_tag = tag
+  c.auth_data = purpose
+  c.update(data) + c.final
+end
+raise unless read.call('session') == '42'
+begin
+  read.call('other')
+  raise 'unexpected success'
+rescue OpenSSL::Cipher::CipherError
+  puts 'ok'
+end
+`, ruby.Config{})
+	if err != nil || r.Status != 0 || r.Stdout != "ok\n" {
+		t.Fatal(r, err)
+	}
+}

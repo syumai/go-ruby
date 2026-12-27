@@ -36,14 +36,34 @@ func (f *guestFS) OpenFile(name string, flags int, perm os.FileMode) (base.File,
 		}
 		defer src.Close()
 		var req struct {
-			Op            string
-			Key, IV, Data []byte
+			Op                 string
+			Key, IV, Data, AAD []byte
 		}
 		if json.NewDecoder(io.LimitReader(src, 16<<20)).Decode(&req) != nil {
 			return nil, os.ErrInvalid
 		}
 		var reply []byte
-		if req.Op == "aes-256-ctr" {
+		if req.Op == "gcm-seal" || req.Op == "gcm-open" {
+			if len(req.Key) != 32 || len(req.IV) != 12 {
+				return nil, os.ErrInvalid
+			}
+			block, err := aes.NewCipher(req.Key)
+			if err != nil {
+				return nil, err
+			}
+			aead, err := cipher.NewGCM(block)
+			if err != nil {
+				return nil, err
+			}
+			if req.Op == "gcm-seal" {
+				reply = aead.Seal(nil, req.IV, req.Data, req.AAD)
+			} else {
+				reply, err = aead.Open(nil, req.IV, req.Data, req.AAD)
+				if err != nil {
+					return nil, os.ErrInvalid
+				}
+			}
+		} else if req.Op == "aes-256-ctr" {
 			if len(req.Key) != 32 || len(req.IV) != aes.BlockSize {
 				return nil, os.ErrInvalid
 			}

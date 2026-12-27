@@ -1,6 +1,6 @@
 # go-ruby
 
-Embed CRuby 3.4.9 in Go or run it with gruby. The generated interpreter
+Embed CRuby 4.1.0 in Go or run it with gruby. The generated interpreter
 is included in this repository. Building it requires Go 1.25 or newer.
 The executable runs without cgo, an installed Ruby, or an external Wasm
 runtime.
@@ -95,7 +95,7 @@ Supply vendored pure Ruby dependencies. Dynamic extensions, native threads,
 external databases, sockets and subprocesses are unavailable. IO.pipe uses
 in-memory single-threaded streams. Timeout uses cooperative line tracing.
 Use Go deadlines as an outer limit. The OpenSSL compatibility layer uses
-Go crypto for SHA-family HMAC and single-update AES-256-CTR. It does not
+Go crypto for SHA-family HMAC and single-update AES-256-CTR or AES-256-GCM. It does not
 provide TLS, certificates, RSA or EC keys. This is experimental hosting
 for trusted applications. Resource isolation for hostile inputs needs
 additional controls outside the interpreter.
@@ -119,5 +119,5 @@ backend and interrupt checks. `ruby.sha256` identifies the source reactor.
 The design follows [go-perl](https://github.com/goccy/go-perl) and
 [perl-wasm](https://github.com/goccy/perl-wasm).
 
-See [CRuby 3.4.9](https://cache.ruby-lang.org/pub/ruby/3.4/ruby-3.4.9.tar.xz),
+See [CRuby 4.1.0](https://cache.ruby-lang.org/pub/ruby/4.1/ruby-4.1.0.tar.xz),
 [licenses](licenses), [Wasmify](LICENSE.wasmify) and [wasm2go](LICENSE.wasm2go).

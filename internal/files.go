@@ -28,7 +28,7 @@ var library = sync.OnceValues(func() (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		libs["usr/local/lib/ruby/3.4.0/"+f.Name] = data
+		libs["usr/local/lib/ruby/4.1.0/"+f.Name] = data
 	}
 	entries, err := compat.ReadDir("compat")
 	if err != nil {
@@ -39,7 +39,7 @@ var library = sync.OnceValues(func() (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		libs["usr/local/lib/ruby/3.4.0/"+entry.Name()] = data
+		libs["usr/local/lib/ruby/4.1.0/"+entry.Name()] = data
 	}
 	return libs, nil
 })

@@ -5,191 +5,167 @@ import (
 	_ "unsafe"
 )
 
-//go:linkname Fn1198 github.com/syumai/go-ruby/internal/internal/wasm2go/p75.Fn1198
-func Fn1198(*base.Module, int32) int32
+//go:linkname Fn6591 github.com/syumai/go-ruby/internal/internal/wasm2go/p80.Fn6591
+func Fn6591(*base.Module, int32, int32) int32
 
-//go:linkname Fn1316 github.com/syumai/go-ruby/internal/internal/wasm2go/p67.Fn1316
-func Fn1316(*base.Module, int32, int32)
+//go:linkname Fn7452 github.com/syumai/go-ruby/internal/internal/wasm2go/p95.Fn7452
+func Fn7452(*base.Module, int32, int32, int32) int32
 
-//go:linkname Fn1400 github.com/syumai/go-ruby/internal/internal/wasm2go/p91.Fn1400
-func Fn1400(*base.Module, int32, int32) int32
+//go:linkname Fn7487 github.com/syumai/go-ruby/internal/internal/wasm2go/p81.Fn7487
+func Fn7487(*base.Module, int32, int32, int32) int32
 
-//go:linkname Fn1600 github.com/syumai/go-ruby/internal/internal/wasm2go/p37.Fn1600
-func Fn1600(*base.Module, int32, int32) int32
+//go:linkname Fn7491 github.com/syumai/go-ruby/internal/internal/wasm2go/p58.Fn7491
+func Fn7491(*base.Module, int32, int32, int32, int32, int32) int32
 
-//go:linkname Fn1944 github.com/syumai/go-ruby/internal/internal/wasm2go/p58.Fn1944
-func Fn1944(*base.Module, int32) int32
+//go:linkname Fn7497 github.com/syumai/go-ruby/internal/internal/wasm2go/p96.Fn7497
+func Fn7497(*base.Module, int32, int32, int32, int32, int32)
 
-//go:linkname Fn1951 github.com/syumai/go-ruby/internal/internal/wasm2go/p94.Fn1951
-func Fn1951(*base.Module, int32) int32
+//go:linkname Fn7501 github.com/syumai/go-ruby/internal/internal/wasm2go/p92.Fn7501
+func Fn7501(*base.Module, int32, int32, int32, int32, int32, int32)
 
-//go:linkname Fn1987 github.com/syumai/go-ruby/internal/internal/wasm2go/p79.Fn1987
-func Fn1987(*base.Module) int32
+//go:linkname Fn7502 github.com/syumai/go-ruby/internal/internal/wasm2go/p91.Fn7502
+func Fn7502(*base.Module, int32, int32, int32, int32, int32, int32, int32)
 
-//go:linkname Fn2311 github.com/syumai/go-ruby/internal/internal/wasm2go/p98.Fn2311
-func Fn2311(*base.Module, int32, int32, int32)
+//go:linkname Fn7507 github.com/syumai/go-ruby/internal/internal/wasm2go/p55.Fn7507
+func Fn7507(*base.Module, int32, int32, int32) int32
 
-//go:linkname Fn2330 github.com/syumai/go-ruby/internal/internal/wasm2go/p67.Fn2330
-func Fn2330(*base.Module, int32, int32)
+//go:linkname Fn7522 github.com/syumai/go-ruby/internal/internal/wasm2go/p99.Fn7522
+func Fn7522(*base.Module, int32, int32, int32)
 
-//go:linkname Fn2333 github.com/syumai/go-ruby/internal/internal/wasm2go/p65.Fn2333
-func Fn2333(*base.Module, int32, int32, int32, int32)
+//go:linkname Fn7526 github.com/syumai/go-ruby/internal/internal/wasm2go/p98.Fn7526
+func Fn7526(*base.Module, int32, int32, int32)
 
-//go:linkname Fn2338 github.com/syumai/go-ruby/internal/internal/wasm2go/p85.Fn2338
-func Fn2338(*base.Module, int32, int32) int32
+//go:linkname Fn7527 github.com/syumai/go-ruby/internal/internal/wasm2go/p97.Fn7527
+func Fn7527(*base.Module, int32, int32, int32)
 
-//go:linkname Fn2406 github.com/syumai/go-ruby/internal/internal/wasm2go/p98.Fn2406
-func Fn2406(*base.Module, int32, int32) int32
+//go:linkname Fn7529 github.com/syumai/go-ruby/internal/internal/wasm2go/p112.Fn7529
+func Fn7529(*base.Module, int32, int32, int32) int32
 
-//go:linkname Fn2408 github.com/syumai/go-ruby/internal/internal/wasm2go/p101.Fn2408
-func Fn2408(*base.Module, int32, int32)
+//go:linkname Fn7634 github.com/syumai/go-ruby/internal/internal/wasm2go/p74.Fn7634
+func Fn7634(*base.Module, int32, int32, int32, int32, int32)
 
-//go:linkname Fn2434 github.com/syumai/go-ruby/internal/internal/wasm2go/p102.Fn2434
-func Fn2434(*base.Module, int32)
+//go:linkname Fn7641 github.com/syumai/go-ruby/internal/internal/wasm2go/p10.Fn7641
+func Fn7641(*base.Module, int32)
 
-//go:linkname Fn2656 github.com/syumai/go-ruby/internal/internal/wasm2go/p74.Fn2656
-func Fn2656(*base.Module)
+//go:linkname Fn7649 github.com/syumai/go-ruby/internal/internal/wasm2go/p96.Fn7649
+func Fn7649(*base.Module, int32, int32, int32, int32) int32
 
-//go:linkname Fn2658 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.Fn2658
-func Fn2658(*base.Module, int32) int32
+//go:linkname Fn7676 github.com/syumai/go-ruby/internal/internal/wasm2go/p6.Fn7676
+func Fn7676(*base.Module, int32, int32, int32, int32, int32, int32)
 
-//go:linkname Fn2659 github.com/syumai/go-ruby/internal/internal/wasm2go/p98.Fn2659
-func Fn2659(*base.Module, int32, int32, int32) int32
+//go:linkname Fn7689 github.com/syumai/go-ruby/internal/internal/wasm2go/p72.Fn7689
+func Fn7689(*base.Module, int32, int32, int32, int32) int32
 
-//go:linkname Fn2662 github.com/syumai/go-ruby/internal/internal/wasm2go/p98.Fn2662
-func Fn2662(*base.Module, int32, int32, int32, int32) int32
+//go:linkname Fn7694 github.com/syumai/go-ruby/internal/internal/wasm2go/p50.Fn7694
+func Fn7694(*base.Module, int32, int32, int32, int32, int32) int32
 
-//go:linkname Fn2670 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.Fn2670
-func Fn2670(*base.Module, int32) int32
+//go:linkname Fn7707 github.com/syumai/go-ruby/internal/internal/wasm2go/p32.Fn7707
+func Fn7707(*base.Module, int32, int32, int32, int32, int32, int32) int32
 
-//go:linkname Fn2731 github.com/syumai/go-ruby/internal/internal/wasm2go/p97.Fn2731
-func Fn2731(*base.Module, int32) int32
+//go:linkname Fn7708 github.com/syumai/go-ruby/internal/internal/wasm2go/p44.Fn7708
+func Fn7708(*base.Module, int32, int32) int32
 
-//go:linkname Fn2766 github.com/syumai/go-ruby/internal/internal/wasm2go/p89.Fn2766
-func Fn2766(*base.Module, int32, int32) int32
+//go:linkname Fn7728 github.com/syumai/go-ruby/internal/internal/wasm2go/p70.Fn7728
+func Fn7728(*base.Module, int32, int32, int32, int32, int32, int32)
 
-//go:linkname Fn2807 github.com/syumai/go-ruby/internal/internal/wasm2go/p88.Fn2807
-func Fn2807(*base.Module, int32) int32
+//go:linkname Fn7729 github.com/syumai/go-ruby/internal/internal/wasm2go/p30.Fn7729
+func Fn7729(*base.Module, int32, int32, int32, int32) int32
 
-//go:linkname Fn3881 github.com/syumai/go-ruby/internal/internal/wasm2go/p71.Fn3881
-func Fn3881(*base.Module, int32) int32
+//go:linkname Fn7730 github.com/syumai/go-ruby/internal/internal/wasm2go/p90.Fn7730
+func Fn7730(*base.Module, int32, int32, int32)
 
-//go:linkname Fn4032 github.com/syumai/go-ruby/internal/internal/wasm2go/p102.Fn4032
-func Fn4032(*base.Module, int32) int32
+//go:linkname Fn7731 github.com/syumai/go-ruby/internal/internal/wasm2go/p68.Fn7731
+func Fn7731(*base.Module, int32, int32, int32, int32) int32
 
-//go:linkname Fn4048 github.com/syumai/go-ruby/internal/internal/wasm2go/p93.Fn4048
-func Fn4048(*base.Module, int32) int32
+//go:linkname Fn7732 github.com/syumai/go-ruby/internal/internal/wasm2go/p51.Fn7732
+func Fn7732(*base.Module, int32, int32, int32) int32
 
-//go:linkname Fn4071 github.com/syumai/go-ruby/internal/internal/wasm2go/p86.Fn4071
-func Fn4071(*base.Module, int32, int32, int32, int32) int32
+//go:linkname Fn7733 github.com/syumai/go-ruby/internal/internal/wasm2go/p67.Fn7733
+func Fn7733(*base.Module, int32, int32, int32, int32, int32, int32)
 
-//go:linkname Fn4073 github.com/syumai/go-ruby/internal/internal/wasm2go/p83.Fn4073
-func Fn4073(*base.Module, int32, int32, int32, int32) int32
+//go:linkname Fn7735 github.com/syumai/go-ruby/internal/internal/wasm2go/p77.Fn7735
+func Fn7735(*base.Module, int32, int32, int32, int32, int32, int32) int32
 
-//go:linkname Fn4078 github.com/syumai/go-ruby/internal/internal/wasm2go/p61.Fn4078
-func Fn4078(*base.Module, int32, int32, int32) int32
+//go:linkname Fn7736 github.com/syumai/go-ruby/internal/internal/wasm2go/p102.Fn7736
+func Fn7736(*base.Module, int32, int32)
 
-//go:linkname Fn5158 github.com/syumai/go-ruby/internal/internal/wasm2go/p19.Fn5158
-func Fn5158(*base.Module, int32, int32, int32) int32
+//go:linkname Fn7737 github.com/syumai/go-ruby/internal/internal/wasm2go/p76.Fn7737
+func Fn7737(*base.Module, int32, int32, int32, int32, int32, int32) int32
 
-//go:linkname Fn5159 github.com/syumai/go-ruby/internal/internal/wasm2go/p93.Fn5159
-func Fn5159(*base.Module, int32, int32, int32) int32
+//go:linkname Fn7738 github.com/syumai/go-ruby/internal/internal/wasm2go/p80.Fn7738
+func Fn7738(*base.Module, int32, int32, int32, int32) int32
 
-//go:linkname Fn5164 github.com/syumai/go-ruby/internal/internal/wasm2go/p21.Fn5164
-func Fn5164(*base.Module, int32, int32, int32) int32
+//go:linkname Fn7739 github.com/syumai/go-ruby/internal/internal/wasm2go/p80.Fn7739
+func Fn7739(*base.Module, int32, int32, int32, int32) int32
 
-//go:linkname Fn5182 github.com/syumai/go-ruby/internal/internal/wasm2go/p72.Fn5182
-func Fn5182(*base.Module, int32, int32, int32) int32
+//go:linkname Fn7740 github.com/syumai/go-ruby/internal/internal/wasm2go/p70.Fn7740
+func Fn7740(*base.Module, int32, int32, int32, int32, int32) int32
 
-//go:linkname Fn5185 github.com/syumai/go-ruby/internal/internal/wasm2go/p63.Fn5185
-func Fn5185(*base.Module, int32, int32, int32) int32
+//go:linkname Fn7741 github.com/syumai/go-ruby/internal/internal/wasm2go/p68.Fn7741
+func Fn7741(*base.Module, int32, int32, int32) int32
 
-//go:linkname Fn5218 github.com/syumai/go-ruby/internal/internal/wasm2go/p62.Fn5218
-func Fn5218(*base.Module, int32, int32) int32
+//go:linkname Fn7742 github.com/syumai/go-ruby/internal/internal/wasm2go/p80.Fn7742
+func Fn7742(*base.Module, int32, int32, int32, int32) int32
 
-//go:linkname Fn5219 github.com/syumai/go-ruby/internal/internal/wasm2go/p88.Fn5219
-func Fn5219(*base.Module, int32, int32, int32) int32
+//go:linkname Fn7743 github.com/syumai/go-ruby/internal/internal/wasm2go/p43.Fn7743
+func Fn7743(*base.Module, int32, int32, int32, int32, int32) int32
 
-//go:linkname Fn5234 github.com/syumai/go-ruby/internal/internal/wasm2go/p95.Fn5234
-func Fn5234(*base.Module, int32) int32
+//go:linkname Fn7744 github.com/syumai/go-ruby/internal/internal/wasm2go/p71.Fn7744
+func Fn7744(*base.Module, int32, int32, int32) int32
 
-//go:linkname Fn5236 github.com/syumai/go-ruby/internal/internal/wasm2go/p64.Fn5236
-func Fn5236(*base.Module, int32, int32, int32, int32) int32
+//go:linkname Fn7745 github.com/syumai/go-ruby/internal/internal/wasm2go/p56.Fn7745
+func Fn7745(*base.Module, int32, int32, int32) int32
 
-//go:linkname Fn5239 github.com/syumai/go-ruby/internal/internal/wasm2go/p100.Fn5239
-func Fn5239(*base.Module, int32, int32, int32) int32
+//go:linkname Fn7746 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.Fn7746
+func Fn7746(*base.Module, int32, int32, int32)
 
-//go:linkname Fn5249 github.com/syumai/go-ruby/internal/internal/wasm2go/p61.Fn5249
-func Fn5249(*base.Module, int32, int32, int32, int32, int32) int32
+//go:linkname Fn7747 github.com/syumai/go-ruby/internal/internal/wasm2go/p96.Fn7747
+func Fn7747(*base.Module, int32, int32, int32)
 
-//go:linkname Fn5250 github.com/syumai/go-ruby/internal/internal/wasm2go/p75.Fn5250
-func Fn5250(*base.Module, int32, int32) int32
+//go:linkname Fn7748 github.com/syumai/go-ruby/internal/internal/wasm2go/p66.Fn7748
+func Fn7748(*base.Module, int32, int32, int32, int32, int32) int32
 
-//go:linkname Fn5253 github.com/syumai/go-ruby/internal/internal/wasm2go/p63.Fn5253
-func Fn5253(*base.Module, int32, int32)
+//go:linkname Fn7749 github.com/syumai/go-ruby/internal/internal/wasm2go/p70.Fn7749
+func Fn7749(*base.Module, int32, int32, int32, int32) int32
 
-//go:linkname Fn5258 github.com/syumai/go-ruby/internal/internal/wasm2go/p97.Fn5258
-func Fn5258(*base.Module, int32, int32, int32) int32
+//go:linkname Fn7750 github.com/syumai/go-ruby/internal/internal/wasm2go/p59.Fn7750
+func Fn7750(*base.Module, int32, int32, int32, int32, int32)
 
-//go:linkname Fn5292 github.com/syumai/go-ruby/internal/internal/wasm2go/p68.Fn5292
-func Fn5292(*base.Module, int32, int32)
+//go:linkname Fn7751 github.com/syumai/go-ruby/internal/internal/wasm2go/p71.Fn7751
+func Fn7751(*base.Module, int32, int32, int32, int32, int32, int32) int32
 
-//go:linkname Fn5298 github.com/syumai/go-ruby/internal/internal/wasm2go/p68.Fn5298
-func Fn5298(*base.Module, int32, int32) int32
+//go:linkname Fn7752 github.com/syumai/go-ruby/internal/internal/wasm2go/p54.Fn7752
+func Fn7752(*base.Module, int32, int32, int32)
 
-//go:linkname Fn5318 github.com/syumai/go-ruby/internal/internal/wasm2go/p67.Fn5318
-func Fn5318(*base.Module, int32, int32) int32
+//go:linkname Fn7753 github.com/syumai/go-ruby/internal/internal/wasm2go/p90.Fn7753
+func Fn7753(*base.Module, int32, int32, int32, int32) int32
 
-//go:linkname Fn5573 github.com/syumai/go-ruby/internal/internal/wasm2go/p91.Fn5573
-func Fn5573(*base.Module, int32, int32) int32
+//go:linkname Fn7754 github.com/syumai/go-ruby/internal/internal/wasm2go/p90.Fn7754
+func Fn7754(*base.Module, int32, int32, int32, int32) int32
 
-//go:linkname Fn5582 github.com/syumai/go-ruby/internal/internal/wasm2go/p101.Fn5582
-func Fn5582(*base.Module, int32, int32) int32
+//go:linkname Fn7755 github.com/syumai/go-ruby/internal/internal/wasm2go/p99.Fn7755
+func Fn7755(*base.Module, int32, int32, int32)
 
-//go:linkname Fn5587 github.com/syumai/go-ruby/internal/internal/wasm2go/p101.Fn5587
-func Fn5587(*base.Module, int32) int32
+//go:linkname Fn7756 github.com/syumai/go-ruby/internal/internal/wasm2go/p98.Fn7756
+func Fn7756(*base.Module, int32, int32, int32)
 
-//go:linkname Fn5615 github.com/syumai/go-ruby/internal/internal/wasm2go/p80.Fn5615
-func Fn5615(*base.Module, int32, int32, int32)
+//go:linkname Fn7861 github.com/syumai/go-ruby/internal/internal/wasm2go/p116.Fn7861
+func Fn7861(*base.Module, int32, int32)
 
-//go:linkname Fn5665 github.com/syumai/go-ruby/internal/internal/wasm2go/p67.Fn5665
-func Fn5665(*base.Module, int32, int32) int32
+//go:linkname Fn8019 github.com/syumai/go-ruby/internal/internal/wasm2go/p119.Fn8019
+func Fn8019(*base.Module, int32, int32, int32, int32)
 
-//go:linkname Fn5666 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.Fn5666
-func Fn5666(*base.Module) int32
+//go:linkname Fn8023 github.com/syumai/go-ruby/internal/internal/wasm2go/p104.Fn8023
+func Fn8023(*base.Module, int64, int32) int32
 
-//go:linkname Fn5773 github.com/syumai/go-ruby/internal/internal/wasm2go/p71.Fn5773
-func Fn5773(*base.Module) int32
+//go:linkname Fn8024 github.com/syumai/go-ruby/internal/internal/wasm2go/p121.Fn8024
+func Fn8024(*base.Module, int32, int32, int32, int32)
 
-//go:linkname Fn5795 github.com/syumai/go-ruby/internal/internal/wasm2go/p93.Fn5795
-func Fn5795(*base.Module, int32) int32
+//go:linkname Fn8026 github.com/syumai/go-ruby/internal/internal/wasm2go/p92.Fn8026
+func Fn8026(*base.Module, int32) int64
 
-//go:linkname Fn5809 github.com/syumai/go-ruby/internal/internal/wasm2go/p64.Fn5809
-func Fn5809(*base.Module, int32, int32) int32
+//go:linkname Fn8087 github.com/syumai/go-ruby/internal/internal/wasm2go/p117.Fn8087
+func Fn8087(*base.Module, int32, int32, int32) int32
 
-//go:linkname Fn5989 github.com/syumai/go-ruby/internal/internal/wasm2go/p28.Fn5989
-func Fn5989(*base.Module, int32, int32, int32, int32, int32)
-
-//go:linkname Fn6011 github.com/syumai/go-ruby/internal/internal/wasm2go/p76.Fn6011
-func Fn6011(*base.Module, int32)
-
-//go:linkname Fn6174 github.com/syumai/go-ruby/internal/internal/wasm2go/p68.Fn6174
-func Fn6174(*base.Module, int32, int32, int32, int32, int32, int32) int32
-
-//go:linkname Fn6295 github.com/syumai/go-ruby/internal/internal/wasm2go/p82.Fn6295
-func Fn6295(*base.Module, int32, int32, int32, int32) int32
-
-//go:linkname Fn7123 github.com/syumai/go-ruby/internal/internal/wasm2go/p76.Fn7123
-func Fn7123(*base.Module, int32, int32, int32) int32
-
-//go:linkname Fn7264 github.com/syumai/go-ruby/internal/internal/wasm2go/p80.Fn7264
-func Fn7264(*base.Module, int32, int32, int32, int32) int32
-
-//go:linkname Fn7293 github.com/syumai/go-ruby/internal/internal/wasm2go/p101.Fn7293
-func Fn7293(*base.Module, int32) int32
-
-//go:linkname Fn7301 github.com/syumai/go-ruby/internal/internal/wasm2go/p56.Fn7301
-func Fn7301(*base.Module, int32)
-
-//go:linkname Fn7305 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.Fn7305
-func Fn7305(*base.Module, int32) int32
+//go:linkname Fn8092 github.com/syumai/go-ruby/internal/internal/wasm2go/p95.Fn8092
+func Fn8092(*base.Module, int32, int32, int32, int32) int32

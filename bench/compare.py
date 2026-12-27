@@ -4,7 +4,7 @@ from pathlib import Path
 os.chdir(Path(__file__).parent)
 work = Path('.work')
 work.mkdir(exist_ok=True)
-native = os.getenv('NATIVE_RUBY','../../ruby-wasm/.wasmify/native/ruby')
+native = os.getenv('NATIVE_RUBY','../../ruby-wasm/.wasmify/native41/ruby')
 engines = {'native':[native,'--disable=gems','native.rb'],
            'node':['node','--no-warnings','worker.mjs'],
            'metered':['node','--no-warnings','worker.mjs','--metered'],
@@ -47,7 +47,7 @@ for i in range(7):
 procs={k:start(v) for k,v in engines.items()}
 try:
     for name,p in procs.items():
-        if rpc(p,'RUBY_VERSION')[0]!='"3.4.9"':raise ValueError(name)
+        if rpc(p,'RUBY_VERSION')[0]!='"4.1.0"':raise ValueError(name)
     for case,expr in cases.items():
         for i in range(-5,21):
             names=list(procs)
@@ -61,7 +61,7 @@ with (work/'raw.csv').open('w') as f:
     w.writerow(['mode','engine','case','iteration','output','ns'])
     w.writerows(rows)
 with (work/'results.md').open('w') as f:
-    print('# CRuby 3.4.9, median milliseconds per request\n',file=f)
+    print('# CRuby 4.1.0, median milliseconds per request\n',file=f)
     print(platform.platform(),sp.check_output(['go','version'],text=True).strip(),sp.check_output(['node','-v'],text=True).strip(),file=f)
     print('\n| Case | '+' | '.join(engines)+' |\n|---|'+'---:|'*len(engines),file=f)
     for label in ['cold']+list(cases):

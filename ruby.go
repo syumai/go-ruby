@@ -54,7 +54,7 @@ func NewSession(ctx context.Context, cfg Config) (*Session, error) {
 	}
 	{
 		var setup strings.Builder
-		setup.WriteString("require '/usr/local/lib/ruby/3.4.0/session.rb';")
+		setup.WriteString("require '/usr/local/lib/ruby/4.1.0/session.rb';")
 		for i := len(cfg.LoadPaths) - 1; i >= 0; i-- {
 			fmt.Fprintf(&setup, "$LOAD_PATH.unshift(['%x'].pack('H*').force_encoding('UTF-8'));", cfg.LoadPaths[i])
 		}

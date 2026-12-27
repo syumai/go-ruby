@@ -5,44 +5,44 @@ import (
 	_ "unsafe"
 )
 
-//go:linkname Fn35 github.com/syumai/go-ruby/internal/internal/wasm2go/p32.Fn35
+//go:linkname Fn35 github.com/syumai/go-ruby/internal/internal/wasm2go/p102.Fn35
 func Fn35(*base.Module)
 
-//go:linkname Fn36 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.Fn36
+//go:linkname Fn36 github.com/syumai/go-ruby/internal/internal/wasm2go/p57.Fn36
 func Fn36(*base.Module, int32) int32
 
-//go:linkname Fn37 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.Fn37
+//go:linkname Fn37 github.com/syumai/go-ruby/internal/internal/wasm2go/p121.Fn37
 func Fn37(*base.Module, int32)
 
-//go:linkname Fn38 github.com/syumai/go-ruby/internal/internal/wasm2go/p46.Fn38
+//go:linkname Fn38 github.com/syumai/go-ruby/internal/internal/wasm2go/p55.Fn38
 func Fn38(*base.Module, int32, int32) int64
 
-//go:linkname Fn42 github.com/syumai/go-ruby/internal/internal/wasm2go/p47.Fn42
+//go:linkname Fn42 github.com/syumai/go-ruby/internal/internal/wasm2go/p55.Fn42
 func Fn42(*base.Module, int32, int32) int64
 
-//go:linkname Fn44 github.com/syumai/go-ruby/internal/internal/wasm2go/p90.Fn44
+//go:linkname Fn44 github.com/syumai/go-ruby/internal/internal/wasm2go/p108.Fn44
 func Fn44(*base.Module, int32, int32) int64
 
-//go:linkname Fn45 github.com/syumai/go-ruby/internal/internal/wasm2go/p89.Fn45
+//go:linkname Fn45 github.com/syumai/go-ruby/internal/internal/wasm2go/p106.Fn45
 func Fn45(*base.Module, int32, int32) int64
 
-//go:linkname Fn47 github.com/syumai/go-ruby/internal/internal/wasm2go/p38.Fn47
+//go:linkname Fn47 github.com/syumai/go-ruby/internal/internal/wasm2go/p121.Fn47
 func Fn47(*base.Module) int32
 
-//go:linkname Fn48 github.com/syumai/go-ruby/internal/internal/wasm2go/p28.Fn48
+//go:linkname Fn48 github.com/syumai/go-ruby/internal/internal/wasm2go/p32.Fn48
 func Fn48(*base.Module)
 
-//go:linkname Fn7319 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.Fn7319
-func Fn7319(*base.Module, int32)
+//go:linkname Fn8141 github.com/syumai/go-ruby/internal/internal/wasm2go/p121.Fn8141
+func Fn8141(*base.Module, int32)
 
-//go:linkname Fn7320 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.Fn7320
-func Fn7320(*base.Module)
+//go:linkname Fn8142 github.com/syumai/go-ruby/internal/internal/wasm2go/p121.Fn8142
+func Fn8142(*base.Module)
 
-//go:linkname Fn7321 github.com/syumai/go-ruby/internal/internal/wasm2go/p21.Fn7321
-func Fn7321(*base.Module, int32)
+//go:linkname Fn8143 github.com/syumai/go-ruby/internal/internal/wasm2go/p121.Fn8143
+func Fn8143(*base.Module, int32)
 
-//go:linkname Fn7322 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.Fn7322
-func Fn7322(*base.Module) int32
+//go:linkname Fn8144 github.com/syumai/go-ruby/internal/internal/wasm2go/p121.Fn8144
+func Fn8144(*base.Module) int32
 
 //go:linkname InitElemSeg_0_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p0.InitElemSeg_0_0
 func InitElemSeg_0_0(m *base.Module)
@@ -56,23 +56,77 @@ func InitElemSeg_101_0(m *base.Module)
 //go:linkname InitElemSeg_102_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p102.InitElemSeg_102_0
 func InitElemSeg_102_0(m *base.Module)
 
-//go:linkname InitElemSeg_102_1 github.com/syumai/go-ruby/internal/internal/wasm2go/p102.InitElemSeg_102_1
-func InitElemSeg_102_1(m *base.Module)
-
 //go:linkname InitElemSeg_103_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.InitElemSeg_103_0
 func InitElemSeg_103_0(m *base.Module)
 
-//go:linkname InitElemSeg_103_1 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.InitElemSeg_103_1
-func InitElemSeg_103_1(m *base.Module)
+//go:linkname InitElemSeg_104_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p104.InitElemSeg_104_0
+func InitElemSeg_104_0(m *base.Module)
 
-//go:linkname InitElemSeg_103_2 github.com/syumai/go-ruby/internal/internal/wasm2go/p103.InitElemSeg_103_2
-func InitElemSeg_103_2(m *base.Module)
+//go:linkname InitElemSeg_105_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p105.InitElemSeg_105_0
+func InitElemSeg_105_0(m *base.Module)
+
+//go:linkname InitElemSeg_106_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p106.InitElemSeg_106_0
+func InitElemSeg_106_0(m *base.Module)
+
+//go:linkname InitElemSeg_107_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p107.InitElemSeg_107_0
+func InitElemSeg_107_0(m *base.Module)
+
+//go:linkname InitElemSeg_108_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p108.InitElemSeg_108_0
+func InitElemSeg_108_0(m *base.Module)
+
+//go:linkname InitElemSeg_109_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p109.InitElemSeg_109_0
+func InitElemSeg_109_0(m *base.Module)
+
+//go:linkname InitElemSeg_110_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p110.InitElemSeg_110_0
+func InitElemSeg_110_0(m *base.Module)
+
+//go:linkname InitElemSeg_111_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p111.InitElemSeg_111_0
+func InitElemSeg_111_0(m *base.Module)
+
+//go:linkname InitElemSeg_112_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p112.InitElemSeg_112_0
+func InitElemSeg_112_0(m *base.Module)
+
+//go:linkname InitElemSeg_113_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p113.InitElemSeg_113_0
+func InitElemSeg_113_0(m *base.Module)
+
+//go:linkname InitElemSeg_114_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p114.InitElemSeg_114_0
+func InitElemSeg_114_0(m *base.Module)
+
+//go:linkname InitElemSeg_115_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p115.InitElemSeg_115_0
+func InitElemSeg_115_0(m *base.Module)
+
+//go:linkname InitElemSeg_116_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p116.InitElemSeg_116_0
+func InitElemSeg_116_0(m *base.Module)
+
+//go:linkname InitElemSeg_117_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p117.InitElemSeg_117_0
+func InitElemSeg_117_0(m *base.Module)
+
+//go:linkname InitElemSeg_118_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p118.InitElemSeg_118_0
+func InitElemSeg_118_0(m *base.Module)
+
+//go:linkname InitElemSeg_119_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p119.InitElemSeg_119_0
+func InitElemSeg_119_0(m *base.Module)
+
+//go:linkname InitElemSeg_11_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p11.InitElemSeg_11_0
+func InitElemSeg_11_0(m *base.Module)
+
+//go:linkname InitElemSeg_120_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p120.InitElemSeg_120_0
+func InitElemSeg_120_0(m *base.Module)
+
+//go:linkname InitElemSeg_120_1 github.com/syumai/go-ruby/internal/internal/wasm2go/p120.InitElemSeg_120_1
+func InitElemSeg_120_1(m *base.Module)
+
+//go:linkname InitElemSeg_121_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p121.InitElemSeg_121_0
+func InitElemSeg_121_0(m *base.Module)
+
+//go:linkname InitElemSeg_121_1 github.com/syumai/go-ruby/internal/internal/wasm2go/p121.InitElemSeg_121_1
+func InitElemSeg_121_1(m *base.Module)
 
 //go:linkname InitElemSeg_12_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p12.InitElemSeg_12_0
 func InitElemSeg_12_0(m *base.Module)
 
-//go:linkname InitElemSeg_14_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p14.InitElemSeg_14_0
-func InitElemSeg_14_0(m *base.Module)
+//go:linkname InitElemSeg_13_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p13.InitElemSeg_13_0
+func InitElemSeg_13_0(m *base.Module)
 
 //go:linkname InitElemSeg_16_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p16.InitElemSeg_16_0
 func InitElemSeg_16_0(m *base.Module)
@@ -80,17 +134,8 @@ func InitElemSeg_16_0(m *base.Module)
 //go:linkname InitElemSeg_17_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p17.InitElemSeg_17_0
 func InitElemSeg_17_0(m *base.Module)
 
-//go:linkname InitElemSeg_1_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p1.InitElemSeg_1_0
-func InitElemSeg_1_0(m *base.Module)
-
 //go:linkname InitElemSeg_20_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p20.InitElemSeg_20_0
 func InitElemSeg_20_0(m *base.Module)
-
-//go:linkname InitElemSeg_21_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p21.InitElemSeg_21_0
-func InitElemSeg_21_0(m *base.Module)
-
-//go:linkname InitElemSeg_22_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p22.InitElemSeg_22_0
-func InitElemSeg_22_0(m *base.Module)
 
 //go:linkname InitElemSeg_23_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p23.InitElemSeg_23_0
 func InitElemSeg_23_0(m *base.Module)
@@ -110,8 +155,8 @@ func InitElemSeg_27_0(m *base.Module)
 //go:linkname InitElemSeg_28_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p28.InitElemSeg_28_0
 func InitElemSeg_28_0(m *base.Module)
 
-//go:linkname InitElemSeg_29_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p29.InitElemSeg_29_0
-func InitElemSeg_29_0(m *base.Module)
+//go:linkname InitElemSeg_2_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p2.InitElemSeg_2_0
+func InitElemSeg_2_0(m *base.Module)
 
 //go:linkname InitElemSeg_30_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p30.InitElemSeg_30_0
 func InitElemSeg_30_0(m *base.Module)
@@ -121,9 +166,6 @@ func InitElemSeg_31_0(m *base.Module)
 
 //go:linkname InitElemSeg_32_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p32.InitElemSeg_32_0
 func InitElemSeg_32_0(m *base.Module)
-
-//go:linkname InitElemSeg_33_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p33.InitElemSeg_33_0
-func InitElemSeg_33_0(m *base.Module)
 
 //go:linkname InitElemSeg_34_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p34.InitElemSeg_34_0
 func InitElemSeg_34_0(m *base.Module)
@@ -142,9 +184,6 @@ func InitElemSeg_38_0(m *base.Module)
 
 //go:linkname InitElemSeg_39_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p39.InitElemSeg_39_0
 func InitElemSeg_39_0(m *base.Module)
-
-//go:linkname InitElemSeg_3_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p3.InitElemSeg_3_0
-func InitElemSeg_3_0(m *base.Module)
 
 //go:linkname InitElemSeg_40_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p40.InitElemSeg_40_0
 func InitElemSeg_40_0(m *base.Module)
@@ -175,6 +214,9 @@ func InitElemSeg_48_0(m *base.Module)
 
 //go:linkname InitElemSeg_49_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p49.InitElemSeg_49_0
 func InitElemSeg_49_0(m *base.Module)
+
+//go:linkname InitElemSeg_4_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p4.InitElemSeg_4_0
+func InitElemSeg_4_0(m *base.Module)
 
 //go:linkname InitElemSeg_50_0 github.com/syumai/go-ruby/internal/internal/wasm2go/p50.InitElemSeg_50_0
 func InitElemSeg_50_0(m *base.Module)

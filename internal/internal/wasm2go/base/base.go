@@ -234,6 +234,8 @@ func I32_rotr(x, y int32) int32 { return int32(bits.RotateLeft32(uint32(x), -int
 
 func I64_rotl(x, y int64) int64 { return int64(bits.RotateLeft64(uint64(x), int(y&63))) }
 
+func I64_rotr(x, y int64) int64 { return int64(bits.RotateLeft64(uint64(x), -int(y&63))) }
+
 func F32_abs(x float32) float32 {
 	return math.Float32frombits(math.Float32bits(x) &^ (1 << 31))
 }
@@ -572,8 +574,8 @@ func I32_clz(x int32) int32    { return int32(bits.LeadingZeros32(uint32(x))) }
 func I32_ctz(x int32) int32    { return int32(bits.TrailingZeros32(uint32(x))) }
 func I32_popcnt(x int32) int32 { return int32(bits.OnesCount32(uint32(x))) }
 
-func I64_clz(x int64) int64 { return int64(bits.LeadingZeros64(uint64(x))) }
-
+func I64_clz(x int64) int64    { return int64(bits.LeadingZeros64(uint64(x))) }
+func I64_ctz(x int64) int64    { return int64(bits.TrailingZeros64(uint64(x))) }
 func I64_popcnt(x int64) int64 { return int64(bits.OnesCount64(uint64(x))) }
 
 func F64_ceil(x float64) float64 { return math.Ceil(x) }
@@ -655,7 +657,8 @@ func F64_reinterpret_i64(x int64) float64 { return math.Float64frombits(uint64(x
 
 func I32_extend8_s(x int32) int32  { return int32(int8(x)) }
 func I32_extend16_s(x int32) int32 { return int32(int16(x)) }
-func I64_extend8_s(x int64) int64  { return int64(int8(x)) }
+
+func I64_extend32_s(x int64) int64 { return int64(int32(x)) }
 
 // freshPagesMin is the least zero fill that fillZero hands back to the OS
 // instead of writing: below it, the system call and the page faults that
