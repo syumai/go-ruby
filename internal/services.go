@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/microcosm-cc/bluemonday"
@@ -11,7 +12,76 @@ import (
 	"golang.org/x/net/html"
 )
 
-var htmlPolicy = bluemonday.UGCPolicy()
+func railsPolicy() *bluemonday.Policy {
+	return bluemonday.UGCPolicy().RequireNoFollowOnLinks(false).RequireNoFollowOnFullyQualifiedLinks(false).AllowAttrs("class").Globally()
+}
+
+var htmlPolicy = railsPolicy()
+
+// Preserve quotes in text for ActionView's context-dependent escaping.
+// Attribute values and angle brackets remain escaped by the sanitizer.
+func railsHTML(input string, attrs []string) string {
+	// Rails keeps the text inside discarded script and style elements.
+	// Escape raw text before the policy sees it so markup stays inert.
+	if strings.Contains(input, "<") {
+		z := html.NewTokenizer(strings.NewReader(input))
+		var out strings.Builder
+		rawText := false
+		for {
+			typ := z.Next()
+			if typ == html.ErrorToken {
+				break
+			}
+			if typ == html.StartTagToken || typ == html.EndTagToken {
+				raw := string(z.Raw())
+				tag, _ := z.TagName()
+				if string(tag) == "script" || string(tag) == "style" {
+					rawText = typ == html.StartTagToken
+					continue
+				}
+				out.WriteString(raw)
+			} else if rawText && typ == html.TextToken {
+				out.WriteString(html.EscapeString(string(z.Raw())))
+			} else {
+				out.Write(z.Raw())
+			}
+		}
+		input = out.String()
+	}
+	policy := htmlPolicy
+	if attrs != nil {
+		policy = railsPolicy()
+		for _, a := range attrs {
+			if a == "target" {
+				policy.AllowAttrs("target").OnElements("a")
+			}
+		}
+	}
+	z := html.NewTokenizer(strings.NewReader(policy.Sanitize(input)))
+	var b strings.Builder
+	for {
+		typ := z.Next()
+		if typ == html.ErrorToken {
+			return b.String()
+		}
+		raw := string(z.Raw())
+		if typ == html.TextToken {
+			raw = strings.ReplaceAll(strings.ReplaceAll(raw, "&#34;", "\""), "&#39;", "'")
+		} else if attrs != nil && (typ == html.StartTagToken || typ == html.SelfClosingTagToken) {
+			t := z.Token()
+			kept := t.Attr[:0]
+			for _, a := range t.Attr {
+				if slices.Contains(attrs, a.Key) {
+					kept = append(kept, a)
+				}
+			}
+			t.Attr = kept
+			raw = t.String()
+		}
+		b.WriteString(raw)
+	}
+}
+
 var textPolicy = bluemonday.StrictPolicy()
 
 // The guest cannot load libxml2. Parse HTML with the Go HTML5 tokenizer.
@@ -24,14 +94,17 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 		return nil, err
 	}
 	defer src.Close()
-	var q struct{ Op, HTML string }
+	var q struct {
+		Op, HTML   string
+		Attributes []string
+	}
 	if err = json.NewDecoder(io.LimitReader(src, 16<<20)).Decode(&q); err != nil {
 		return nil, os.ErrInvalid
 	}
 	var text string
 	switch q.Op {
 	case "sanitize":
-		text = htmlPolicy.Sanitize(q.HTML)
+		text = railsHTML(q.HTML, q.Attributes)
 	case "strip":
 		text = textPolicy.Sanitize(q.HTML)
 	case "parse":

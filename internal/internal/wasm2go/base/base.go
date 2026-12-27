@@ -1864,8 +1864,51 @@ func memSplit(name string) []string {
 	return strings.Split(name[1:], "/")
 }
 
+// resolveLinks follows existing pathname components, including a final
+// dangling link for O_CREATE. memSplit clamps parent references at the root.
+func (fsys *MemFS) resolveLinks(name string, follow bool) (string, error) {
+	for depth := 0; depth <= 40; depth++ {
+		parts := memSplit(name)
+		n := fsys.root
+		changed := false
+		for i, part := range parts {
+			n = n.children[part]
+			if n == nil {
+				break
+			}
+			if n.mode&os.ModeSymlink == 0 || (!follow && i == len(parts)-1) {
+				continue
+			}
+			target := string(n.data)
+			if !path.IsAbs(target) {
+				target = strings.Join(parts[:i], "/") + "/" + target
+			}
+			if i+1 < len(parts) {
+				target += "/" + strings.Join(parts[i+1:], "/")
+			}
+			if strings.HasSuffix(name, "/") {
+				target += "/"
+			}
+			name = target
+			changed = true
+			break
+		}
+		if !changed {
+			return name, nil
+		}
+	}
+	return "", syscall.ELOOP
+}
+
 // lookup resolves name to a node. Caller holds fsys.mu.
 func (fsys *MemFS) lookup(name string) (*memNode, error) {
+	return fsys.lookupFollow(name, true)
+}
+func (fsys *MemFS) lookupFollow(name string, follow bool) (*memNode, error) {
+	name, err := fsys.resolveLinks(name, follow)
+	if err != nil {
+		return nil, err
+	}
 	n := fsys.root
 	if n.unlinked {
 		return nil, fs.ErrNotExist
@@ -1888,6 +1931,10 @@ func (fsys *MemFS) lookup(name string) (*memNode, error) {
 
 // lookupParent resolves the parent dir of name. Caller holds fsys.mu.
 func (fsys *MemFS) lookupParent(name string) (*memNode, string, error) {
+	name, err := fsys.resolveLinks(name, false)
+	if err != nil {
+		return nil, "", err
+	}
 	parts := memSplit(name)
 	if len(parts) == 0 {
 		return nil, "", fs.ErrInvalid
@@ -1912,6 +1959,23 @@ func (fsys *MemFS) lookupParent(name string) (*memNode, string, error) {
 func (fsys *MemFS) OpenFile(name string, flag int, perm os.FileMode) (File, error) {
 	fsys.mu.Lock()
 	defer fsys.mu.Unlock()
+	if flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0 {
+		if _, err := fsys.lookupFollow(name, false); err == nil {
+			return nil, fs.ErrExist
+		}
+	}
+	if flag&hostONofollow != 0 {
+		if n, err := fsys.lookupFollow(name, false); err == nil && n.mode&os.ModeSymlink != 0 {
+			return nil, syscall.ELOOP
+		}
+	}
+	if flag&os.O_CREATE != 0 {
+		resolved, err := fsys.resolveLinks(name, true)
+		if err != nil {
+			return nil, err
+		}
+		name = resolved
+	}
 	node, err := fsys.lookup(name)
 	if err != nil {
 		switch {
@@ -2095,13 +2159,45 @@ func (fsys *MemFS) Stat(name string) (os.FileInfo, error) {
 	return n.info(), nil
 }
 
-func (fsys *MemFS) Lstat(name string) (os.FileInfo, error) { return fsys.Stat(name) }
+func (fsys *MemFS) Lstat(name string) (os.FileInfo, error) {
+	fsys.mu.Lock()
+	defer fsys.mu.Unlock()
+	n, err := fsys.lookupFollow(name, false)
+	if err != nil {
+		return nil, err
+	}
+	return n.info(), nil
+}
 
-// memfs has no symlinks/hardlinks.
-func (fsys *MemFS) Symlink(_, _ string) error { return fs.ErrPermission }
-func (fsys *MemFS) Link(_, _ string) error    { return fs.ErrPermission }
+// Symlinks resolve only inside the current memory filesystem.
+func (fsys *MemFS) Symlink(target, name string) error {
+	fsys.mu.Lock()
+	defer fsys.mu.Unlock()
+	if target == "" {
+		return fs.ErrInvalid
+	}
+	parent, base, err := fsys.lookupParent(name)
+	if err != nil {
+		return err
+	}
+	if _, exists := parent.children[base]; exists {
+		return fs.ErrExist
+	}
+	parent.children[base] = &memNode{ino: fsys.newIno(), name: base, mode: os.ModeSymlink | 0o777, modTime: time.Now(), parent: parent, data: []byte(target)}
+	return nil
+}
+func (fsys *MemFS) Link(_, _ string) error { return fs.ErrPermission }
 func (fsys *MemFS) Readlink(name string) (string, error) {
-	return "", &fs.PathError{Op: "readlink", Path: name, Err: fs.ErrInvalid}
+	fsys.mu.Lock()
+	defer fsys.mu.Unlock()
+	node, err := fsys.lookupFollow(name, false)
+	if err != nil {
+		return "", err
+	}
+	if node.mode&os.ModeSymlink == 0 {
+		return "", fs.ErrInvalid
+	}
+	return string(node.data), nil
 }
 
 // memModeBits are the mode bits Chmod sets of a MemFS file: the
@@ -2182,7 +2278,7 @@ func (fsys *MemFS) WriteFile(name string, data []byte, perm os.FileMode) error {
 }
 
 func (n *memNode) info() memFileInfo {
-	fi := memFileInfo{ino: n.ino, name: n.name, size: int64(len(n.data)), mode: n.mode & memModeBits, modTime: n.modTime, unlinked: n.unlinked}
+	fi := memFileInfo{ino: n.ino, name: n.name, size: int64(len(n.data)), mode: n.mode & (memModeBits | os.ModeSymlink), modTime: n.modTime, unlinked: n.unlinked}
 	if n.dir {
 		fi.size = 0
 		fi.mode |= os.ModeDir

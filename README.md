@@ -1,7 +1,7 @@
 # go-ruby
 
 Embed CRuby 4.1.0 in Go or run it with gruby. The generated interpreter
-is included in this repository. Building it requires Go 1.25 or newer.
+is included in this repository. Building it requires Go 1.26 or newer.
 The executable runs without cgo, an installed Ruby, or an external Wasm
 runtime.
 
@@ -95,10 +95,25 @@ Supply vendored pure Ruby dependencies. Dynamic extensions, native threads,
 external databases, sockets and subprocesses are unavailable. IO.pipe uses
 in-memory single-threaded streams. Timeout uses cooperative line tracing.
 Use Go deadlines as an outer limit. The OpenSSL compatibility layer uses
-Go crypto for SHA-family HMAC and single-update AES-256-CTR or AES-256-GCM. It does not
+Go crypto for SHA-family HMAC, PBKDF2 and single-update AES-256-CTR, CBC or GCM. It does not
 provide TLS, certificates, RSA or EC keys. This is experimental hosting
 for trusted applications. Resource isolation for hostile inputs needs
 additional controls outside the interpreter.
+
+## Rails and native gems
+
+The [Rails example](https://github.com/syumai/go-ruby-examples/tree/main/rails)
+uses Rails 8.1.4.1, Action View, encrypted cookies and Active Record.
+SQLite3 and MessagePack are compiled into the guest. The database lives
+in the session's filesystem. Closing the session discards writes.
+
+Following gperl's SDK approach, build extensions in a prepared
+[ruby-wasm checkout](https://github.com/syumai/ruby-wasm) with
+`bin/gruby ext build -sdk ../ruby-wasm`. This runs trusted gem build
+scripts against the target Ruby configuration. Update extensions.lock in
+the SDK to change the input set. Run `make generate` and `make gruby`
+here to embed the new reactor. The sync step applies memfs.patch to
+enable guest symbolic links in the generated WASI filesystem.
 
 ## Performance
 
@@ -112,10 +127,10 @@ The Go column uses the default gruby compiler flags.
 
 | Workload | Native | Node | Metered | Go |
 | --- | ---: | ---: | ---: | ---: |
-| Launch through first result | 8.28 | 180.56 | 182.40 | 188.29 |
-| Warm evaluation of 6 * 7 | 0.095 | 0.258 | 0.270 | 0.475 |
-| Compare 200 semantic versions | 0.326 | 1.597 | 2.138 | 2.924 |
-| Sum 10,000 squares | 0.382 | 1.949 | 4.094 | 2.420 |
+| Launch through first result | 8.17 | 177.84 | 187.92 | 189.65 |
+| Warm evaluation of 6 * 7 | 0.111 | 0.232 | 0.257 | 0.647 |
+| Compare 200 semantic versions | 0.372 | 1.622 | 2.277 | 3.136 |
+| Sum 10,000 squares | 0.440 | 2.269 | 4.521 | 2.819 |
 
 The harness verifies matching results across all five configurations.
 Timings include pipe I/O and host scheduling. See the

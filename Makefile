@@ -16,6 +16,7 @@ sync: stdlib
 	rm -rf internal/internal/wasm2go
 	mkdir -p internal/internal
 	cp -R $(RUBY_WASM)/build/internal/internal/wasm2go internal/internal/
+	patch -p1 < memfs.patch
 	cp $(RUBY_WASM)/build/internal/ruby.go internal/
 	cd $(RUBY_WASM) && shasum -a 256 ruby.wasm > $(CURDIR)/ruby.sha256
 

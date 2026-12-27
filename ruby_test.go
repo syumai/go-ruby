@@ -90,3 +90,19 @@ func TestDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGuestLinks(t *testing.T) {
+	s := session(t)
+	r, err := s.Eval(t.Context(), `
+		File.symlink("dest", "/tmp/link")
+		raise unless File.symlink?("/tmp/link") && !File.exist?("/tmp/link")
+		raise unless File.readlink("/tmp/link") == "dest"
+		File.write("/tmp/dest", "hello")
+		raise unless File.read("/tmp/link") == "hello"
+		File.unlink("/tmp/link")
+		File.read("/tmp/dest")
+	`)
+	if err != nil || r.Exception != "" || r.Value != `"hello"` {
+		t.Fatal(r, err)
+	}
+}
