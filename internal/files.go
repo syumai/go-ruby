@@ -32,7 +32,12 @@ var library = sync.OnceValues(func() (map[string][]byte, error) {
 		if strings.HasPrefix(f.Name, "specifications/") {
 			libs["usr/local/lib/ruby/gems/4.1.0/"+f.Name] = data
 		} else {
-			libs["usr/local/lib/ruby/4.1.0/"+f.Name] = data
+			name := f.Name
+			if name == "sqlite3/resultset.rb" {
+				// The compatibility wrapper delegates to the original gem.
+				name = "sqlite3/native_resultset.rb"
+			}
+			libs["usr/local/lib/ruby/4.1.0/"+name] = data
 		}
 	}
 	err = fs.WalkDir(compat, "compat", func(name string, entry fs.DirEntry, err error) error {

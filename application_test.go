@@ -104,3 +104,28 @@ puts "ok"
 		}
 	}
 }
+
+func TestSQLiteTimeout(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+require "sqlite3"
+require "timeout"
+db = SQLite3::Database.new(":memory:")
+[true, false].each do |as_hash|
+  db.results_as_hash = as_hash
+  db.prepare("WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<20000) SELECT x FROM seq") do |stmt|
+    begin
+      Timeout.timeout(0.001) { stmt.execute.to_a }
+      raise "timeout missing"
+    rescue Timeout::Error
+      raise if stmt.done?
+    end
+  end
+  raise unless db.get_first_value("SELECT 42") == 42
+end
+db.close
+puts "ok"
+`, ruby.Config{})
+	if err != nil || r.Status != 0 || r.Stdout != "ok\n" {
+		t.Fatal(r, err)
+	}
+}

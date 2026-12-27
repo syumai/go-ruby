@@ -4,6 +4,8 @@ module Timeout
   class Error < RuntimeError; end
   def self.timeout(seconds, klass=nil, message=nil)
     return yield(seconds) if !seconds || seconds.zero?
+    previous = Thread.current[:gruby_timeout]
+    Thread.current[:gruby_timeout] = true
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + seconds
     timeout = Object.new
     count = 0
@@ -18,6 +20,7 @@ module Timeout
     catch(timeout) { return hook.enable { yield seconds } }
     raise Error, (message || 'execution expired')
   ensure
+    Thread.current[:gruby_timeout] = previous if seconds && !seconds.zero?
     hook&.disable
   end
 end
