@@ -128,10 +128,10 @@ The Go column uses the default gruby compiler flags.
 
 | Workload | Native | Node | Metered | Go |
 | --- | ---: | ---: | ---: | ---: |
-| Launch through first result | 8.17 | 177.84 | 187.92 | 189.65 |
-| Warm evaluation of 6 * 7 | 0.111 | 0.232 | 0.257 | 0.647 |
-| Compare 200 semantic versions | 0.372 | 1.622 | 2.277 | 3.136 |
-| Sum 10,000 squares | 0.440 | 2.269 | 4.521 | 2.819 |
+| Launch through first result | 8.0792 | 176.2264 | 185.3845 | 185.7823 |
+| Warm evaluation of 6 * 7 | 0.1053 | 0.3163 | 0.3711 | 0.6945 |
+| Compare 200 semantic versions | 0.3601 | 1.5275 | 2.0835 | 3.2074 |
+| Sum 10,000 squares | 0.3969 | 2.0377 | 4.4487 | 4.1626 |
 
 The harness verifies matching results across all five configurations.
 Timings include pipe I/O and host scheduling. See the
