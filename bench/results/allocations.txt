@@ -1,0 +1,12 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/syumai/go-ruby
+cpu: Apple M2 Pro
+BenchmarkStartup-12    	      13	  84609734 ns/op	 4396999 B/op	    6757 allocs/op
+BenchmarkStartup-12    	      14	  79625619 ns/op	 3943147 B/op	    6130 allocs/op
+BenchmarkStartup-12    	      14	  79064438 ns/op	 3943147 B/op	    6130 allocs/op
+BenchmarkEval-12       	    9211	    130733 ns/op	     368 B/op	      10 allocs/op
+BenchmarkEval-12       	    9052	    130726 ns/op	     368 B/op	      10 allocs/op
+BenchmarkEval-12       	    9200	    131415 ns/op	     368 B/op	      10 allocs/op
+PASS
+ok  	github.com/syumai/go-ruby	7.868s

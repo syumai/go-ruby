@@ -68,15 +68,47 @@ return Go errors and invalidate the session. Use a context deadline for
 long-running guest code. Provide bounded input and limit host resources
 externally for untrusted workloads. Captured output buffers are unbounded.
 
-Config accepts Args, Env (KEY=VALUE entries) and Stdin. The host environment
-and filesystem are not mounted. The CLI reads the named source file on
-the host. Ruby code runs with WASI semantics, 32-bit pointers and selected
-built-in libraries including JSON. RubyGems, arbitrary local require paths,
-native extensions, subprocesses and native threads are unavailable.
+Config accepts Args, Env (KEY=VALUE entries), Stdin, FS and LoadPaths.
+The VM has a private writable in-memory filesystem. FS is a snapshot copied
+at startup with symlinks skipped. Guest writes are discarded on shutdown.
+Choose a small dedicated app directory and exclude credentials. No host
+directory is mounted by default.
+
+## Hosting applications
+
+Use `bin/gruby -root ./app -I /lib -e 'load "/main.rb"'` to run a multi-file
+program. For HTTP, use [rack.New](rack/rack.go) with an fs.FS containing the
+application, the Ruby sources of Rack 3 and its gems. Put their lib directories
+on Config.LoadPaths. The [examples](https://github.com/syumai/go-ruby-examples)
+include independent Rack, Roda and Sinatra applications and upstream tests.
+
+The handler serializes requests in one persistent VM and shares application
+state. Instantiate separate handlers for separate tenants. A canceled evaluation
+invalidates the VM and the caller must replace the handler. The adapter buffers
+request and response bodies (8 MiB and 16 MiB respectively), supports enumerable
+response bodies and repeated headers, and does not support hijacking, WebSockets
+or streaming. The response size check happens after enumeration.
+
+The embedded library includes RubyGems sources, JSON, YAML, Date, BigDecimal,
+StringIO, StringScanner, Ripper, Pathname, zlib and selected encodings.
+Supply vendored pure Ruby dependencies. Dynamic extensions, native threads,
+external databases, sockets and subprocesses are unavailable. IO.pipe uses
+in-memory single-threaded streams. Timeout uses cooperative line tracing.
+Use Go deadlines as an outer limit. The OpenSSL compatibility layer uses
+Go crypto for SHA-family HMAC and single-update AES-256-CTR. It does not
+provide TLS, certificates, RSA or EC keys. This is experimental hosting
+for trusted applications. Resource isolation for hostile inputs needs
+additional controls outside the interpreter.
+
+## Performance
+
+See the [five benchmark configurations](bench/README.md) and
+[measurements](bench/results/results.md). Run `make bench-compare` and
+`make bench` to repeat them.
 
 ## Development
 
-Run `make test`. The Makefile disables compiler optimization for the large
+Run `make test`. The Makefile disables compiler optimization only for the largest
 Asyncify-generated functions to shorten the first build. Set
 `GOFLAGS_RUBY=` to use default compiler optimizations.
 

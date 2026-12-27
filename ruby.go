@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,9 +18,12 @@ import (
 var ErrClosed = errors.New("Ruby session closed")
 
 type Config struct {
-	Stdin io.Reader
-	Env   []string
-	Args  []string
+	// FS is copied into a private writable filesystem. Symlinks are skipped.
+	FS        fs.FS
+	LoadPaths []string
+	Stdin     io.Reader
+	Env       []string
+	Args      []string
 }
 
 // Value is Ruby's inspect representation. Ruby exceptions appear in Exception.
@@ -39,13 +43,21 @@ type Session struct {
 
 func NewSession(ctx context.Context, cfg Config) (*Session, error) {
 	s := new(Session)
+	if err := s.vm.Mount(cfg.FS); err != nil {
+		s.vm.Release()
+		return nil, err
+	}
 	err := s.vm.Open(ctx, internal.Config{Stdin: cfg.Stdin, Stdout: &s.out, Stderr: &s.err, Env: cfg.Env})
 	if err != nil {
 		s.vm.Release()
 		return nil, fmt.Errorf("%w: %s", err, s.err.String())
 	}
-	if len(cfg.Args) > 0 {
+	{
 		var setup strings.Builder
+		setup.WriteString("require '/usr/local/lib/ruby/3.4.0/session.rb';")
+		for i := len(cfg.LoadPaths) - 1; i >= 0; i-- {
+			fmt.Fprintf(&setup, "$LOAD_PATH.unshift(['%x'].pack('H*').force_encoding('UTF-8'));", cfg.LoadPaths[i])
+		}
 		setup.WriteString("ARGV.replace([")
 		for _, arg := range cfg.Args {
 			fmt.Fprintf(&setup, "['%x'].pack('H*').force_encoding('UTF-8'),", arg)

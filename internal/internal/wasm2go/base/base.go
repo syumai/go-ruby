@@ -234,6 +234,10 @@ func I32_rotr(x, y int32) int32 { return int32(bits.RotateLeft32(uint32(x), -int
 
 func I64_rotl(x, y int64) int64 { return int64(bits.RotateLeft64(uint64(x), int(y&63))) }
 
+func F32_abs(x float32) float32 {
+	return math.Float32frombits(math.Float32bits(x) &^ (1 << 31))
+}
+
 func F64_abs(x float64) float64 {
 	return math.Float64frombits(math.Float64bits(x) &^ (1 << 63))
 }
@@ -579,6 +583,13 @@ func F64_floor(x float64) float64 { return math.Floor(x) }
 func F64_trunc(x float64) float64 { return math.Trunc(x) }
 
 func F64_sqrt(x float64) float64 { return math.Sqrt(x) }
+
+func F32_ne(x, y float32) int32 {
+	if x != y {
+		return 1
+	}
+	return 0
+}
 
 func F64_eq(x, y float64) int32 {
 	if x == y {

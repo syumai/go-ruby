@@ -24,6 +24,9 @@ func main() {
 func run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Writer) int {
 	flags := flag.NewFlagSet("gruby", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
+	root := flags.String("root", "", "copy a directory into the guest filesystem")
+	var paths []string
+	flags.Func("I", "guest library path (repeatable)", func(path string) error { paths = append(paths, path); return nil })
 	var expr []string
 	flags.Func("e", "execute Ruby code (repeatable)", func(s string) error { expr = append(expr, s); return nil })
 	repl := flags.Bool("i", false, "read interactive expressions from stdin")
@@ -67,7 +70,15 @@ func run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 			code = string(data)
 		}
 	}
-	cfg := ruby.Config{Args: args}
+	cfg := ruby.Config{Args: args, LoadPaths: paths}
+	if *root != "" {
+		dir, err := os.OpenRoot(*root)
+		if err != nil {
+			return fail(err)
+		}
+		defer dir.Close()
+		cfg.FS = dir.FS()
+	}
 	if !*repl {
 		cfg.Stdin = in
 	}

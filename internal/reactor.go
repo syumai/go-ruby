@@ -12,6 +12,7 @@ import (
 type Reactor struct {
 	m      *Module
 	wasi   *base.WasiStubs
+	files  base.FS
 	handle uint64
 }
 type Config = base.WASIConfig
@@ -22,6 +23,9 @@ func (r *Reactor) Release() {
 	}
 	if r.wasi != nil {
 		r.wasi.CloseAll()
+	}
+	if r.files != nil {
+		r.files.Close()
 	}
 	*r = Reactor{}
 }
@@ -49,6 +53,7 @@ func (r *Reactor) call(ctx context.Context, fn func() (string, error)) (result s
 }
 
 func (r *Reactor) Open(ctx context.Context, cfg Config) error {
+	cfg.FS = r.files
 	r.wasi = base.NewWASI(cfg)
 	r.m = &Module{g: wasm2go.NewWithWASI(r.wasi)}
 	wasm2go.SetMaxMemory(r.m.g, 256<<20)
