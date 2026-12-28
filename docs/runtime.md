@@ -57,7 +57,7 @@ The existing pg, mysql2, OpenSSL, Nokogiri and nio4r adapters keep their
 usual limits. CRuby core components such as JSON, zlib and Psych remain
 part of the translated interpreter.
 
-* SQLite accepts `:memory:` with positional parameters, basic transactions,
+* SQLite accepts `:memory:` with positional parameters, SQLite3::Blob values, basic transactions,
   result arrays or hashes, and first-row and first-value helpers. Its
   [authorizer](https://www.sqlite.org/c3ref/set_authorizer.html) denies
   ATTACH, DETACH, PRAGMA and virtual table creation. Persistent Rails

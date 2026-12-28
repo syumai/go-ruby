@@ -56,6 +56,10 @@ end
  rescue SQLite3::SQLException
  end
 end
+blob = SQLite3::Blob.new(data.to_msgpack)
+db.transaction { db.execute("INSERT INTO notes VALUES (?)", [blob]) }
+bytes = db.get_first_value("SELECT body FROM notes WHERE rowid = ?", db.last_insert_row_id)
+raise unless bytes == blob && MessagePack.unpack(bytes) == data
 db.close
 puts "portable"
 `

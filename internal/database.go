@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -80,6 +81,16 @@ func (db *dbState) run(driver string, id int, action, query string, args []any) 
 			} else {
 				return fail("invalid number")
 			}
+		case map[string]any:
+			encoded, ok := v["blob"].(string)
+			if driver != "sqlite3" || !ok || len(v) != 1 {
+				return fail("invalid SQL parameter")
+			}
+			blob, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil {
+				return fail("invalid SQLite blob")
+			}
+			args[i] = blob
 		case nil, bool, string:
 		default:
 			return fail("invalid SQL parameter")
@@ -119,7 +130,11 @@ func (db *dbState) run(driver string, id int, action, query string, args []any) 
 		}
 		for i, v := range values {
 			if b, ok := v.([]byte); ok {
-				v = string(b)
+				if driver == "sqlite3" {
+					v = response{"blob": base64.StdEncoding.EncodeToString(b)}
+				} else {
+					v = string(b)
+				}
 			}
 			if v != nil && driver == "pg" {
 				if flag, ok := v.(bool); ok {

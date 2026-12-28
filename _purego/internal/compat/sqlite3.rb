@@ -1,6 +1,7 @@
 require "sql_connection"
 
 module SQLite3
+  class Blob < String; end
   class Exception < StandardError; end
   class SQLException < Exception; end
   class CantOpenException < Exception; end
@@ -23,12 +24,16 @@ module SQLite3
     end
 
     def execute(sql, *args)
-      reply = super(sql, args.length == 1 && args.first.is_a?(Array) ? args.first : args)
+      args = args.first if args.length == 1 && args.first.is_a?(Array)
+      reply = super(sql, args.map { |arg| arg.is_a?(Blob) ? {blob: [arg].pack("m0")} : arg })
       if reply.key?("last_id")
         @changes = reply.fetch("affected")
         @last_insert_row_id = reply.fetch("last_id")
       end
       rows = reply.fetch("rows")
+      rows.each do |row|
+        row.map! { |value| value.is_a?(Hash) ? Blob.new(value.fetch("blob").unpack1("m0")) : value }
+      end
       rows = rows.map { |row| reply.fetch("fields").zip(row).to_h } if results_as_hash
       return rows unless block_given?
       rows.each { |row| yield row }
