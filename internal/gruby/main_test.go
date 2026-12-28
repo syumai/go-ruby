@@ -1,4 +1,4 @@
-package main
+package gruby
 
 import (
 	"bytes"
@@ -38,7 +38,7 @@ func TestCommand(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out, diag bytes.Buffer
-			got := run(t.Context(), tt.args, in, &out, &diag)
+			got := Run(t.Context(), tt.args, in, &out, &diag)
 			if got != tt.status || out.String() != tt.want || !strings.Contains(diag.String(), tt.diagnostic) || tt.diagnostic == "" && diag.Len() > 0 {
 				t.Fatalf("status=%d stdout=%q stderr=%q", got, out.String(), diag.String())
 			}

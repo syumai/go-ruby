@@ -1,0 +1,60 @@
+# Development
+
+Run `make compat` for isolated gem and standard library cases or
+`make compat CASES="rack mail"` for a subset. Run `make compat-upstream`
+for selected Rails, SQLite, Rack, Roda, Sinatra, Ruby and JRuby tests.
+See [compatibility testing](../compat/README.md) for coverage, dependency
+pins, CI artifacts and regression thresholds.
+
+Run `make test`. The Makefile disables compiler optimization only for the largest
+Asyncify-generated functions to shorten the first build. Set
+`GOFLAGS_RUBY=` to use default compiler optimizations.
+
+The companion [ruby-wasm](https://github.com/syumai/ruby-wasm) checkout
+is needed only for regeneration. Place it next to this directory and run
+`make generate`. This calls Wasmify's Go plugin with wasm2go's pure Go
+backend and interrupt checks. `ruby.sha256` identifies the source reactor.
+The design follows [go-perl](https://github.com/goccy/go-perl) and
+[perl-wasm](https://github.com/goccy/perl-wasm).
+
+See [CRuby 4.1.0](https://cache.ruby-lang.org/pub/ruby/4.1/ruby-4.1.0.tar.xz),
+[licenses](../licenses), [Wasmify](../LICENSE.wasmify) and [wasm2go](../LICENSE.wasm2go).
+
+## Build an application-specific gruby
+
+Prepare the sibling ruby-wasm SDK with `make -C ../ruby-wasm wasm`. For a
+trusted application with a checksummed Gemfile.lock, run from go-ruby:
+
+```sh
+make gruby
+bin/gruby ext build -sdk ../ruby-wasm -lock /path/to/Gemfile.lock -output /tmp/ruby-app
+bash bundle.sh /tmp/ruby-app/current
+/tmp/ruby-app/current/go-ruby/bin/gruby -e 'p GRUBY_NATIVE_GEMS'
+```
+
+The SDK executes host-side extconf.rb scripts, builds supported C extensions
+for WASI and generates Go sources. The helper builds a separate Go module.
+Use a Go module replace directive pointing at that directory to embed the
+same VM. Supply the application's Ruby files and Bundler repository separately.
+See the ruby-wasm README for recipe coverage and required checksums.
+
+### Older lockfiles and platform packages
+
+For a Gemfile.lock without CHECKSUMS, or with checksums only for binary
+packages, create a separate list of source pins. Run the following from
+go-ruby, using a dedicated output directory.
+
+```sh
+bin/gruby ext build -lock /path/to/Gemfile.lock -output /tmp/ruby-app -plan -resolve
+cat /tmp/ruby-app/extensions.lock
+# After reviewing the source versions and SHA-256 digests
+bin/gruby ext build -lock /path/to/Gemfile.lock -output /tmp/ruby-app -pins /tmp/ruby-app/extensions.lock
+bash bundle.sh /tmp/ruby-app/current
+```
+
+The planning step does not run gem build scripts. It queries RubyGems.org for
+missing source hashes when explicitly given `-resolve`. Commit reviewed pins
+alongside the project to reuse them without a metadata lookup. Builds verify
+downloaded archives against these pins and reject conflicts with the lockfile.
+Use `-wasm-only` to test a reactor before generating the Go module. The next
+full build must omit this flag before running bundle.sh.

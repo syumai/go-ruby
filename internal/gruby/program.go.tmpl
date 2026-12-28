@@ -39,7 +39,7 @@ func runApp(ctx context.Context, args []string) int {
 		if data := os.Getenv("DATA_DIR"); data != "" {
 			defaults = append(defaults, "-data-dir", data)
 		}
-		return serveFS(ctx, append(append(defaults, args...), APP_ENTRY), os.Stdout, os.Stderr, app)
+		return serveFS(ctx, append(append(defaults, args...), APP_ENTRY), os.Stdout, os.Stderr, app, nil)
 	}
 	r, err := ruby.Run(ctx, fmt.Sprintf("load ['%x'].pack('H*')", APP_ENTRY), ruby.Config{FS: app, Args: args, Stdin: os.Stdin})
 	fmt.Print(r.Stdout)

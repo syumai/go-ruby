@@ -1,4 +1,4 @@
-package main
+package gruby
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -20,16 +21,18 @@ import (
 	"github.com/syumai/go-ruby/rack"
 )
 
+var projectPaths = []string{"/lib", "/vendor/*/lib", "/vendor/concurrent-ruby-*/lib/concurrent-ruby"}
+
 func serve(ctx context.Context, args []string, out, diagnostics io.Writer) int {
-	return serveFS(ctx, args, out, diagnostics, nil)
+	return serveFS(ctx, args, out, diagnostics, nil, nil)
 }
 
-func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, embedded fs.FS) int {
+func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, embedded fs.FS, prepare func(string) (string, error)) int {
 	f := flag.NewFlagSet("gruby serve", flag.ContinueOnError)
 	f.SetOutput(diagnostics)
 	var root string
 	if embedded == nil {
-		f.StringVar(&root, "root", ".", "directory to copy into the guest")
+		f.StringVar(&root, "root", "", "directory to copy into the guest")
 	}
 	addr := f.String("addr", "127.0.0.1:9292", "HTTP listen address")
 	data := f.String("data-dir", "", "writable host directory mounted at /data")
@@ -94,6 +97,18 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 	fail := func(err error) int { fmt.Fprintln(diagnostics, err); return 1 }
 	cfg.FS = embedded
 	if embedded == nil {
+		if root == "" && prepare != nil {
+			dir, err := prepare(entry)
+			if err != nil {
+				return fail(err)
+			}
+			defer os.RemoveAll(dir)
+			root, entry = dir, filepath.Base(entry)
+			paths = append(paths, projectPaths...)
+		}
+		if root == "" {
+			root = "."
+		}
 		dir, err := os.OpenRoot(root)
 		if err != nil {
 			return fail(err)

@@ -1,2 +1,5 @@
 bin/
 bench/.work/
+/examples/hello/hello
+/examples/hello/checks
+/examples/hello/ruby.test

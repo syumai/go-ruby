@@ -1,4 +1,4 @@
-package main
+package gruby
 
 import (
 	"archive/zip"
@@ -78,7 +78,7 @@ func sourceDir(ctx context.Context) (string, error) {
 func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writer) int {
 	f := flag.NewFlagSet("gruby build", flag.ContinueOnError)
 	f.SetOutput(diag)
-	root := f.String("root", "", "directory to embed in full (required)")
+	root := f.String("root", "", "directory to embed in full")
 	output := f.String("o", "app", "output executable, outside the guest root")
 	var defaults []string
 	if server {
@@ -92,7 +92,17 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		}
 		return 2
 	}
-	if *root == "" || f.NArg() > 1 {
+	if *root == "" && !server && f.NArg() == 1 {
+		if !hasOutput(f) {
+			*output = strings.TrimSuffix(filepath.Base(f.Arg(0)), ".rb")
+		}
+		if *output == "" {
+			fmt.Fprintln(diag, "empty output")
+			return 2
+		}
+		return project(ctx, "build", f.Args(), *output, nil, out, diag)
+	}
+	if (*root == "" && !server) || f.NArg() > 1 {
 		f.Usage()
 		return 2
 	}
@@ -104,6 +114,24 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		}
 	}
 	fail := func(err error) int { fmt.Fprintln(diag, err); return 1 }
+	if server && *root == "" {
+		file := f.Arg(0)
+		if file == "" {
+			file = "config.ru"
+		}
+		dir, err := rackProject(ctx, file, diag)
+		if err != nil {
+			return fail(err)
+		}
+		defer os.RemoveAll(dir)
+		*root, entry = dir, filepath.Base(file)
+		for _, path := range projectPaths {
+			defaults = append(defaults, "-I", path)
+		}
+		if !hasOutput(f) {
+			*output = "server"
+		}
+	}
 	dst, err := filepath.Abs(*output)
 	if err != nil {
 		return fail(err)
@@ -153,7 +181,8 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		data []byte
 	}{{"main.go", []byte(main)}, {"serve.go", serverSource}, {"licenses.go", noticesSource}} {
 		path := filepath.Join(work, item.name)
-		if err := os.WriteFile(path, item.data, 0600); err != nil {
+		source := strings.Replace(string(item.data), "package gruby", "package main", 1)
+		if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 			return fail(err)
 		}
 		build = append(build, path)

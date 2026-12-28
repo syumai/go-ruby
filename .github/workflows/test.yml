@@ -14,3 +14,15 @@ jobs:
       - run: make test
       - run: make gruby
       - run: bin/gruby -e 'puts RUBY_DESCRIPTION'
+      - name: Run the gruby sample and its standalone tests
+        working-directory: examples/hello
+        run: |
+          export PATH="$GITHUB_WORKSPACE/bin:$PATH"
+          gruby mod download
+          export GRUBY_OFFLINE=1
+          gruby run hello.rb Ruby
+          gruby test
+          gruby build -o hello hello.rb
+          gruby test -c -o checks
+          ./hello Ruby
+          ./checks

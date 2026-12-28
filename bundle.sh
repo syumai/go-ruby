@@ -8,7 +8,7 @@ test -s "$sdk/ruby-stdlib.zip"
 dst="$sdk/go-ruby"
 mkdir -p "$dst/internal"
 cd "$src"
-cp -f go.mod go.sum flags.sh Makefile memfs.patch ruby.go notices.go LICENSE LICENSE.wasm2go LICENSE.wasmify DISTRIBUTION.md "$dst/"
+cp -f go.mod go.sum flags.sh Makefile memfs.patch config.go ruby.go run.go notices.go LICENSE LICENSE.wasm2go LICENSE.wasmify DISTRIBUTION.md "$dst/"
 cp -R licenses "$dst/"
 cp internal/compat/nio/LICENSE.md "$dst/licenses/nio4r.md"
 cp "$sdk/extensions.lock" "$dst/licenses/extensions.lock"
@@ -18,8 +18,12 @@ if test -d "$sdk/licenses"; then
 else
   echo "Older SDK without locked gem notices. Rebuild before distribution." >&2
 fi
-cp -R rack cmd "$dst/"
-cp -R internal/compat internal/*.go "$dst/internal/"
+# Remove obsolete generated command sources left by pre-internal/gruby bundles.
+for name in build build_test ext ext_test gems licenses licenses_test main_test serve serve_test; do
+  rm -f "$dst/cmd/gruby/$name.go"
+done
+cp -R rack cmd scripts "$dst/"
+cp -R internal/gruby internal/compat internal/*.go "$dst/internal/"
 cd "$dst"
 make sync RUBY_WASM="$sdk"
 make gruby
