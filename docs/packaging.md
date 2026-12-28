@@ -87,7 +87,8 @@ gruby licenses -binary ./server -root ./app > THIRD-PARTY-NOTICES.txt
 ```
 
 Run the gruby built for the same application profile. The report includes
-the reactor hash, static extension manifest, embedded notices and Go module
+the go-ruby MIT license first, followed by runtime and dependency notices,
+including the reactor hash, static extension manifest and Go module
 versions. Library callers can walk `ruby.DistributionFiles()` as an fs.FS.
 Use `-root` for an unpacked application. The scanner reads notice files,
 checks the root and common vendor and gems layouts, and never evaluates

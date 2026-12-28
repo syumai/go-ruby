@@ -1,5 +1,6 @@
 # go-ruby
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/syumai/go-ruby/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/syumai/go-ruby/actions/workflows/test.yml)
 [![Ruby compatibility](https://github.com/syumai/go-ruby/actions/workflows/compat.yml/badge.svg?branch=main)](https://github.com/syumai/go-ruby/actions/workflows/compat.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/syumai/go-ruby.svg)](https://pkg.go.dev/github.com/syumai/go-ruby)
@@ -204,48 +205,25 @@ The Wasm build follows [perl-wasm](https://github.com/goccy/perl-wasm).
 
 ## License
 
-- **Original go-ruby code** is available under [MIT](LICENSE), including
-  the Go API, CLI and tests.
-- **The interpreter** comes from [rubywasm2go](https://github.com/syumai/rubywasm2go),
-  a translation of CRuby distributed under its [upstream terms](https://github.com/syumai/rubywasm2go/blob/main/LICENSE).
-  This follows [go-perl](https://github.com/goccy/go-perl) and
-  [perlwasm2go](https://github.com/goccy/perlwasm2go).
-- **The bundled [standard library](internal/stdlib.zip)** is a repackaged
-  subset of CRuby. This repository includes those Ruby sources in the ZIP.
-  They retain their upstream terms.
-- **CRuby 4.1.0** is distributed under a choice of the
-  [Ruby License](LICENSE-RUBY) or [BSD-2-Clause](LICENSE-BSDL). This project
-  uses the BSD option where available. Both files reproduce `COPYING` and
-  `BSDL` from the [pinned CRuby release](https://cache.ruby-lang.org/pub/ruby/4.1/ruby-4.1.0.tar.xz).
-  Individual files and bundled libraries can have separate terms. See
-  [LEGAL](licenses/LEGAL) and [third-party notices](licenses/).
+**go-ruby is licensed under the [MIT License](LICENSE).** This covers the
+original Go API, Rack adapter, gruby CLI, tests and documentation.
 
-Run [`sh scripts/package.sh`](scripts/package.sh) from the repository root to include
-the license texts and third-party notices alongside the runtime in one archive.
+The generated interpreter, [embedded Ruby standard library](internal/stdlib.zip)
+and other third-party components retain their own licenses. For CRuby, this
+build uses [BSD-2-Clause](LICENSE-BSDL) where available. The alternative
+[Ruby License](LICENSE-RUBY) and [file-specific notices](licenses/LEGAL)
+are included.
 
-### Using go-ruby in your own project
+### Distributing an executable
 
-- **Importing the module.** An import and a go.mod entry alone do not
-  redistribute the runtime. If you vendor or copy the module, preserve
-  the original copyright notices, conditions and disclaimers.
-- **Shipping a binary.** A Go application, gruby command or standalone
-  server embeds the interpreter and Ruby libraries. Include the BSD copyright,
-  conditions and disclaimer in accompanying materials, along with the MIT
-  and other applicable notices. Check [distribution requirements](DISTRIBUTION.md),
-  including source availability for the MySQL driver when linked.
-- **Your application.** The BSD terms allow commercial use and do not require
-  your own source code to be released under the Ruby license. Review your
-  gems and other dependencies separately.
-
-Generate a notice file for the exact executable you ship. For a server
-built with `gruby rack build`, run
+Export the notices from the executable you ship. For example, after
+`gruby rack build -o server config.ru`, run
 
 ```sh
 ./server licenses -strict > THIRD-PARTY-NOTICES.txt
 ```
 
-For gruby itself, use `gruby licenses -strict`. Go embedders can read
-[`ruby.DistributionFiles()`](notices.go) and add their application's notices.
-See [notice export](docs/packaging.md#exporting-bundled-licenses) for custom builds.
-
-This is a summary, not legal advice. The license texts govern.
+For the CLI, use `gruby licenses -strict`. Go applications can read
+[`ruby.DistributionFiles()`](notices.go). See the
+[redistribution guide](DISTRIBUTION.md) for the component licenses,
+packaging instructions and checks for application dependencies.

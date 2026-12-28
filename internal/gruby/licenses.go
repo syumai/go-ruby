@@ -107,6 +107,15 @@ func (r *noticeReport) review(s string) { r.issues = append(r.issues, s) }
 func (r *noticeReport) runtime(info *debug.BuildInfo, own bool, cache string) error {
 	files := ruby.DistributionFiles()
 	fmt.Fprintf(r, "go-ruby distribution notices\nGo executable %q (%s)\n", info.Path, info.GoVersion)
+	project, err := fs.ReadFile(files, "LICENSE")
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(project)) == 0 {
+		return fmt.Errorf("empty go-ruby LICENSE")
+	}
+	fmt.Fprintf(r, "\n===== %s (original code, MIT) =====\n===== LICENSE =====\n%s\n", runtimeModule, project)
+	fmt.Fprintln(r, "===== Runtime and dependency notices =====")
 	if !own {
 		r.review("runtime texts come from this gruby. Verify the target uses the same reactor and notices.")
 	}
@@ -158,7 +167,7 @@ func (r *noticeReport) runtime(info *debug.BuildInfo, own bool, cache string) er
 	}
 	aliases := map[string]string{"licenses/BSDL": "LICENSE-BSDL", "licenses/COPYING": "LICENSE-RUBY"}
 	return fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || name == "LICENSE" {
 			return err
 		}
 		data, e := fs.ReadFile(files, name)

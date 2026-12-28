@@ -2,6 +2,7 @@ package gruby
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -20,6 +21,19 @@ func TestLicenses(t *testing.T) {
 	var out, diag bytes.Buffer
 	if status := licenses([]string{"-root", dir}, &out, &diag); status != 0 {
 		t.Fatal(status, diag.String())
+	}
+	project, err := fs.ReadFile(ruby.DistributionFiles(), "LICENSE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	section := "===== github.com/syumai/go-ruby (original code, MIT) =====\n===== LICENSE =====\n" + string(project)
+	report := out.String()
+	if !strings.HasPrefix(string(project), "MIT License\n") || !strings.Contains(report, section) ||
+		strings.Count(report, "===== LICENSE =====") != 1 {
+		t.Fatal("expected one complete go-ruby MIT license section")
+	}
+	if strings.Index(report, section) > strings.Index(report, "===== LICENSE-BSDL =====") {
+		t.Fatal("go-ruby license should precede dependency notices")
 	}
 	for _, s := range []string{"===== LICENSE-BSDL =====", "===== LICENSE-RUBY =====", "licenses/BSDL", "ruby.sha256", "LICENSE.wasmify", "LICENSE.wasm2go", "application terms", "licenses/extensions.lock"} {
 		if !strings.Contains(out.String(), s) {
