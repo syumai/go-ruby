@@ -38,10 +38,10 @@ type gemBuildOptions struct {
 }
 
 func (opts gemBuildOptions) build(ctx context.Context, dest string, sources []string, log io.Writer) error {
-	if mode, err := nativeMode(); err != nil {
+	if _, err := nativeMode(); err != nil {
 		return err
-	} else if mode != "" {
-		return fmt.Errorf("CRuby gems run in Wasm: unset GRUBYNATIVE to build them")
+	} else if opts.prelink && os.Getenv("GRUBYNATIVE") != "" {
+		return fmt.Errorf("-prelink builds a Wasm reactor and cannot use GRUBYNATIVE")
 	}
 	if dest == "" {
 		if len(sources) != 1 {
@@ -57,6 +57,12 @@ func (opts gemBuildOptions) build(ctx context.Context, dest string, sources []st
 		return err
 	}
 	defer os.RemoveAll(tmp)
+	if !opts.prelink {
+		if err := opts.native(ctx, tmp, sources, log); err != nil {
+			return err
+		}
+		return os.Rename(tmp, dest)
+	}
 	args := []string{"build", tmp}
 	if opts.lock != "" {
 		args = append(args, "--lock", opts.lock)

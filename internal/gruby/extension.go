@@ -57,15 +57,17 @@ func runTool(ctx context.Context, dir, tool string, args ...string) error {
 	return nil
 }
 
-// An unset variable keeps ordinary C sources in the Wasm sandbox.
+// Like gperl, default to linking native extensions.
 // A native package may select its adapter when the application is built.
 func nativeMode() (string, error) {
 	mode := os.Getenv("GRUBYNATIVE")
 	switch mode {
-	case "", "link", "load":
+	case "":
+		return "link", nil
+	case "link", "load":
 		return mode, nil
 	default:
-		return "", fmt.Errorf("GRUBYNATIVE=%q: use link or load for trusted native code, or unset GRUBYNATIVE", mode)
+		return "", fmt.Errorf("GRUBYNATIVE=%q: use link or load for trusted native code, or leave it unset", mode)
 	}
 }
 
@@ -139,66 +141,46 @@ func compileExtension(ctx context.Context, sources []string, dst string, include
 		return err
 	}
 	info := extensionInfo{ABI: 1, Name: name, Mode: mode}
-	if mode == "" {
-		info.Mode = "wasm"
-		args = append(args, archives...)
-		sdk := os.Getenv("WASI_SDK_PATH")
-		if sdk == "" {
-			return fmt.Errorf("set WASI_SDK_PATH to a WASI SDK installation")
-		}
-		clang, err := filepath.Abs(filepath.Join(sdk, "bin", "clang"))
-		if err != nil {
-			return err
-		}
-		args = append(args, "-mexec-model=reactor", "-Wl,--export=ginput,--export=goutput,--export=ginvoke,--max-memory=16777216,-z,stack-size=1048576", "-o", "module.wasm")
-		if err := runTool(ctx, work, clang, args...); err != nil {
-			return err
-		}
-		if err := runTool(ctx, work, "go", "run", "github.com/goccy/wasm2go/cmd/wasm2go@v0.9.1", "-pure", "-step-budget", "-i", "module.wasm", "-o", filepath.Join(dst, "module.go"), "-pkg", "extension", "-import", runtimeModule+"/grubybuild/extension"); err != nil {
-			return err
-		}
+	info.Target = runtime.GOOS + "/" + runtime.GOARCH
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		return fmt.Errorf("unsupported native extension target %s", info.Target)
+	}
+	cc := os.Getenv("CC")
+	if cc == "" {
+		cc = "cc"
+	}
+	// Compile once. Only the adapter selected by the application will
+	// be imported. _go remains the default for older gruby versions.
+	args = append(args, "-fPIC", "-fvisibility=hidden", "-c", "-o", "raw.o")
+	if err := runTool(ctx, work, cc, args...); err != nil {
+		return err
+	}
+	linkDir, loadDir := dst, filepath.Join(packageDir, "_load")
+	other, alt := loadDir, "load"
+	if mode == "load" {
+		linkDir, loadDir = filepath.Join(packageDir, "_link"), dst
+		other, alt = linkDir, "link"
+	}
+	if err := os.Mkdir(other, 0700); err != nil {
+		return err
+	}
+	if err := writeAdapter(other, alt, symbol); err != nil {
+		return err
+	}
+	obj := filepath.Join(linkDir, "module.o")
+	if runtime.GOOS == "darwin" {
+		err = runTool(ctx, work, "ld", append([]string{"-r", "-exported_symbol", "_" + symbol, "-o", obj, "raw.o"}, archives...)...)
 	} else {
-		info.Target = runtime.GOOS + "/" + runtime.GOARCH
-		if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-			return fmt.Errorf("unsupported native extension target %s", info.Target)
-		}
-		cc := os.Getenv("CC")
-		if cc == "" {
-			cc = "cc"
-		}
-		// Compile once. Only the adapter selected by the application will
-		// be imported. _go remains the default for older gruby versions.
-		args = append(args, "-fPIC", "-fvisibility=hidden", "-c", "-o", "raw.o")
-		if err := runTool(ctx, work, cc, args...); err != nil {
+		if err := runTool(ctx, work, "ld", append([]string{"-r", "-o", "merged.o", "raw.o"}, archives...)...); err != nil {
 			return err
 		}
-		linkDir, loadDir := dst, filepath.Join(packageDir, "_load")
-		other, alt := loadDir, "load"
-		if mode == "load" {
-			linkDir, loadDir = filepath.Join(packageDir, "_link"), dst
-			other, alt = linkDir, "link"
-		}
-		if err := os.Mkdir(other, 0700); err != nil {
-			return err
-		}
-		if err := writeAdapter(other, alt, symbol); err != nil {
-			return err
-		}
-		obj := filepath.Join(linkDir, "module.o")
-		if runtime.GOOS == "darwin" {
-			err = runTool(ctx, work, "ld", append([]string{"-r", "-exported_symbol", "_" + symbol, "-o", obj, "raw.o"}, archives...)...)
-		} else {
-			if err := runTool(ctx, work, "ld", append([]string{"-r", "-o", "merged.o", "raw.o"}, archives...)...); err != nil {
-				return err
-			}
-			err = runTool(ctx, work, "objcopy", "--keep-global-symbol="+symbol, "merged.o", obj)
-		}
-		if err != nil {
-			return err
-		}
-		if err := runTool(ctx, work, cc, "-shared", obj, "-o", filepath.Join(loadDir, "module.so")); err != nil {
-			return err
-		}
+		err = runTool(ctx, work, "objcopy", "--keep-global-symbol="+symbol, "merged.o", obj)
+	}
+	if err != nil {
+		return err
+	}
+	if err := runTool(ctx, work, cc, "-shared", obj, "-o", filepath.Join(loadDir, "module.so")); err != nil {
+		return err
 	}
 	if err := writeAdapter(dst, info.Mode, symbol); err != nil {
 		return err
@@ -236,7 +218,7 @@ func attachExtensions(ctx context.Context, dir string, paths []string, log io.Wr
 	if err != nil {
 		return "", err
 	}
-	var packages []string
+	var packages, native []string
 	cgo := "0"
 	load := false
 	var imports, init strings.Builder
@@ -266,8 +248,12 @@ func attachExtensions(ctx context.Context, dir string, paths []string, log io.Wr
 			return "", err
 		}
 		var info extensionInfo
-		if json.Unmarshal(data, &info) != nil || info.ABI != 1 || (info.Mode != "cruby-wasm" && !featureName.MatchString(info.Name)) {
+		if json.Unmarshal(data, &info) != nil || info.ABI != 1 || (info.Mode != "cruby-wasm" && info.Mode != "cruby-native" && !featureName.MatchString(info.Name)) {
 			return "", fmt.Errorf("invalid gruby extension %s", src)
+		}
+		if info.Mode == "cruby-native" {
+			native = append(native, pkg)
+			continue
 		}
 		if info.Mode == "cruby-wasm" {
 			packages = append(packages, pkg)
@@ -278,7 +264,7 @@ func attachExtensions(ctx context.Context, dir string, paths []string, log io.Wr
 		}
 		seen[info.Name] = true
 		adapterDir := filepath.Join(pkg, "_go")
-		if (info.Mode == "link" || info.Mode == "load") && selected != "" && selected != info.Mode {
+		if (info.Mode == "link" || info.Mode == "load") && selected != info.Mode {
 			adapterDir = filepath.Join(pkg, "_"+selected)
 			if _, err := os.Stat(filepath.Join(adapterDir, "adapter.go")); err != nil {
 				return "", fmt.Errorf("%s: rebuild the native package to use GRUBYNATIVE=%s: %w", src, selected, err)
@@ -333,6 +319,12 @@ func attachExtensions(ctx context.Context, dir string, paths []string, log io.Wr
 		}
 		fmt.Fprintf(&imports, "%s %q\n", alias, runtimeModule+"/internal/grubybuild/"+alias)
 		fmt.Fprintf(&init, "ext.Register(%q,%s.Open)\n", info.Name, alias)
+	}
+	if len(native) > 0 {
+		if len(packages) > 0 || len(seen) > 0 {
+			return "", fmt.Errorf("native CRuby gems cannot mix with prelinked reactors or gruby SDK adapters")
+		}
+		return "native", linkNativeGems(ctx, dir, native, selected, log)
 	}
 	if len(packages) > 0 {
 		if err := linkGemPackages(ctx, dir, packages, log); err != nil {

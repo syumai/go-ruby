@@ -86,16 +86,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
   memcpy(out + 1, r.ptr, r.len);
   return 1 + r.len;
 }
-#ifdef __wasm__
-static unsigned char input[65536], output[65536];
-unsigned char *ginput(void) { return input; }
-unsigned char *goutput(void) { return output; }
-int ginvoke(int i, int n) {
-  return n < 0 || n > 65536 ? -1 : dispatch(i, input, n, output, sizeof output);
-}
-#else
 __attribute__((visibility("default"))) int
 GRUBY_ENTRY(int i, unsigned char *in, int n, unsigned char *out, int cap) {
   return dispatch(i, in, n, out, cap);
 }
-#endif

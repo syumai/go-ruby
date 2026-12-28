@@ -48,12 +48,11 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
 
 ## Extension isolation
 
-The standard interpreter and its C gems run in Wasm linear memory.
-The gruby SDK also translates standalone C sources to Wasm by default.
-Host services, including database pools, can still access the resources you
-grant. Build scripts such as extconf.rb execute on the build host.
-
-Only use native SDK packages from trusted sources. Both static linking and
-dynamic loading give C code the privileges of the host process. The loader
-embeds a fixed library chosen at build time. Ruby cannot select another
-library at runtime. Use process isolation for untrusted workloads.
+The standard interpreter and its bundled C gems run in Wasm linear memory.
+Host services can access resources you grant. Explicit C SDK extensions
+run as native code in the Go process. Adding a native CRuby gem package
+switches the entire application to a native CRuby subprocess. Its Ruby
+and C code can access the host filesystem, environment and network.
+Both `link` and `load` require trusted applications and dependencies.
+Build scripts also run on the host. Use OS isolation for untrusted workloads.
+See the [extension guide](../ext) for the separate Wasm prelink workflow.

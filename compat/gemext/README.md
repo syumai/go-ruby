@@ -2,24 +2,23 @@
 
 [Gemfile.lock](Gemfile.lock) is a test fixture containing the 16 source
 gem versions and checksums used in the Fizzy compatibility build. It selects
-native components only. The application also needs the Ruby logger gem
-listed in [gems.txt](gems.txt).
-
-Prepare the [ruby-wasm SDK](https://github.com/syumai/ruby-wasm#build)
-with `make wasm`, then export `GRUBY_SDK` as its absolute path.
-Use Python 3.12+ and a host Ruby with YAML. Only build trusted gems.
+native components only. The application uses logger and tsort from
+[gems.txt](gems.txt). Install the [native build prerequisites](../../ext)
+and SQLite development headers.
 
 ## Build
 
 ```sh
-gruby ext build -prelink -lock Gemfile.lock -o gems.grubyext
+gruby ext build -lock Gemfile.lock -o gems.grubyext
 gruby test -c -ext gems.grubyext -o checks
+GRUBYNATIVE=load gruby test -c -ext gems.grubyext -o checks-load
 ```
 
 ## Run
 
 ```sh
 ./checks
+./checks-load
 ./checks licenses -strict
 ```
 
@@ -32,3 +31,8 @@ process management or the Puma network server.
 From the go-ruby root, `sh scripts/test-gem-extensions.sh` runs the same
 checks in a temporary directory after `make gruby`. Set `GRUBY_GEM_CACHE`
 to a directory of previously downloaded name-version.gem archives to reuse them.
+
+Set `GRUBY_TEST_CLIENTS=1` for [five additional gems](clients.lock).
+Install the PostgreSQL and MySQL client development files, libxml2, libxslt,
+OpenSSL and mini_portile2 first. The tests exercise client APIs locally
+and do not require database servers.

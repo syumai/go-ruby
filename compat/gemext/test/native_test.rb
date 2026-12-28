@@ -2,7 +2,13 @@
 def check(name, *features)
   raise "#{name} returned the wrong result" unless yield
   features.each do |feature|
-    raise "missing native feature #{feature}" unless $LOADED_FEATURES.include?("#{feature}.so")
+    raise "missing native feature #{feature}" unless $LOADED_FEATURES.any? { |path|
+      if defined?(GRUBY_NATIVE_MODE) && GRUBY_NATIVE_MODE == "load"
+        path.end_with?("/shared/#{feature}.so", "/shared/#{feature}.bundle")
+      else
+        path == "#{feature}.so"
+      end
+    }
   end
   puts "ok #{name} #{GRUBY_NATIVE_GEMS.fetch(name)}"
 end
@@ -73,4 +79,27 @@ end
 check("rbs", "rbs_extension") do
   require "rbs"
   RBS::Parser.parse_type("Integer").to_s == "Integer"
+end
+
+if GRUBY_NATIVE_GEMS.key?("nokogiri")
+  check("nokogiri", "nokogiri/nokogiri") do
+    require "nokogiri"
+    Nokogiri::HTML5("<p>yes</p>").at_css("p").text == "yes"
+  end
+  check("pg", "pg_ext") do
+    require "pg"
+    PG.library_version > 0
+  end
+  check("mysql2", "mysql2/mysql2") do
+    require "mysql2"
+    Mysql2::Client.info[:id] > 0
+  end
+  check("nio4r", "nio4r_ext") do
+    require "nio"
+    !NIO::Selector.backends.empty?
+  end
+  check("openssl", "openssl") do
+    require "openssl"
+    OpenSSL::OPENSSL_VERSION.start_with?("OpenSSL")
+  end
 end

@@ -42,7 +42,27 @@ func New(ctx context.Context, cfg ruby.Config, entry string) (*Handler, error) {
 
 func (h *Handler) Close(ctx context.Context) error { _, err := h.s.Close(ctx); return err }
 
+// BridgeSource implements the Rack side of the buffered transport.
+func BridgeSource() string { return bridge }
+
+// Transport exchanges a base64 request and response with a Rack process.
+type Transport func(context.Context, string) (string, error)
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	Transport(h.exchange).ServeHTTP(w, req)
+}
+
+func (h *Handler) exchange(ctx context.Context, input string) (string, error) {
+	r, err := h.s.Eval(ctx, "GoRack.call('"+input+"')")
+	if err != nil || r.Exception != "" || r.Exited {
+		return "", errors.New("Rack evaluation failed")
+	}
+	var encoded string
+	err = json.Unmarshal([]byte(r.Value), &encoded)
+	return encoded, err
+}
+
+func (exchange Transport) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 8<<20))
 	if err != nil {
 		http.Error(w, "invalid or oversized request", 413)
@@ -69,19 +89,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		env["CONTENT_LENGTH"] = fmt.Sprint(len(body))
 	}
 	input, _ := json.Marshal(env)
-	r, err := h.s.Eval(req.Context(), "GoRack.call('"+base64.StdEncoding.EncodeToString(input)+"')")
-	if err != nil || r.Exception != "" || r.Exited {
+	encoded, err := exchange(req.Context(), base64.StdEncoding.EncodeToString(input))
+	if err != nil {
 		http.Error(w, "Rack evaluation failed", 500)
 		return
 	}
-	var encoded string
 	var res struct {
 		Status  int
 		Headers [][2]string
 		Body    []byte
-	}
-	if json.Unmarshal([]byte(r.Value), &encoded) != nil {
-		err = errors.New("invalid response")
 	}
 	raw, e := base64.StdEncoding.DecodeString(encoded)
 	if err != nil || e != nil || json.Unmarshal(raw, &res) != nil || res.Status < 200 || res.Status > 599 {

@@ -1,10 +1,10 @@
 # Ruby C extensions
 
 Run these commands from this directory with Go and gruby on PATH.
-For the default build, set `WASI_SDK_PATH` to the directory containing
-`bin/clang` in [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases)
-(tested with 31.0). The first translation downloads wasm2go through Go.
-The C header is part of gruby.
+Install a C compiler and linker, plus objcopy on Linux. The C header is
+part of gruby. Native extensions run with host privileges. The default
+is `GRUBYNATIVE=link`. Prefix the application build with `GRUBYNATIVE=load`
+to load the packaged shared library at runtime.
 
 ## Build
 

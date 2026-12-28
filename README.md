@@ -170,6 +170,7 @@ gruby test -c -o checks
 | `gruby gem install -dir vendor gems.txt` | Install verified gem files |
 | `gruby ext sdk DIR` | Export the bundled C header and entry adapter |
 | `gruby ext build [-o DIR] file.c [library.a ...]` | Compile a reusable extension |
+| `gruby ext build -o DIR -lock Gemfile.lock` | Compile native CRuby gem packages |
 | `gruby ext build -sdk DIR` | Build supported gems in a ruby-wasm tree |
 | `gruby licenses -strict` | Report notices and flag unresolved entries |
 
@@ -178,7 +179,7 @@ and the [framework examples](https://github.com/syumai/go-ruby-examples).
 
 ### Add C extensions
 
-From [examples/ext](examples/ext), set `WASI_SDK_PATH` to the WASI SDK root.
+From [examples/ext](examples/ext), with a C compiler and linker installed:
 
 ```sh
 gruby ext build demo.c
@@ -186,27 +187,28 @@ gruby build -ext demo.grubyext -o hello main.rb
 ./hello
 ```
 
-Repeat `-ext` for additional packages. Leave `GRUBYNATIVE` unset for Wasm.
-For trusted C code, prepare a native package with `GRUBYNATIVE=link`.
-The same package supports `GRUBYNATIVE=load gruby build` to embed and
-load the library at runtime. Both native modes run with host privileges.
-See the [SDK guide](ext) for the Ruby C API subset and packaging details.
+Like [gperl](https://github.com/goccy/go-perl), gruby defaults to
+`GRUBYNATIVE=link`. Set `GRUBYNATIVE=load` when building the application
+to embed and load shared libraries instead. Both modes run trusted code
+with host privileges. Repeat `-ext` for more packages.
 
 ### Build native gems
 
-With a prepared [ruby-wasm SDK](https://github.com/syumai/ruby-wasm),
-build unmodified source gems into a reusable Wasm package.
+Use a CRuby 4.1 development installation with a static libruby and the
+gem's build dependencies. Set `GRUBY_RUBY` if it is not on PATH.
 
 ```sh
-export GRUBY_SDK="$PWD/../ruby-wasm"
-gruby ext build -prelink -o gems.grubyext bcrypt@3.1.22 msgpack@1.8.7
-gruby build -ext gems.grubyext -o app main.rb
+gruby ext build -o gems.grubyext bcrypt@3.1.22 msgpack@1.8.7
+gruby build -ext gems.grubyext -o linked main.rb
+GRUBYNATIVE=load gruby build -ext gems.grubyext -o shared main.rb
 ```
 
 Use `gruby ext build -lock Gemfile.lock -o gems.grubyext` to select
-supported locked versions. Only run trusted gem build scripts.
-See the [gem workflow](ext#build-cruby-gems-from-source) and
-[compatibility tests](compat/gemext).
+supported locked versions. These apps bundle a native CRuby child process.
+**All Ruby code in the app has host access.** The standard Go API and apps
+without native gem packages keep the Wasm-derived interpreter.
+See the [SDK guide](ext), [runtime boundaries](docs/runtime.md#extension-isolation)
+and [gem tests](compat/gemext).
 
 ## Performance
 

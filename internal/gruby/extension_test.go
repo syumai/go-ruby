@@ -34,7 +34,9 @@ func TestExtensionCLI(t *testing.T) {
 	}
 	t.Setenv("GRUBYNATIVE", "")
 	t.Setenv("WASI_SDK_PATH", "")
-	run(1, "ext", "build", "-o", dest, "../../examples/ext/demo.c")
+	if mode, err := nativeMode(); err != nil || mode != "link" {
+		t.Fatal(mode, err)
+	}
 }
 
 func TestExtensionPackage(t *testing.T) {
@@ -93,17 +95,12 @@ func TestExtensionPackage(t *testing.T) {
 func TestGemPackageCLI(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "packed")
 	t.Setenv("GRUBYNATIVE", "load")
-	for _, args := range [][]string{
-		{"ext", "build", "-o", dest, "bcrypt"},
-		{"ext", "build", "-prelink", "-o", dest, "-lock", "Gemfile.lock"},
-	} {
-		var log bytes.Buffer
-		if Run(context.Background(), args, nil, &log, &log) != 1 || !strings.Contains(log.String(), "unset GRUBYNATIVE") {
-			t.Fatal(log.String())
-		}
+	var log bytes.Buffer
+	if Run(t.Context(), []string{"ext", "build", "-prelink", "-o", dest, "-lock", "Gemfile.lock"}, nil, &log, &log) != 1 || !strings.Contains(log.String(), "cannot use GRUBYNATIVE") {
+		t.Fatal(log.String())
 	}
 	if _, err := os.Stat(dest); !os.IsNotExist(err) {
-		t.Fatal("created a native gem package")
+		t.Fatal("left partial output")
 	}
 	t.Setenv("GRUBYNATIVE", "")
 	t.Setenv("GRUBY_SDK", t.TempDir())

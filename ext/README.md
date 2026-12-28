@@ -28,96 +28,80 @@ Standalone builds omit extension package directories from the guest filesystem.
 
 ## Build CRuby gems from source
 
-Prepare [ruby-wasm](https://github.com/syumai/ruby-wasm) with `make wasm`
-and set `GRUBY_SDK` to its absolute path (default `../ruby-wasm`).
-This path uses CRuby's real headers and the gem's own extconf.rb.
-It requires Python 3.12+, make and a host Ruby with YAML. Set
-`GRUBY_BASERUBY` to the host Ruby executable if needed. Configuration and
-build scripts run on the host, so use trusted sources.
+Use CRuby 4.1 with development headers, make, a C compiler, ld and
+(on Linux) objcopy. A CRuby built with `./configure --disable-shared`
+and `make install` supplies the static library used for linking. Set
+`GRUBY_RUBY` to its absolute Ruby executable if needed. Use the same
+CRuby build for packaging and application builds.
 
 ```sh
 gruby ext build -o password.grubyext bcrypt@3.1.22
 gruby ext build -o codecs.grubyext msgpack@1.8.7 json@2.21.2
 gruby build -ext password.grubyext -ext codecs.grubyext -o app main.rb
+GRUBYNATIVE=load gruby build -ext password.grubyext -ext codecs.grubyext -o shared main.rb
 ```
 
-Local source archives work too, for example
-`gruby ext build -o db.grubyext ./sqlite3-2.11.0.gem`. Passing a source archive directly to `-ext` recompiles it each time. A plain gem name
-selects a version in the SDK's extensions.lock. For other versions, use
-`name@version` to resolve a source digest from RubyGems. Local archives
-are trusted directly and their digests are recorded. Use a checksummed
-lockfile or reviewed source pins for reproducibility.
+Or supply a source archive such as `sqlite3-2.11.0.gem`. Passing it
+directly to `-ext` recompiles it each time. Build scripts run on the host.
+Only use trusted inputs. The packager runs the gem's extconf.rb and make,
+then collects a relocatable object, a shared library, Ruby files, gemspec
+and notices. It expects a conventional mkmf build. Gems that use custom
+build systems or additional generated runtime assets may need extra work.
 
 ```sh
-gruby ext build -lock Gemfile.lock -prelink -o gems.grubyext
+gruby ext build -lock Gemfile.lock -o gems.grubyext
 gruby build -ext gems.grubyext -o app main.rb
 ./app
 ./app licenses -strict
 ```
 
-The lockfile stays unchanged. Use `-pins extensions.lock` for missing source
-checksums or explicitly select `-resolve` to look them up. The existing
-`-output` option still produces a [custom interpreter](../docs/development.md).
-Use the application gem installer for other Ruby dependencies.
+The lockfile stays unchanged. The [packager](../internal/gruby/native/package.rb)
+selects known native gems from the GEM section. Provide source checksums,
+use `-pins extensions.lock` or explicitly request `-resolve`. Platform-specific
+binary checksums cannot verify source archives. Explicit `name@version`
+inputs use RubyGems digests or [bundled pins](../internal/gruby/native/defaults.lock).
+Local archives are trusted directly. Use gems.txt for other Ruby dependencies.
 
-Gem packages contain WASI archives, Ruby files and notices. They replace
-matching default features and keep the remaining defaults. CRuby objects
-share one Wasm memory, so gruby links the selected set together before
-translation. The first link may take several minutes. Generated reactors
-are cached in the SDK's `.wasmify/linked-gems` directory. It is safe to
-remove the cache between builds. With `-prelink`, the generated reactor
-travels with the package. A single prelinked gem package can be used
-without the SDK, Python or a host Ruby. Go, sh, patch and shasum are still
-needed to build the executable. Combining multiple gem packages requires
-the SDK to link the new set. Ordinary C SDK packages can be mixed in.
-
-See the [16-gem suite](../compat/gemext) for verified versions. Gem packages
-support Wasm only. Direct requests for unrecognized recipes fail, and
-the lockfile path selects supported recipes only. Native database clients,
-OpenSSL, Nokogiri and nio4r still use the existing compatibility paths.
+Install the headers and libraries required by the gem. SQLite3 and
+Nokogiri use system libraries. Nokogiri also needs mini_portile2 in the
+build Ruby. Put pg_config and mysql_config on PATH. Pass additional
+extconf options with e.g. `GRUBY_BUILD_PG=--with-pg-config=/path/to/pg_config`.
+See the [compatibility suite](../compat/gemext).
 
 ## Choosing a backend
 
-Leave `GRUBYNATIVE` unset for Wasm. A standalone C source then uses
-WASI SDK clang and wasm2go v0.9.1. Each interpreter gets separate linear
-memory capped at 16 MiB and a 50 million step budget per call. Prebuilt
-Wasm packages and CRuby gems always stay in Wasm.
+As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),
+select the mode when building the application. One package contains both
+forms. Only the selected form enters the executable.
 
-For trusted C sources, `GRUBYNATIVE` accepts two values. As in
-[gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),
-the application builder selects how the executable carries native code.
+| GRUBYNATIVE | C SDK | Native CRuby gems |
+| --- | --- | --- |
+| `link` (default) | Link into the Go executable using cgo | Link into the embedded CRuby executable with ruby_init_ext |
+| `load` | Load the embedded library with purego | Load packaged shared objects with CRuby require |
 
-| GRUBYNATIVE | How the application uses a native package |
-| --- | --- |
-| `link` | Link the relocatable object into the executable with cgo. |
-| `load` | Embed the shared library, extract it to a private temporary directory, load it once with purego and remove the file. Requires a dynamic loader and executable temporary filesystem. |
+The C SDK uses the standard interpreter and the restricted interface below.
+Native gem packages instead run **the entire app** in a native CRuby child
+process. They cannot be mixed with C SDK adapters or Wasm packages. The
+launcher extracts the interpreter, standard library, gems and application
+into a private temporary directory. It needs an executable temporary
+filesystem. System shared libraries must be present on the deployment host.
+Build and run on the same OS and architecture. Native Rack uses the same
+buffered Go HTTP transport. Use native database gems and host paths. The
+guest-only `-db` and virtual `/data` mount do not apply.
 
-```sh
-GRUBYNATIVE=link gruby ext build -o native.grubyext demo.c
-gruby build -ext native.grubyext -o hello-linked main.rb
-GRUBYNATIVE=load gruby build -ext native.grubyext -o hello-shared main.rb
-```
-
-The first command compiles the source once and packages both forms.
-Only the selected form enters the executable. With no override the app
-uses the package's original choice, including packages built with
-`GRUBYNATIVE=load`. Rebuild older native packages once to switch modes.
-Preparing a native package requires ld and, on Linux, objcopy.
-
-Native packages target the build host on macOS or Linux and may depend
-on system libraries. Use `CC` to select the compiler. **Only enable native
-code you trust with the host process's privileges.** Both native modes
-serialize calls per package and share C globals across sessions. A native
-crash can terminate the process. Treat all sources, archives and prebuilt
-directories as trusted build inputs. Prebuilt packages contain Go code.
-Ruby can invoke any registered method, but cannot select a new library path.
+Both modes give native code host privileges. For sandboxed CRuby gems,
+explicitly use `gruby ext build -prelink -lock Gemfile.lock -o reactor.grubyext`
+with GRUBYNATIVE unset and GRUBY_SDK set to a prepared
+[ruby-wasm](https://github.com/syumai/ruby-wasm) checkout. This separate
+workflow supports the SDK's WASI recipes and uses Python 3.12+, make
+and host Ruby with YAML. Existing prelinked packages stay in Wasm.
 
 ## API and distribution
 
 The header implements a subset of the Ruby C API. It supports top-level
 modules with singleton methods and module functions of fixed arity 0–4.
 Values are binary strings, signed 64-bit integers, booleans and nil.
-C `long` is 32 bits on wasm32. Never retain pointers to arguments.
+Never retain pointers to arguments.
 The wire format allows 64 KiB each for encoded input and output including
 framing, and up to 128 methods per package. See [demo.c](../examples/ext/demo.c).
 Use the gem workflow above for CRuby objects, GC and extconf.rb.
