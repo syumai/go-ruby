@@ -198,7 +198,7 @@ func compileExtension(ctx context.Context, sources []string, dst string, include
 
 func extensionFlags(f *flag.FlagSet) *[]string {
 	var paths []string
-	f.Func("ext", "extension package or C source (repeatable)", func(path string) error {
+	f.Func("ext", "extension package, source gem or C file (repeatable)", func(path string) error {
 		if path == "" {
 			return fmt.Errorf("empty extension path")
 		}
@@ -209,7 +209,8 @@ func extensionFlags(f *flag.FlagSet) *[]string {
 }
 
 // Packages are trusted build inputs. The guest cannot add imports at runtime.
-func attachExtensions(ctx context.Context, dir string, paths []string) (string, error) {
+func attachExtensions(ctx context.Context, dir string, paths []string, log io.Writer) (string, error) {
+	var packages []string
 	cgo := "0"
 	load := false
 	var imports, init strings.Builder
@@ -219,7 +220,13 @@ func attachExtensions(ctx context.Context, dir string, paths []string) (string, 
 		alias := fmt.Sprintf("ext%d", i)
 		dest := filepath.Join(dir, "internal/grubybuild", alias)
 		pkg := src
-		if filepath.Ext(src) == ".c" {
+		if filepath.Ext(src) == ".gem" {
+			opts := gemBuildOptions{sdk: gemSDK()}
+			pkg = filepath.Join(dir, "_"+alias+".grubyext")
+			if err := opts.build(ctx, pkg, []string{src}, log); err != nil {
+				return "", err
+			}
+		} else if filepath.Ext(src) == ".c" {
 			pkg = filepath.Join(dir, "_sources", alias)
 			if err := os.MkdirAll(pkg, 0700); err != nil {
 				return "", err
@@ -233,8 +240,12 @@ func attachExtensions(ctx context.Context, dir string, paths []string) (string, 
 			return "", err
 		}
 		var info extensionInfo
-		if json.Unmarshal(data, &info) != nil || info.ABI != 1 || !featureName.MatchString(info.Name) {
+		if json.Unmarshal(data, &info) != nil || info.ABI != 1 || (info.Mode != "cruby-wasm" && !featureName.MatchString(info.Name)) {
 			return "", fmt.Errorf("invalid gruby extension %s", src)
+		}
+		if info.Mode == "cruby-wasm" {
+			packages = append(packages, pkg)
+			continue
 		}
 		if seen[info.Name] {
 			return "", fmt.Errorf("duplicate extension %q", info.Name)
@@ -284,6 +295,14 @@ func attachExtensions(ctx context.Context, dir string, paths []string) (string, 
 		}
 		fmt.Fprintf(&imports, "%s %q\n", alias, runtimeModule+"/internal/grubybuild/"+alias)
 		fmt.Fprintf(&init, "ext.Register(%q,%s.Open)\n", info.Name, alias)
+	}
+	if len(packages) > 0 {
+		if err := linkGemPackages(ctx, dir, packages, log); err != nil {
+			return "", err
+		}
+		if len(seen) == 0 {
+			return cgo, nil
+		}
 	}
 	if load {
 		if err := addLoader(dir); err != nil {

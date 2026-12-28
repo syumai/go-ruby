@@ -165,7 +165,7 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		if err := copyRuntime(dir, staged, false); err != nil {
 			return fail(err)
 		}
-		cgo, err = attachExtensions(ctx, staged, *extensions)
+		cgo, err = attachExtensions(ctx, staged, *extensions, diag)
 		if err != nil {
 			return fail(err)
 		}

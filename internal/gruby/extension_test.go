@@ -52,13 +52,13 @@ func TestExtensionPackage(t *testing.T) {
 	write("demo/_go/adapter.go", "package extension")
 	for _, body := range []string{`{"ABI":2,"Mode":"wasm","Name":"demo"}`, `{"ABI":1,"Mode":"other","Name":"demo"}`, `{"ABI":1,"Mode":"load","Target":"bad","Name":"demo"}`, `{"ABI":1,"Mode":"wasm","Name":"../bad"}`} {
 		write("demo/gruby-extension.json", body)
-		if _, err := attachExtensions(context.Background(), t.TempDir(), []string{pkg}); err == nil {
+		if _, err := attachExtensions(context.Background(), t.TempDir(), []string{pkg}, os.Stderr); err == nil {
 			t.Fatal(body)
 		}
 	}
 	write("demo/gruby-extension.json", `{"ABI":1,"Mode":"wasm","Name":"demo"}`)
 	dst := t.TempDir()
-	if _, err := attachExtensions(context.Background(), dst, []string{pkg, pkg}); err == nil || !strings.Contains(err.Error(), "duplicate") {
+	if _, err := attachExtensions(context.Background(), dst, []string{pkg, pkg}, os.Stderr); err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dst, "licenses/extensions/demo/REVIEW.txt")); err != nil {
@@ -75,5 +75,35 @@ func TestExtensionPackage(t *testing.T) {
 	defer z.Close()
 	if len(z.File) != 1 || z.File[0].Name != "main.rb" {
 		t.Fatal("extension package exposed to guest")
+	}
+}
+
+func TestGemPackageCLI(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "packed")
+	t.Setenv("GRUBYNATIVE", "load")
+	for _, args := range [][]string{
+		{"ext", "build", "-o", dest, "bcrypt"},
+		{"ext", "build", "-prelink", "-o", dest, "-lock", "Gemfile.lock"},
+	} {
+		var log bytes.Buffer
+		if Run(context.Background(), args, nil, &log, &log) != 1 || !strings.Contains(log.String(), "GRUBYNATIVE=wasm") {
+			t.Fatal(log.String())
+		}
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatal("created a native gem package")
+	}
+	t.Setenv("GRUBYNATIVE", "")
+	t.Setenv("GRUBY_SDK", t.TempDir())
+	for _, args := range [][]string{
+		{"ext", "build", "-o", dest, "-lock", "Gemfile.lock", "msgpack"},
+		{"ext", "build", "-o", dest, "-I", "include", "bcrypt"},
+		{"ext", "build", "-o", dest, "-prelink", "demo.c"},
+		{"ext", "build", "-o", dest, "-plan", "-lock", "Gemfile.lock"},
+	} {
+		var log bytes.Buffer
+		if Run(context.Background(), args, nil, &log, &log) != 2 {
+			t.Fatal(args, log.String())
+		}
 	}
 }

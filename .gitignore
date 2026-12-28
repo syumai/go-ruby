@@ -8,3 +8,4 @@ bench/.work/
 /examples/ext/hello
 /examples/ext/server
 /examples/ext/checks
+/compat/gemext/checks

@@ -7,12 +7,15 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // A C source selects the bundled SDK. Locked gems still use extconf.rb
 // in a prepared ruby-wasm build tree.
 func buildExtensions(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprintln(diagnostics, "gruby ext build [-sdk DIR] [-prelink] [-o DIR] name@version | file.gem ...")
+		fmt.Fprintln(diagnostics, "gruby ext build [-sdk DIR] [-prelink] -o DIR -lock Gemfile.lock [-pins FILE | -resolve]")
 		fmt.Fprintln(diagnostics, "gruby ext build [-I DIR] [-o DIR] file.c [library.a ...]")
 	}
 	fs := flag.NewFlagSet("gruby ext build", flag.ContinueOnError)
@@ -27,17 +30,34 @@ func buildExtensions(ctx context.Context, args []string, out, diagnostics io.Wri
 		return nil
 	})
 	dest := fs.String("o", "", "new directory for the extension package")
-	sdk := fs.String("sdk", "../ruby-wasm", "prepared ruby-wasm checkout containing extensions.lock")
+	sdk := fs.String("sdk", gemSDK(), "prepared ruby-wasm checkout containing extensions.lock")
 	lock := fs.String("lock", "", "trusted application Gemfile.lock")
 	output := fs.String("output", "", "isolated build directory for -lock")
+	prelink := fs.Bool("prelink", false, "include the generated CRuby reactor with a gem package")
 	plan := fs.Bool("plan", false, "write extensions.lock without executing gem build scripts")
-	resolve := fs.Bool("resolve", false, "look up missing source hashes on RubyGems with -plan")
+	resolve := fs.Bool("resolve", false, "look up missing source hashes on RubyGems with -plan or -o")
 	pins := fs.String("pins", "", "reviewed extensions.lock for missing source hashes")
 	wasmOnly := fs.Bool("wasm-only", false, "skip Go source generation")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
 		}
+		return 2
+	}
+	if (*lock != "" && *dest != "") || (fs.NArg() > 0 && !strings.HasSuffix(fs.Arg(0), ".c")) {
+		if *plan || *wasmOnly || *output != "" || len(include) > 0 || (*lock != "" && fs.NArg() > 0) || (*lock == "" && (*resolve || *pins != "")) {
+			fs.Usage()
+			return 2
+		}
+		opts := gemBuildOptions{sdk: *sdk, lock: *lock, pins: *pins, resolve: *resolve, prelink: *prelink}
+		if err := opts.build(ctx, *dest, fs.Args(), diagnostics); err != nil {
+			fmt.Fprintln(diagnostics, err)
+			return 1
+		}
+		return 0
+	}
+	if *prelink {
+		fs.Usage()
 		return 2
 	}
 	if fs.NArg() > 0 || *dest != "" || len(include) > 0 {

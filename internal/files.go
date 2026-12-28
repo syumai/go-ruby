@@ -29,7 +29,9 @@ var library = sync.OnceValues(func() (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if strings.HasPrefix(f.Name, "specifications/") {
+		if name, ok := strings.CutPrefix(f.Name, "gem-data/"); ok {
+			libs["usr/local/lib/ruby/"+name] = data
+		} else if strings.HasPrefix(f.Name, "specifications/") {
 			libs["usr/local/lib/ruby/gems/4.1.0/"+f.Name] = data
 		} else {
 			name := f.Name

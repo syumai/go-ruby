@@ -27,6 +27,56 @@ Run and uncompiled test commands build a temporary executable.
 Standalone builds omit extension package directories from the guest filesystem.
 The portable `-purego` profile rejects all add-on extensions.
 
+## Build CRuby gems from source
+
+Prepare [ruby-wasm](https://github.com/syumai/ruby-wasm) with `make wasm`
+and set `GRUBY_SDK` to its absolute path (default `../ruby-wasm`).
+This path uses CRuby's real headers and the gem's own extconf.rb.
+It requires Python 3.12+, make and a host Ruby with YAML. Set
+`GRUBY_BASERUBY` to the host Ruby executable if needed. Configuration and
+build scripts run on the host, so use trusted sources.
+
+```sh
+gruby ext build -o password.grubyext bcrypt@3.1.22
+gruby ext build -o codecs.grubyext msgpack@1.8.7 json@2.21.2
+gruby build -ext password.grubyext -ext codecs.grubyext -o app main.rb
+```
+
+Local source archives work too, for example
+`gruby ext build -o db.grubyext ./sqlite3-2.11.0.gem`. Passing a source archive directly to `-ext` recompiles it each time. A plain gem name
+selects a version in the SDK's extensions.lock. For other versions, use
+`name@version` to resolve a source digest from RubyGems. Local archives
+are trusted directly and their digests are recorded. Use a checksummed
+lockfile or reviewed source pins for reproducibility.
+
+```sh
+gruby ext build -lock Gemfile.lock -prelink -o gems.grubyext
+gruby build -ext gems.grubyext -o app main.rb
+./app
+./app licenses -strict
+```
+
+The lockfile stays unchanged. Use `-pins extensions.lock` for missing source
+checksums or explicitly select `-resolve` to look them up. The existing
+`-output` option still produces a [custom interpreter](../docs/development.md).
+Use the application gem installer for other Ruby dependencies.
+
+Gem packages contain WASI archives, Ruby files and notices. They replace
+matching default features and keep the remaining defaults. CRuby objects
+share one Wasm memory, so gruby links the selected set together before
+translation. The first link may take several minutes. Generated reactors
+are cached in the SDK's `.wasmify/linked-gems` directory. It is safe to
+remove the cache between builds. With `-prelink`, the generated reactor
+travels with the package. A single prelinked gem package can be used
+without the SDK, Python or a host Ruby. Go, sh, patch and shasum are still
+needed to build the executable. Combining multiple gem packages requires
+the SDK to link the new set. Ordinary C SDK packages can be mixed in.
+
+See the [16-gem suite](../compat/gemext) for verified versions. Gem packages
+support Wasm only. Direct requests for unrecognized recipes fail, and
+the lockfile path selects supported recipes only. Native database clients,
+OpenSSL, Nokogiri and nio4r still use the existing compatibility paths.
+
 ## Choosing a backend
 
 Set `GRUBYNATIVE` when compiling the C source. Prebuilt packages keep the
@@ -61,8 +111,7 @@ Values are binary strings, signed 64-bit integers, booleans and nil.
 C `long` is 32 bits on wasm32. Never retain pointers to arguments.
 The wire format allows 64 KiB each for encoded input and output including
 framing, and up to 128 methods per package. See [demo.c](../examples/ext/demo.c).
-For gems that need CRuby's object model, GC, or extconf.rb, use the
-[locked reactor build](../docs/development.md) for supported versions.
+Use the gem workflow above for CRuby objects, GC and extconf.rb.
 Arbitrary CRuby shared objects cannot be loaded with this SDK.
 
 The package copies the source directory's `LICENSE`. Include all required

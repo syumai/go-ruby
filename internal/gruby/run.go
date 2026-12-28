@@ -105,6 +105,8 @@ func evaluate(ctx context.Context, args []string, in *os.File, out, diagnostics 
 		fmt.Fprintln(diagnostics, "       gruby serve [-root directory] [-addr host:port] [-I path] [-env NAME=value] [config.ru]")
 		fmt.Fprintln(diagnostics, "       gruby licenses [-strict] [-binary executable] [-root app] [-modcache directory]")
 		fmt.Fprintln(diagnostics, "       gruby ext sdk DIR | ext build [-I DIR] [-o DIR] file.c [library.a ...]")
+		fmt.Fprintln(diagnostics, "       gruby ext build [-prelink] [-o DIR] name@version | file.gem ...")
+		fmt.Fprintln(diagnostics, "       gruby ext build [-prelink] -o DIR -lock Gemfile.lock [-pins FILE | -resolve]")
 		fmt.Fprintln(diagnostics, "       gruby ext build [-sdk ../ruby-wasm] [-lock Gemfile.lock -output DIR [-plan [-resolve]] [-pins FILE] [-wasm-only]]")
 		flags.PrintDefaults()
 	}

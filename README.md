@@ -191,6 +191,22 @@ to Go. For trusted C code only, set `GRUBYNATIVE=link` or `GRUBYNATIVE=load`
 when compiling the extension. See the [SDK guide](ext) for the supported
 Ruby C API subset, trust boundary and packaging requirements.
 
+### Build native gems
+
+With a prepared [ruby-wasm SDK](https://github.com/syumai/ruby-wasm),
+build unmodified source gems into a reusable Wasm package.
+
+```sh
+export GRUBY_SDK="$PWD/../ruby-wasm"
+gruby ext build -prelink -o gems.grubyext bcrypt@3.1.22 msgpack@1.8.7
+gruby build -ext gems.grubyext -o app main.rb
+```
+
+Use `gruby ext build -lock Gemfile.lock -o gems.grubyext` to select
+supported locked versions. Only run trusted gem build scripts.
+See the [gem workflow](ext#build-cruby-gems-from-source) and
+[compatibility tests](compat/gemext).
+
 ### Build without external C extensions
 
 Use `-purego` to replace **all four external gem extensions** together.

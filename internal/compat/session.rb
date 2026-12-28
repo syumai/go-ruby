@@ -1,3 +1,6 @@
+# CRuby normally loads this through RubyGems before application startup.
+require "rbconfig" if defined?(GRUBY_NATIVE_GEMS) && GRUBY_NATIVE_GEMS.key?("bootsnap")
+
 # Single-threaded WASI cannot block waiting for a writer. A pipe holds
 # bytes until consumed. Empty reads with an open writer would block.
 class IO
