@@ -22,6 +22,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Writer) int {
+	if len(args) > 0 && args[0] == "licenses" {
+		return licenses(args[1:], out, diagnostics)
+	}
 	if len(args) >= 2 && args[0] == "ext" && args[1] == "build" {
 		return buildExtensions(ctx, args[2:], out, diagnostics)
 	}
@@ -37,6 +40,7 @@ func run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 	version := flags.Bool("v", false, "show the embedded Ruby version")
 	flags.Usage = func() {
 		fmt.Fprintln(diagnostics, "Usage: gruby [-i] [-e code | script.rb | -] [args...]")
+		fmt.Fprintln(diagnostics, "       gruby licenses [-strict] [-binary executable] [-root app] [-modcache directory]")
 		fmt.Fprintln(diagnostics, "       gruby ext build [-sdk ../ruby-wasm] [-lock Gemfile.lock -output DIR [-plan [-resolve]] [-pins FILE] [-wasm-only]]")
 		flags.PrintDefaults()
 	}

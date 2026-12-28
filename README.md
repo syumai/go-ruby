@@ -246,3 +246,25 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
 * Standard builds provide BCrypt::Password.create and password verification via
   Go bcrypt with costs 4 through 14. A bundle built with the bcrypt recipe uses
   the locked gem's Ruby files and its compiled bcrypt_ext instead.
+
+## Exporting bundled licenses
+
+```sh
+bin/gruby licenses -strict > runtime-notices.txt
+bin/gruby licenses -root ./app > app-notices.txt
+bin/gruby licenses -binary ./server -root ./app > THIRD-PARTY-NOTICES.txt
+```
+
+Run the gruby built for the same application profile. The report includes
+the reactor hash, static extension manifest, embedded notices and Go module
+versions. Library callers can walk `ruby.DistributionFiles()` as an fs.FS.
+Use `-root` for an unpacked application. The scanner reads notice files,
+checks the root and common vendor and gems layouts, and never evaluates
+gemspecs. It cannot infer arbitrary dependencies from Gemfile.lock alone.
+
+Like go-php, `-binary` reads Go build metadata without running the target.
+Additional Go modules use the local module cache (override with `-modcache`).
+Runtime texts always come from the invoking gruby. A different executable
+requires manual verification, as do local replacements and missing notices.
+`-strict` prints the report and exits nonzero for unresolved items.
+Check [distribution requirements](DISTRIBUTION.md) separately.
