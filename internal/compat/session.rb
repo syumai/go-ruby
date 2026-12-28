@@ -30,3 +30,34 @@ class IO
     end
   end
 end
+
+# WASI lacks advisory locking. CRuby's fallback reports EINVAL even for
+# valid operations. Report unsupported locks so callers such as RubyGems
+# can apply their own fallback without assuming a lock was acquired.
+module WASIFileOperations
+  def flock(operation)
+    super
+  rescue Errno::EINVAL
+    raise unless Integer === operation &&
+      [File::LOCK_SH, File::LOCK_EX, File::LOCK_UN].include?(operation & ~File::LOCK_NB)
+    raise Errno::ENOTSUP, "flock"
+  end
+
+  # Atomic replacements copy the previous file's metadata. WASI has no
+  # setters, but preserving an already identical value needs no change.
+  def chown(owner, group)
+    super
+  rescue Errno::ENOTSUP, Errno::ENOSYS
+    current = stat
+    raise unless [nil, -1, current.uid].include?(owner) && [nil, -1, current.gid].include?(group)
+    0
+  end
+
+  def chmod(mode)
+    super
+  rescue Errno::ENOTSUP, Errno::ENOSYS
+    raise unless Integer === mode && (mode & 0o7777) == (stat.mode & 0o7777)
+    0
+  end
+end
+File.prepend(WASIFileOperations)

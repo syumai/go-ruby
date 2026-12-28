@@ -1,7 +1,7 @@
 # Testing gruby against Ruby libraries
 
 The [compatibility workflow](../.github/workflows/compat.yml) runs on pushes,
-pull requests, manual dispatch and Mondays. Its two jobs report independently.
+pull requests, manual dispatch and Mondays. Its three jobs report independently.
 Download the logs from the workflow run, including when a job fails.
 
 ## Individual API cases
@@ -33,6 +33,55 @@ certify a whole gem. For example, Mail parses a message offline, pg and mysql2
 check errors without a database host, and Active Record uses in-memory SQLite
 with its background reaper disabled. Loofah checks read-only fragment queries.
 Mutable DOM operations and Loofah sanitization are outside this coverage.
+
+## RubyGems and Bundler upstream tests
+
+Run both tool suites, one of them, or a selection with extra files.
+
+```sh
+make compat-tools
+make compat-tools TOOLS=rubygems
+make compat-tools TOOLS=bundler
+python3 compat/tool_suites.py rubygems --extra test_gem_resolver_composed_set.rb
+GRUBY_OFFLINE=1 make compat-tools
+```
+
+The first run needs curl and network access. The [runner](tool_suites.py)
+checks the SHA-256 of the CRuby 4.1.0 source release on every run, copies
+only test trees to a temporary directory and installs [pinned test
+dependencies](tools/gems.txt) with gruby. Offline runs reuse
+`bin/tool-cache/` and the gruby gem cache. No host Ruby is required.
+
+Each suite uses a fresh gruby process with the embedded libraries. The runner
+loads whole test files without editing them or excluding individual examples.
+
+| Tool | Upstream files | Minimum tests | Harness |
+| --- | --- | ---: | --- |
+| RubyGems 4.1.4 | [test/rubygems](tools/rubygems.txt) | 518 | [test-unit](tools/rubygems.rb) with the upstream helper |
+| Bundler 4.1.4 | [spec/bundler/bundler](tools/bundler.txt) | 438 | [RSpec](tools/bundler.rb) with upstream builders, paths and helpers |
+
+The Bundler harness mounts the embedded library at the path expected by the
+specs. It bypasses the full development environment in `spec_helper.rb`.
+The selection covers Gemfile evaluation, lockfile parsing and generation,
+version selection, package archives, dependencies and resolver behavior.
+
+See `bin/tools/results.json` and the adjacent logs. A missing file, version
+mismatch, timeout, nonzero exit, incomplete summary, lower count or new
+pending case fails the job. The one allowed upstream pending case is
+`TestGemPackageTarWriter#test_add_file_signer`. RubyGems checks for
+`OpenSSL::SSL`, which this build lacks.
+
+Use repeated `--extra FILE` arguments relative to the corresponding upstream
+directory to probe new files. These runs fail on unsupported behavior too.
+For example, `test_gem_util_atomic_file_writer.rb` requires POSIX permission
+changes. Other tests outside the baseline use native build subprocesses,
+Ractors, RSA signing or live sockets. The guest cannot grant advisory
+locks. RubyGems uses its unsupported-lock fallback, so concurrent writes
+from multiple processes to a shared gem directory remain unsafe.
+
+To expand CI coverage, add the filename to the tool's list, run the suite
+and raise its minimum in `SUITES`. When upgrading CRuby, update the archive
+URL, checksum, tool versions and coverage tests together.
 
 ## Upstream regression tests
 

@@ -1,0 +1,16 @@
+ruby_version_spec.rb
+ruby_dsl_spec.rb
+dependency_spec.rb
+uri_credentials_filter_spec.rb
+uri_normalizer_spec.rb
+ci_detector_spec.rb
+current_ruby_spec.rb
+digest_spec.rb
+errors_spec.rb
+retry_spec.rb
+environment_preserver_spec.rb
+lockfile_parser_spec.rb
+dsl_spec.rb
+gem_version_promoter_spec.rb
+lockfile_generator_spec.rb
+override_spec.rb

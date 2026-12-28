@@ -51,10 +51,14 @@ func main() {
 }
 ```
 
-## RubyGems compatibility
+## Ruby compatibility
 
 [Compatibility CI](https://github.com/syumai/go-ruby/actions/workflows/compat.yml)
-exercises 66 isolated library cases and 21 selected upstream suites.
+runs the [RubyGems and Bundler unit suites](compat/README.md#rubygems-and-bundler-upstream-tests)
+with `make compat-tools`. These selected upstream files exercise the embedded
+tools, including Gemfile evaluation, dependency resolution and lockfiles.
+
+Separate jobs exercise 66 isolated library cases and 21 selected upstream suites.
 The [baseline run](https://github.com/syumai/go-ruby/actions/runs/52319646358)
 recorded 5,432 tests with 15 skips and no failures. These results cover
 specific versions and APIs. See [coverage and regression checks](compat/README.md).

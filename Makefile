@@ -1,7 +1,7 @@
 RUBY_WASM ?= ../ruby-wasm
 GOFLAGS_RUBY ?= $(shell sh flags.sh)
 export CGO_ENABLED := 0
-.PHONY: build gruby test compat compat-upstream bench bench-compare generate sync stdlib bin/optimized
+.PHONY: build gruby test compat compat-upstream compat-tools bench bench-compare generate sync stdlib bin/optimized
 
 build: gruby
 gruby:
@@ -11,6 +11,8 @@ test:
 compat: gruby
 	python3 -B -m unittest discover -s compat
 	python3 compat/run.py $(CASES)
+compat-tools: gruby
+	python3 -B compat/tool_suites.py $(TOOLS)
 compat-upstream: gruby
 	sh compat/upstream.sh
 bench:

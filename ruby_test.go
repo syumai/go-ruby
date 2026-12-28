@@ -106,3 +106,36 @@ func TestGuestLinks(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestWASIFileOperations(t *testing.T) {
+	r, err := session(t).Eval(t.Context(), `
+File.open("/tmp/metadata", "w") do |file|
+  before = file.stat
+  raise unless file.chown(before.uid, before.gid) == 0
+  raise unless file.chmod(before.mode) == 0
+  begin
+    file.chown(before.uid + 1, before.gid)
+    raise "owner change silently accepted"
+  rescue Errno::ENOTSUP, Errno::ENOSYS
+  end
+  begin
+    file.chmod(before.mode ^ 0o100)
+    raise "mode change silently accepted"
+  rescue Errno::ENOTSUP, Errno::ENOSYS
+  end
+  begin
+    file.flock(File::LOCK_EX | File::LOCK_NB)
+    raise "unsupported lock silently acquired"
+  rescue Errno::ENOTSUP
+  end
+  begin
+    file.flock(123)
+    raise "invalid lock accepted"
+  rescue Errno::EINVAL
+  end
+end
+:ok`)
+	if err != nil || r.Exception != "" || r.Value != ":ok" {
+		t.Fatal(r, err)
+	}
+}

@@ -17,6 +17,8 @@ jobs:
         include:
           - target: compat
             report: compat
+          - target: compat-tools
+            report: tools
           - target: compat-upstream
             report: suites
     steps:
