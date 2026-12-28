@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/syumai/go-ruby/internal/internal/wasm2go/base"
+	"github.com/syumai/rubywasm2go/base"
 )
 
 // dataFS reserves /data for one explicitly authorized, writable host directory.

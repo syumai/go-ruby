@@ -19,7 +19,10 @@ import (
 const minLocals = 48000
 
 func main() {
-	paths, err := filepath.Glob("internal/internal/wasm2go/p*/p*_pure.go")
+	if len(os.Args) != 2 {
+		log.Fatal("expected generated runtime directory")
+	}
+	paths, err := filepath.Glob(filepath.Join(os.Args[1], "p*/p*_pure.go"))
 	if err != nil || len(paths) == 0 {
 		log.Fatal("no wasm2go sources found")
 	}

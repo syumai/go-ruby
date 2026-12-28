@@ -1,5 +1,5 @@
 name: Test
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
@@ -11,6 +11,7 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: false
+      - run: sh scripts/verify-runtime.sh
       - run: make test
       - run: make gruby
       - run: bin/gruby -e 'puts RUBY_DESCRIPTION'
@@ -26,3 +27,12 @@ jobs:
           gruby test -c -o checks
           ./hello Ruby
           ./checks
+      - name: Package runtime and licenses
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        run: sh scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: go-ruby-distribution
+          path: bin/gruby_*.tar.gz
+          if-no-files-found: error

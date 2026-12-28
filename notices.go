@@ -5,7 +5,7 @@ import (
 	"io/fs"
 )
 
-//go:embed LICENSE LICENSE.* DISTRIBUTION.md ruby.sha256 licenses
+//go:embed LICENSE LICENSE-* LICENSE.* DISTRIBUTION.md ruby.sha256 licenses
 var distributionFiles embed.FS
 
 // DistributionFiles returns the embedded interpreter notices and build identity.

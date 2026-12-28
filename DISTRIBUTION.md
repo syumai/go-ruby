@@ -1,13 +1,29 @@
 # Redistribution of go-ruby and gruby
 
+Run `sh scripts/package.sh` from a clean checkout to package the standard CLI for the current host
+with these files. The archive is written to `bin/gruby_*.tar.gz`.
+
 For a binary, Go module or application containing the translated VM, provide
-LICENSE, LICENSE.wasmify, LICENSE.wasm2go, this file and the licenses/
-directory with the release. The project, Wasmify and wasm2go use MIT terms.
+the notices from the matching build. To ship them as separate files, include
+`LICENSE`, `LICENSE-RUBY`, `LICENSE-BSDL`, `LICENSE.wasmify`, `LICENSE.wasm2go`,
+`DISTRIBUTION.md`, `ruby.sha256` and the complete `licenses/` directory.
+Alternatively, ship the reviewed output of `gruby licenses -strict` for the CLI
+or `./server licenses -strict` for a server built by gruby. Keep any required
+source links and separately distributed application notices with the release.
+
+The original project code, Wasmify and wasm2go use MIT terms.
+The standard build imports [rubywasm2go](https://github.com/syumai/rubywasm2go).
+Its license statement and distribution guide are in the matching version
+under licenses/go. Its LICENSE-MIT is this project's LICENSE. The two
+CRuby texts and component notices are shared between the modules.
 Keep original notices in source distributions. The generated VM includes
 the CRuby runtime, static libraries and embedded Ruby code.
+This build uses the BSD-2-Clause option for CRuby where available.
 
 * Read [the reactor notices](licenses/REACTOR.md). CRuby's BSD option
   requires the copyright, conditions and disclaimer with binaries.
+  See [LICENSE-BSDL](LICENSE-BSDL), [LICENSE-RUBY](LICENSE-RUBY) and
+  [the file-specific notices](licenses/LEGAL).
   Use the LEGAL file to review components with other terms.
 * licenses/go includes runtime and dependency notices for the standard
   gruby build. Check the actual build with `go version -m ./bin/gruby`

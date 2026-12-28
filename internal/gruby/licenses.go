@@ -156,6 +156,7 @@ func (r *noticeReport) runtime(info *debug.BuildInfo, own bool, cache string) er
 			}
 		}
 	}
+	aliases := map[string]string{"licenses/BSDL": "LICENSE-BSDL", "licenses/COPYING": "LICENSE-RUBY"}
 	return fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -163,6 +164,18 @@ func (r *noticeReport) runtime(info *debug.BuildInfo, own bool, cache string) er
 		data, e := fs.ReadFile(files, name)
 		if e != nil {
 			return e
+		}
+		// Root copies carry the same upstream text as the original filenames.
+		if alias := aliases[name]; alias != "" {
+			original, err := fs.ReadFile(files, alias)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(data, original) {
+				return fmt.Errorf("license mismatch: %s and %s", name, alias)
+			}
+			fmt.Fprintf(r, "\n===== %s (see %s) =====\n", name, alias)
+			return nil
 		}
 		if path.Base(name) == "REVIEW.txt" || len(bytes.TrimSpace(data)) == 0 && name != "licenses/extensions.lock" {
 			r.review(name)

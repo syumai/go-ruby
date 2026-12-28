@@ -21,7 +21,7 @@ func TestLicenses(t *testing.T) {
 	if status := licenses([]string{"-root", dir}, &out, &diag); status != 0 {
 		t.Fatal(status, diag.String())
 	}
-	for _, s := range []string{"licenses/BSDL", "ruby.sha256", "LICENSE.wasmify", "LICENSE.wasm2go", "application terms", "licenses/extensions.lock"} {
+	for _, s := range []string{"===== LICENSE-BSDL =====", "===== LICENSE-RUBY =====", "licenses/BSDL", "ruby.sha256", "LICENSE.wasmify", "LICENSE.wasm2go", "application terms", "licenses/extensions.lock"} {
 		if !strings.Contains(out.String(), s) {
 			t.Fatal("missing", s)
 		}

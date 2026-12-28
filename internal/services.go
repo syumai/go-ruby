@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/microcosm-cc/bluemonday"
-	"github.com/syumai/go-ruby/internal/internal/wasm2go/base"
+	"github.com/syumai/rubywasm2go/base"
 	"golang.org/x/net/html"
 )
 

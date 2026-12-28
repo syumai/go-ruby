@@ -73,7 +73,8 @@ Following gperl's SDK approach, build extensions in a prepared
 `bin/gruby ext build -sdk ../ruby-wasm`. This runs trusted gem build
 scripts against the target Ruby configuration. Update extensions.lock in
 the SDK to change the input set. Run `make relink` in ruby-wasm, then
-`make generate` and `make gruby` here to embed the new reactor.
+follow the [runtime refresh steps](development.md#refresh-the-standard-interpreter).
+For a single application, use the [isolated build](development.md#build-an-application-specific-gruby).
 The sync step applies memfs.patch to
 enable guest symbolic links in the generated WASI filesystem.
 

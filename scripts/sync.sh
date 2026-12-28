@@ -1,16 +1,31 @@
 #!/bin/sh
-# Refresh generated sources from a trusted ruby-wasm build.
+# Refresh the bridge and stdlib, keeping the default interpreter out of tree.
 set -eu
 sdk=$1
 test -s "$sdk/build/internal/internal/wasm2go/data.bin.gz"
 test -s "$sdk/ruby-stdlib.zip"
 test -s "$sdk/build/internal/ruby.go"
 test -s "$sdk/ruby.wasm"
-mkdir -p internal/internal
-rm -rf internal/internal/wasm2go
-cp -R "$sdk/build/internal/internal/wasm2go" internal/internal/
-patch -p1 < memfs.patch
-go run ./scripts/locals
+work=bin/.runtime-build
+if test "${LOCAL_RUNTIME:-0}" = 1; then work=.; fi
+root="$work/internal/internal/wasm2go"
+mkdir -p "$work/internal/internal"
+rm -rf "$root"
+cp -R "$sdk/build/internal/internal/wasm2go" "$work/internal/internal/"
+patch -d "$work" -p1 < memfs.patch
+go run ./scripts/locals "$root"
 cp "$sdk/build/internal/ruby.go" internal/
 cp "$sdk/ruby-stdlib.zip" internal/stdlib.zip
 (cd "$sdk" && shasum -a 256 ruby.wasm) > ruby.sha256
+
+# Custom Gemfile.lock builds must also work when imported via go.mod replace.
+# A replace inside the generated module would be ignored by downstream Go apps.
+from=github.com/syumai/go-ruby/internal/internal/wasm2go
+to=github.com/syumai/rubywasm2go
+if test "${LOCAL_RUNTIME:-0}" = 1; then old=$from; from=$to; to=$old; fi
+for file in internal/*.go; do
+    if grep -qF "$from" "$file"; then
+        sed "s|$from|$to|g" "$file" > "$file.tmp"
+        mv "$file.tmp" "$file"
+    fi
+done

@@ -158,7 +158,21 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 	main := strings.NewReplacer("APP_ENTRY", strconv.Quote("/"+entry), "APP_SERVER", strconv.FormatBool(server), "APP_DEFAULTS", fmt.Sprintf("%#v", defaults)).Replace(programSource)
 	build := []string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", dst}
 	// Match flags.sh without requiring a shell on the build machine.
-	chunks, err := filepath.Glob(filepath.Join(dir, "internal/internal/wasm2go/p*/p*_pure.go"))
+	prefix := runtimeModule + "/internal/internal/wasm2go"
+	generated := filepath.Join(dir, "internal/internal/wasm2go")
+	if _, err := os.Stat(generated); os.IsNotExist(err) {
+		prefix = "github.com/syumai/rubywasm2go"
+		list := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-f", "{{.Dir}}", prefix)
+		list.Dir = dir
+		list.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
+		list.Stderr = diag
+		path, err := list.Output()
+		if err != nil {
+			return fail(err)
+		}
+		generated = strings.TrimSpace(string(path))
+	}
+	chunks, err := filepath.Glob(filepath.Join(generated, "p*/p*_pure.go"))
 	if err != nil {
 		return fail(err)
 	}
@@ -173,7 +187,7 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		}
 		pkg := filepath.Base(filepath.Dir(chunk))
 		if info.Size() > 1200000 && pkg != vm {
-			build = append(build, "-gcflags="+runtimeModule+"/internal/internal/wasm2go/"+pkg+"=-N -l")
+			build = append(build, "-gcflags="+prefix+"/"+pkg+"=-N -l")
 		}
 	}
 	for _, item := range []struct {

@@ -14,8 +14,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/syumai/go-ruby/internal/internal/wasm2go"
-	"github.com/syumai/go-ruby/internal/internal/wasm2go/base"
+	"github.com/syumai/rubywasm2go"
+	"github.com/syumai/rubywasm2go/base"
 )
 
 var (

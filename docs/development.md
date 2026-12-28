@@ -27,6 +27,32 @@ The design follows [go-perl](https://github.com/goccy/go-perl) and
 See [CRuby 4.1.0](https://cache.ruby-lang.org/pub/ruby/4.1/ruby-4.1.0.tar.xz),
 [licenses](../licenses), [Wasmify](../LICENSE.wasmify) and [wasm2go](../LICENSE.wasm2go).
 
+## Refresh the standard interpreter
+
+The public Go API and CLI use the version of
+[rubywasm2go](https://github.com/syumai/rubywasm2go) in go.mod. Normal
+consumers only need Go. Maintainers can reproduce the module from the
+matching ruby-wasm SDK with these commands from go-ruby.
+
+```sh
+make generate
+python3 scripts/export-runtime.py bin/.runtime-export
+(cd bin/.runtime-export && shasum -a 256 -c ruby_wasm2go.sha256)
+```
+
+Use a new output directory. The export rewrites package imports and
+linkname targets and includes the source reactor digest, generated files
+and notices. Compare against the manifest in rubywasm2go with
+`(cd bin/.runtime-export && shasum -a 256 -c ../../../rubywasm2go/ruby_wasm2go.sha256)`
+when checking an unchanged release.
+
+For a new release, replace the files listed in the previous runtime manifest,
+remove obsolete chunks, review the license texts and publish the generated
+module first. Pin it here with `go get github.com/syumai/rubywasm2go@REVISION`.
+Update the versioned LICENSE and DISTRIBUTION.md in licenses/go, run
+`go mod tidy`, then `make test` and both compatibility targets before
+publishing go-ruby. Keep the bridge and stdlib from the same build.
+
 ## Build an application-specific gruby
 
 Prepare the sibling ruby-wasm SDK with `make -C ../ruby-wasm wasm`. For a
@@ -40,7 +66,9 @@ bash bundle.sh /tmp/ruby-app/current
 ```
 
 The SDK executes host-side extconf.rb scripts, builds supported C extensions
-for WASI and generates Go sources. The helper builds a separate Go module.
+for WASI and generates Go sources. The helper builds a separate Go module. It uses a private generated
+runtime within that module so downstream users inherit the locked extensions
+without a second replace directive.
 Use a Go module replace directive pointing at that directory to embed the
 same VM. Supply the application's Ruby files and Bundler repository separately.
 See the ruby-wasm README for recipe coverage and required checksums.

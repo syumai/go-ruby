@@ -12,7 +12,7 @@ import (
 	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/json"
-	"github.com/syumai/go-ruby/internal/internal/wasm2go/base"
+	"github.com/syumai/rubywasm2go/base"
 	"hash"
 	"io"
 	"os"

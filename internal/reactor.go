@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/syumai/go-ruby/internal/internal/wasm2go"
-	"github.com/syumai/go-ruby/internal/internal/wasm2go/base"
+	"github.com/syumai/rubywasm2go"
+	"github.com/syumai/rubywasm2go/base"
 )
 
 type Reactor struct {
