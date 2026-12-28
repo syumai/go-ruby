@@ -4,18 +4,16 @@ set -eu
 gruby="$PWD/bin/gruby"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cd compat/gemext
+cd compat/gemext/sdk
 unset GRUBYNATIVE
 "$gruby" ext build -lock Gemfile.lock -o "$tmp/gems.grubyext"
-set -- -ext "$tmp/gems.grubyext"
-if [ "${GRUBY_TEST_CLIENTS:-}" = 1 ]; then
-  "$gruby" ext build -lock clients.lock -o "$tmp/clients.grubyext"
-  set -- "$@" -ext "$tmp/clients.grubyext"
-fi
+export GRUBY_RUBY="$tmp/missing-ruby"
 for mode in link load; do
-  GRUBYNATIVE=$mode "$gruby" test -c "$@" -o "$tmp/checks"
-  "$tmp/checks"
+  GRUBYNATIVE=$mode "$gruby" test -c -ext "$tmp/gems.grubyext" -o "$tmp/checks"
+  PATH="$tmp" "$tmp/checks" > "$tmp/results"
+  cat "$tmp/results"
+  test "$(grep -c "^ok wasm32-wasi $mode " "$tmp/results")" -eq 4
   "$tmp/checks" licenses -strict > "$tmp/notices"
   grep -q "GRUBYNATIVE=$mode" "$tmp/notices"
-  grep -q 'Native gem sqlite3 2.11.0' "$tmp/notices"
+  grep -q 'Native gem websocket-driver 0.9.2' "$tmp/notices"
 done

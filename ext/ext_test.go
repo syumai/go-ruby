@@ -54,3 +54,28 @@ func TestTable(t *testing.T) {
 		s.Close()
 	}
 }
+
+func TestNestedOwnersAndInstanceMethods(t *testing.T) {
+	m := &fake{table: "BCrypt::+Engine.salt/2\x00+String@blank?/0\x00"}
+	Register("nested", func() Module { return m })
+	defer delete(factories, "nested")
+	var s Set
+	files, err := s.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	body := string(files["nested.rb"])
+	for _, part := range []string{"module BCrypt\nclass Engine\ndef self.salt(a,b)", "class String\ndef blank?()", `call("nested",1,[self])`} {
+		if !strings.Contains(body, part) {
+			t.Fatalf("missing %q in %s", part, body)
+		}
+	}
+	for _, bad := range []string{"Foo::bad.echo/1\x00", "Foo::+X;exit.go/1\x00", "Foo::@go/1\x00"} {
+		m.table = bad
+		var invalid Set
+		if _, err := invalid.Open(); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}

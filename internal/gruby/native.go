@@ -9,9 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/syumai/go-ruby/ext"
 )
 
 //go:embed native/package.rb
@@ -19,15 +22,6 @@ var nativePackage string
 
 //go:embed native/defaults.lock
 var nativePins string
-
-//go:embed native/link.rb
-var nativeLink string
-
-//go:embed native/program.go.tmpl
-var nativeProgram string
-
-//go:embed native/boot.rb
-var nativeBoot []byte
 
 func hostRuby(ctx context.Context, log io.Writer, script string, args ...string) error {
 	ruby := os.Getenv("GRUBY_RUBY")
@@ -37,7 +31,7 @@ func hostRuby(ctx context.Context, log io.Writer, script string, args ...string)
 	cmd := exec.CommandContext(ctx, ruby, append([]string{"-e", script, "--"}, args...)...)
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("native CRuby build (set GRUBY_RUBY to a CRuby 4.1+ development installation): %w", err)
+		return fmt.Errorf("build gem against gruby SDK (GRUBY_RUBY selects the build Ruby): %w", err)
 	}
 	return nil
 }
@@ -55,41 +49,129 @@ func (opts gemBuildOptions) native(ctx context.Context, dest string, sources []s
 	if err != nil {
 		return err
 	}
-	script := "DEFAULT_PINS=" + strconv.Quote(nativePins) + "\n" + nativePackage
-	args := []string{dest, opts.lock, opts.pins, strconv.FormatBool(opts.resolve), cache}
+	sdk, err := os.MkdirTemp("", "gruby-headers-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(sdk)
+	if err = ext.WriteSDK(sdk); err != nil {
+		return err
+	}
+	script := "SDK_TARGET=" + strconv.Quote(runtime.GOOS+"/"+runtime.GOARCH) + "\nDEFAULT_PINS=" + strconv.Quote(nativePins) + "\n" + nativePackage
+	args := []string{sdk, dest, opts.lock, opts.pins, strconv.FormatBool(opts.resolve), cache}
 	return hostRuby(ctx, log, script, append(args, sources...)...)
 }
 
-func linkNativeGems(ctx context.Context, dir string, paths []string, mode string, log io.Writer) error {
-	for key, want := range map[string]string{"GOOS": runtime.GOOS, "GOARCH": runtime.GOARCH} {
-		if got := os.Getenv(key); got != "" && got != want {
-			return fmt.Errorf("native CRuby requires %s=%s", key, want)
-		}
+type gemModule struct {
+	Feature string
+	Entry   string
+}
+type sdkGem struct {
+	Version  string
+	Sha      string
+	Features []gemModule
+}
+type sdkPackage struct {
+	Gems   map[string]sdkGem
+	Target string
+}
+
+func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]string, error) {
+	var info sdkPackage
+	if err := json.Unmarshal(data, &info); err != nil {
+		return nil, err
 	}
-	work := filepath.Dir(dir)
-	host := filepath.Join(work, "host")
-	licenses := filepath.Join(dir, "licenses")
-	for _, remove := range []string{"native", "go/github.com/syumai/rubywasm2go@*"} {
-		matches, err := filepath.Glob(filepath.Join(licenses, remove))
-		if err != nil {
-			return err
+	if info.Target != runtime.GOOS+"/"+runtime.GOARCH || len(info.Gems) == 0 {
+		return nil, fmt.Errorf("incompatible gem SDK package %s", pkg)
+	}
+	var modules []string
+	for name, g := range info.Gems {
+		id := name + "-" + g.Version
+		if !gemID.MatchString(id) || len(g.Features) == 0 || seen[name] {
+			return nil, fmt.Errorf("invalid or duplicate SDK gem %q", name)
 		}
-		for _, m := range matches {
-			if err := os.RemoveAll(m); err != nil {
-				return err
+		seen[name] = true
+		target := filepath.Join(dir, "internal/compat/gruby_gems", id, "lib")
+		if err := os.CopyFS(target, os.DirFS(filepath.Join(pkg, "gems", id, "lib"))); err != nil {
+			return nil, err
+		}
+		notices := filepath.Join(dir, "licenses/native-sdk", id)
+		if err := os.CopyFS(notices, os.DirFS(filepath.Join(pkg, "licenses", id))); err != nil {
+			return nil, err
+		}
+		report := fmt.Sprintf("Native gem %s %s\nSHA256 %s\nGRUBYNATIVE=%s\n", name, g.Version, g.Sha, mode)
+		if err := os.WriteFile(filepath.Join(notices, "BUILD.txt"), []byte(report), 0600); err != nil {
+			return nil, err
+		}
+		for _, f := range g.Features {
+			if !sdkFeature.MatchString(f.Feature) || !featureName.MatchString(f.Entry) || seen["/"+f.Feature] {
+				return nil, fmt.Errorf("invalid or duplicate SDK feature %q", f.Feature)
+			}
+			seen["/"+f.Feature] = true
+			tmp := filepath.Join(dir, "_sdk", f.Entry)
+			adapter := filepath.Join(tmp, "_go")
+			if err := os.MkdirAll(adapter, 0700); err != nil {
+				return nil, err
+			}
+			if err := writeAdapter(adapter, mode, f.Entry); err != nil {
+				return nil, err
+			}
+			object := map[string]string{"link": "module.o", "load": "module.so"}[mode]
+			if err := copyGemFile(filepath.Join(pkg, "modules", f.Entry, object), filepath.Join(adapter, object)); err != nil {
+				return nil, err
+			}
+			b, err := json.Marshal(extensionInfo{ABI: 1, Name: f.Entry, Mode: mode, Target: info.Target})
+			if err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(filepath.Join(tmp, "gruby-extension.json"), b, 0600); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(filepath.Join(tmp, "LICENSE"), []byte("See licenses/native-sdk/"+id), 0600); err != nil {
+				return nil, err
+			}
+			modules = append(modules, tmp)
+			wrapper := filepath.Join(dir, "internal/compat/gruby_gems/features", f.Feature+".rb")
+			if err := os.MkdirAll(filepath.Dir(wrapper), 0700); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(wrapper, []byte(fmt.Sprintf("require %q\n", f.Entry)), 0600); err != nil {
+				return nil, err
 			}
 		}
 	}
-	if err := hostRuby(ctx, log, nativeLink, append([]string{host, licenses, mode}, paths...)...); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(host, "boot.rb"), nativeBoot, 0600); err != nil {
-		return err
-	}
-	return packApp(host, "bin/ruby", filepath.Join(work, "host.zip"))
+	return modules, nil
 }
 
-func nativeMain(entry string, server bool, defaults []string) string {
-	opts, _ := json.Marshal(defaults)
-	return strings.NewReplacer("APP_ENTRY", strconv.Quote(entry), "APP_SERVER", strconv.FormatBool(server), "APP_DEFAULTS", strconv.Quote(string(opts))).Replace(nativeProgram)
+var gemID = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*-[0-9][a-zA-Z0-9_.-]*$`)
+var sdkFeature = regexp.MustCompile(`^([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_]+$`)
+
+func enableSDKGems(dir, mode string) error {
+	root := filepath.Join(dir, "internal/compat/gruby_gems")
+	names, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	var boot strings.Builder
+	boot.WriteString("sdk_versions = GRUBY_NATIVE_GEMS.dup\n")
+	for _, id := range names {
+		if id.Name() == "features" {
+			continue
+		}
+		i := strings.LastIndex(id.Name(), "-")
+		name, version := id.Name()[:i], id.Name()[i+1:]
+		fmt.Fprintf(&boot, "sdk_versions[%q] = %q.freeze\n", name, version)
+	}
+	fmt.Fprintf(&boot, `Object.send(:remove_const, :GRUBY_NATIVE_GEMS)
+GRUBY_NATIVE_GEMS = sdk_versions.freeze
+GRUBY_NATIVE_MODE = %q.freeze
+sdk_root = File.join(__dir__, 'gruby_gems')
+$LOAD_PATH.unshift(File.join(sdk_root, 'features'), *Dir[File.join(sdk_root,'*/lib')])
+`, mode)
+	path := filepath.Join(dir, "internal/compat/session.rb")
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append([]byte(boot.String()), src...), 0600)
 }

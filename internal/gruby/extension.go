@@ -116,7 +116,7 @@ func compileExtension(ctx context.Context, sources []string, dst string, include
 	if err := os.WriteFile(filepath.Join(work, "unit.c"), code, 0600); err != nil {
 		return err
 	}
-	args := []string{"-O2", "-Iinclude", "-iquote", filepath.Dir(src), "-DGRUBY_INIT=Init_" + name, "-DGRUBY_ENTRY=" + symbol, "unit.c"}
+	args := []string{"-O2", "-Iinclude", "-iquote", filepath.Dir(src), "-DGRUBY_INIT=Init_" + name, "-DGRUBY_ENTRY=" + symbol, "-Dgruby_sdk_state=" + symbol + "_state", "unit.c"}
 	for _, inc := range include {
 		args = append(args, "-I", inc)
 	}
@@ -218,13 +218,15 @@ func attachExtensions(ctx context.Context, dir string, paths []string, log io.Wr
 	if err != nil {
 		return "", err
 	}
-	var packages, native []string
+	var packages []string
+	gems := map[string]bool{}
 	cgo := "0"
 	load := false
 	var imports, init strings.Builder
 	fmt.Fprintf(&imports, "package internal\nimport (\n%q\n", runtimeModule+"/ext")
 	seen := map[string]bool{}
-	for i, src := range paths {
+	for i := 0; i < len(paths); i++ {
+		src := paths[i]
 		alias := fmt.Sprintf("ext%d", i)
 		dest := filepath.Join(dir, "internal/grubybuild", alias)
 		pkg := src
@@ -248,11 +250,21 @@ func attachExtensions(ctx context.Context, dir string, paths []string, log io.Wr
 			return "", err
 		}
 		var info extensionInfo
-		if json.Unmarshal(data, &info) != nil || info.ABI != 1 || (info.Mode != "cruby-wasm" && info.Mode != "cruby-native" && !featureName.MatchString(info.Name)) {
+		if json.Unmarshal(data, &info) != nil || info.ABI != 1 {
 			return "", fmt.Errorf("invalid gruby extension %s", src)
 		}
 		if info.Mode == "cruby-native" {
-			native = append(native, pkg)
+			return "", fmt.Errorf("%s bundles a host CRuby extension. Rebuild it with gruby ext build for the Wasm interpreter", src)
+		}
+		if info.Mode != "cruby-wasm" && info.Mode != "gem-sdk" && !featureName.MatchString(info.Name) {
+			return "", fmt.Errorf("invalid gruby extension %s", src)
+		}
+		if info.Mode == "gem-sdk" {
+			modules, err := stageGems(dir, pkg, selected, data, gems)
+			if err != nil {
+				return "", err
+			}
+			paths = append(paths, modules...)
 			continue
 		}
 		if info.Mode == "cruby-wasm" {
@@ -320,11 +332,10 @@ func attachExtensions(ctx context.Context, dir string, paths []string, log io.Wr
 		fmt.Fprintf(&imports, "%s %q\n", alias, runtimeModule+"/internal/grubybuild/"+alias)
 		fmt.Fprintf(&init, "ext.Register(%q,%s.Open)\n", info.Name, alias)
 	}
-	if len(native) > 0 {
-		if len(packages) > 0 || len(seen) > 0 {
-			return "", fmt.Errorf("native CRuby gems cannot mix with prelinked reactors or gruby SDK adapters")
+	if len(gems) > 0 {
+		if err := enableSDKGems(dir, selected); err != nil {
+			return "", err
 		}
-		return "native", linkNativeGems(ctx, dir, native, selected, log)
 	}
 	if len(packages) > 0 {
 		if err := linkGemPackages(ctx, dir, packages, log); err != nil {

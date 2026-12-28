@@ -116,3 +116,16 @@ func TestGemPackageCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectHostInterpreterPackage(t *testing.T) {
+	pkg := t.TempDir()
+	if err := os.WriteFile(filepath.Join(pkg, "gruby-extension.json"), []byte(`{"ABI":1,"Mode":"cruby-native"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"link", "load"} {
+		t.Setenv("GRUBYNATIVE", mode)
+		if _, err := attachExtensions(t.Context(), t.TempDir(), []string{pkg}, os.Stderr); err == nil || !strings.Contains(err.Error(), "Rebuild") {
+			t.Fatalf("%s: %v", mode, err)
+		}
+	}
+}

@@ -10,12 +10,12 @@ import (
 	"strings"
 )
 
-// Standalone C uses the bundled SDK. Gems use host CRuby unless the caller
-// explicitly requests a prelinked reactor or a custom ruby-wasm build.
+// C sources and gems use the bundled SDK. Only -prelink and custom
+// interpreter builds require a ruby-wasm checkout.
 func buildExtensions(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
 		fmt.Fprintln(diagnostics, "Use trusted sources only. GRUBYNATIVE=link (default) or load selects native code at app build time.")
-		fmt.Fprintln(diagnostics, "Native gems require CRuby 4.1+ (GRUBY_RUBY) and run the entire app with host privileges.")
+		fmt.Fprintln(diagnostics, "GRUBY_RUBY selects the build Ruby for extconf.rb. Applications keep the Wasm interpreter.")
 		fmt.Fprintln(diagnostics, "gruby ext build [-sdk DIR] [-prelink] [-o DIR] name@version | file.gem ...")
 		fmt.Fprintln(diagnostics, "gruby ext build [-sdk DIR] [-prelink] -o DIR -lock Gemfile.lock [-pins FILE | -resolve]")
 		fmt.Fprintln(diagnostics, "gruby ext build [-I DIR] [-o DIR] file.c [library.a ...]")

@@ -9,11 +9,12 @@ require "shellwords"
 require "fileutils"
 require "open-uri"
 
-abort "native extensions require CRuby 4.1 or later" unless RUBY_ENGINE == "ruby" && RUBY_VERSION >= "4.1"
+abort "extconf.rb requires CRuby" unless RUBY_ENGINE == "ruby"
 CFG = RbConfig::CONFIG
-DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
+SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
+SDK_GEMS = %w[bcrypt erb websocket-driver fast_blank]
 KNOWN = %w[
   bcrypt bigdecimal bootsnap date debug erb json msgpack prism puma racc rbs
   sqlite3 stringio strscan websocket-driver nokogiri pg mysql2 nio4r openssl
@@ -72,8 +73,9 @@ def inputs(sources)
     hashes[[n,v]] = d
   end
   specs = lock.scan(/^GEM\n((?:[ \t].*\n)*)/).flat_map { |block| block.first.scan(/^    ([\w.-]+) \(([\w.]+)(?:-[^)]*)?\)$/) }
-  specs.uniq.filter_map do |n,v|
-    next unless KNOWN.include?(n)
+  other = specs.map(&:first).uniq & (KNOWN - SDK_GEMS)
+  warn "Outside the native SDK subset (not packaged): #{other.join(', ')}" unless other.empty?
+  specs.uniq.select { |n,_| SDK_GEMS.include?(n) }.map do |n,v|
     pinned, sha = DEFAULTS[n]
     fetch(n, v, hashes[[n,v]] || (v == pinned ? sha : nil))
   end
@@ -83,46 +85,48 @@ def run(*cmd)
   system(*cmd, exception: true)
 end
 
+# Run the gem's own configuration, then substitute the SDK for the host
+# headers only for the target objects. Never link mkmf's host libruby.
 def compile(root, name, ext)
   Dir.chdir(File.join(root, File.dirname(ext))) do
-    args = %w[nokogiri sqlite3].include?(name) ? ["--enable-system-libraries"] : []
-    args.concat(Shellwords.split(ENV["GRUBY_BUILD_#{name.upcase.tr('-', '_')}"].to_s))
+    args = Shellwords.split(ENV["GRUBY_BUILD_#{name.upcase.tr('-', '_')}"].to_s)
     run(RbConfig.ruby, File.basename(ext), *args)
     File.open("Makefile", "a") do |file|
       file.puts <<~MAKE
+
+        override INCFLAGS = -I"#{SDK}/include" -I. -I$(srcdir)
+        gruby-objects: $(OBJS)
         gruby-info:
         \t@echo "$(target_prefix)/$(TARGET)"
-        \t@echo "$(DLLIB)"
         \t@echo "$(OBJS)"
-        \t@echo "$(LIBPATH) $(LOCAL_LIBS) $(LIBS)"
       MAKE
     end
-    run("make", "-j4", "all")
-    feature, shared, objects, libs = IO.popen(["make", "-s", "gruby-info"], &:readlines).map(&:strip)
-    abort "cannot inspect mkmf targets for #{name}" unless $?.success? && libs && !objects.empty?
+    feature, objects = IO.popen(["make", "-s", "gruby-info"], &:readlines).map(&:strip)
+    abort "cannot inspect mkmf targets for #{name}" unless $?.success? && objects && !objects.empty?
     feature = feature.delete_prefix("/")
-    abort "bad extension target #{feature}" unless feature.match?(%r{\A(?:[\w.-]+/)*\w+\z}) && !feature.include?("..")
+    abort "bad extension target #{feature}" unless feature.match?(%r{\A(?:[\w-]+/)*\w+\z})
     symbol = "Init_" + File.basename(feature)
-    Dir.mkdir(File.join(DEST,"objects")) unless Dir.exist?(File.join(DEST,"objects"))
-    obj = File.join(DEST, "objects", symbol + ".o")
-    abort "duplicate symbol #{symbol}" if File.exist?(obj)
-    dest = File.join(DEST,"shared",feature + "." + CFG["DLEXT"])
-    FileUtils.mkdir_p(File.dirname(dest))
-    FileUtils.cp(shared, dest)
-    flags = Shellwords.split(libs).reject { |arg| arg.start_with?("-lruby") }
-    # Some extconfs (notably Nokogiri) build private archives in the
-    # temporary source tree. Fold these into the relocatable object.
-    archives = flags.select { |f| f.end_with?(".a") && File.file?(f) }
-    flags -= archives
-    flags.reject! { |f| f == "-L." || f.start_with?("-L#{root}/") }
-    inputs = Shellwords.split(objects) + archives
+    entry = "gruby_entry_" + Digest::SHA256.hexdigest(name + "/" + feature)
+    state = "-Dgruby_sdk_state=#{entry}_state"
+    File.open("Makefile", "a") { |f| f.puts "override CPPFLAGS += #{state}" }
+    output = File.join(DEST, "modules", entry)
+    abort "duplicate extension #{feature}" if File.exist?(output)
+    FileUtils.mkdir_p(output)
+    run("make", "-j4", "gruby-objects", "CFLAGS=#{CFG['CFLAGS']} -fPIC -Werror=implicit-function-declaration")
+    cc = Shellwords.split(ENV["CC"] || CFG["CC"])
+    run(*cc, "-fPIC", "-O2", state, "-I#{SDK}/include", "-DGRUBY_INIT=#{symbol}",
+        "-DGRUBY_ENTRY=#{entry}", "-c", "#{SDK}/entry.c", "-o", "adapter.o")
+    obj = "#{output}/module.o"
+    inputs = Shellwords.split(objects) + ["adapter.o"]
     if RUBY_PLATFORM.include?("darwin")
-      run("ld", "-r", "-exported_symbol", "_#{symbol}", "-o", obj, *inputs)
+      run("ld", "-r", "-exported_symbol", "_#{entry}", "-o", obj, *inputs)
     else
       run("ld", "-r", "-o", obj, *inputs)
-      run("objcopy", "--keep-global-symbol=#{symbol}", obj)
+      run("objcopy", "--keep-global-symbol=#{entry}", obj)
     end
-    {feature:, symbol:, flags:}
+    strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-Wl,-z,defs"]
+    run(*cc, "-shared", *strict, obj, "-o", "#{output}/module.so")
+    {feature: feature, entry: entry}
   end
 end
 
@@ -137,8 +141,6 @@ inputs(sources).each do |archive|
   Dir.mktmpdir do |root|
     root = File.realpath(root)
     package.extract_files(root)
-    FileUtils.mkdir_p("#{DEST}/specifications")
-    File.write("#{DEST}/specifications/#{spec.full_name}.gemspec", spec.to_ruby_for_cache)
     lib = File.join(DEST,"gems",spec.full_name,"lib")
     FileUtils.mkdir_p(lib)
     FileUtils.cp_r("#{root}/lib/.", lib) if File.directory?("#{root}/lib")
@@ -147,13 +149,13 @@ inputs(sources).each do |archive|
     end
     notices = File.join(DEST,"licenses",spec.full_name)
     FileUtils.mkdir_p(notices)
-    Dir.glob("#{root}/{LICENSE*,COPYING*,LICENCE*,NOTICE*,LEGAL*}", File::FNM_CASEFOLD).each do |path|
+    Dir.glob("#{root}/{LICENSE*,*-LICENSE*,COPYING*,LICENCE*,NOTICE*,LEGAL*}", File::FNM_CASEFOLD).each do |path|
       FileUtils.cp(path, notices) if File.file?(path)
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     features = spec.extensions.map { |ext| compile(root, name, ext) }
-    gems[name] = {version: spec.version.to_s, sha: Digest::SHA256.file(archive).hexdigest, features:}
+    gems[name] = {version: spec.version.to_s, sha: Digest::SHA256.file(archive).hexdigest, features: features}
   end
 end
 abort "no native extensions selected" if gems.empty?
-File.write("#{DEST}/gruby-extension.json", JSON.pretty_generate(ABI: 1, Mode: "cruby-native", Target: RUBY_DESCRIPTION, Gems: gems))
+File.write("#{DEST}/gruby-extension.json", JSON.pretty_generate(ABI: 1, Mode: "gem-sdk", Target: SDK_TARGET, Gems: gems))

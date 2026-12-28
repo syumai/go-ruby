@@ -60,12 +60,10 @@ source links and separately distributed application notices with the release.
 These notes describe the checked profile. Review the precise release contents
 and any source delivery obligations before shipping.
 
-## Native gem applications
+## Native SDK gems
 
 Use the generated application's own `licenses -strict` command. It records
-the build Ruby, link mode, source gem versions, hashes and discovered
-notices. Standard distribution notices can include components unused in a
-native build. Check the actual CRuby installation and its standard library,
-private archives, transitive dependencies and system libraries separately.
-The launcher packages files from the build host. A successful scan cannot
-verify their complete licensing or source distribution requirements.
+the link mode, source gem versions, hashes and discovered notices under
+`licenses/native-sdk`. The application still includes the Wasm interpreter.
+The build Ruby and its standard library are not bundled. Check the gem's
+vendored sources, static archives and system dependencies separately.

@@ -194,19 +194,20 @@ with host privileges. Repeat `-ext` for more packages.
 
 ### Build native gems
 
-Use a CRuby 4.1 development installation with a static libruby and the
-gem's build dependencies. Set `GRUBY_RUBY` if it is not on PATH.
+CRuby stays in Wasm. The build uses RubyGems, mkmf, make and a C
+compiler to compile the extension against the bundled SDK. Set
+`GRUBY_RUBY` to select the build Ruby. The standalone app needs no host Ruby.
 
 ```sh
-gruby ext build -o gems.grubyext bcrypt@3.1.22 msgpack@1.8.7
+gruby ext build -o gems.grubyext bcrypt@3.1.22 websocket-driver@0.9.2
 gruby build -ext gems.grubyext -o linked main.rb
 GRUBYNATIVE=load gruby build -ext gems.grubyext -o shared main.rb
 ```
 
-Use `gruby ext build -lock Gemfile.lock -o gems.grubyext` to select
-supported locked versions. These apps bundle a native CRuby child process.
-**All Ruby code in the app has host access.** The standard Go API and apps
-without native gem packages keep the Wasm-derived interpreter.
+`gruby ext build -lock Gemfile.lock -o gems.grubyext` selects the tested
+SDK gems bcrypt, erb, fast_blank and websocket-driver. For gems that need
+the full CRuby C API, see the [Wasm prelink workflow](ext#wasm-prelink).
+Both native modes grant the extension host privileges.
 See the [SDK guide](ext), [runtime boundaries](docs/runtime.md#extension-isolation)
 and [gem tests](compat/gemext).
 

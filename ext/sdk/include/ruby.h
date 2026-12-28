@@ -1,48 +1,21 @@
 #ifndef GRUBY_H
 #define GRUBY_H
+#include <stdbool.h>
 #include <stdint.h>
+#include <limits.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-// A small source-compatible subset. VALUEs are local to one invocation.
-typedef struct {
+// SDK values describe copies in the current call, never guest GC pointers.
+typedef struct g_value {
   char type;
-  const char *ptr;
+  char *ptr;
   size_t len;
   int64_t number;
-} VALUE;
-#define Qnil ((VALUE){.type = 'n'})
-#define Qtrue ((VALUE){.type = 't'})
-#define Qfalse ((VALUE){.type = 'f'})
-#define NIL_P(x) ((x).type == 'n')
-#define RSTRING_PTR(x) ((x).ptr)
-#define RSTRING_LEN(x) ((long)(x).len)
-#define StringValueCStr(x) RSTRING_PTR(x)
-#define LONG2NUM(x) ((VALUE){.type = 'i', .number = (x)})
-#define INT2NUM(x) LONG2NUM(x)
-#define NUM2LONG(x) ((long)(x).number)
-#define NUM2INT(x) ((int)(x).number)
-#define RB_INTEGER_TYPE_P(x) ((x).type == 'i')
-#define RUBY_METHOD_FUNC(f) (f)
-static char g_strings[65536];
-static size_t g_offset;
-static VALUE rb_str_new(const char *s, long n) {
-  if (n < 0 || (size_t)n >= sizeof(g_strings) - g_offset)
-    return Qnil;
-  char *p = g_strings + g_offset;
-  if (s)
-    memmove(p, s, n);
-  p[n] = 0;
-  g_offset += n + 1;
-  return (VALUE){'s', p, (size_t)n, 0};
-}
-static VALUE rb_str_new_cstr(const char *s) { return rb_str_new(s, strlen(s)); }
-#define rb_str_new2 rb_str_new_cstr
-#define rb_utf8_str_new_cstr rb_str_new_cstr
-static VALUE rb_define_module(const char *name) {
-  return rb_str_new_cstr(name);
-}
+} *VALUE;
+typedef const char *ID;
 typedef VALUE (*g_func)(void);
 typedef struct {
   VALUE owner;
@@ -51,14 +24,95 @@ typedef struct {
   int arity;
   int both;
 } g_method;
-static g_method g_table[128];
-static int g_count;
-static void g_define(VALUE mod, const char *name, g_func fn, int arity,
-                     int both) {
-  if (g_count < 128)
-    g_table[g_count] = (g_method){mod, name, fn, arity, both};
-  g_count++;
+typedef struct {
+  char strings[65536];
+  size_t offset;
+  struct g_value values[512];
+  size_t count;
+  g_method methods[128];
+  int method_count;
+  struct g_value yes, no;
+  jmp_buf trap;
+} gruby_state;
+
+extern gruby_state gruby_sdk_state;
+static inline _Noreturn void g_fail(void) { longjmp(gruby_sdk_state.trap, 1); }
+static inline VALUE g_value_new(char type) {
+  if (gruby_sdk_state.count >= 512) g_fail();
+  VALUE v = &gruby_sdk_state.values[gruby_sdk_state.count++];
+  *v = (struct g_value){.type = type};
+  return v;
 }
-#define rb_define_singleton_method(m, n, f, a) g_define(m, n, (g_func)(f), a, 0)
-#define rb_define_module_function(m, n, f, a) g_define(m, n, (g_func)(f), a, 1)
+#define Qnil ((VALUE)0)
+#define Qtrue (&gruby_sdk_state.yes)
+#define Qfalse (&gruby_sdk_state.no)
+#define NIL_P(x) ((x) == Qnil)
+#define RB_INTEGER_TYPE_P(x) ((x) && (x)->type == 'i')
+static inline VALUE g_num(int64_t n) {
+  VALUE v = g_value_new('i');
+  v->number = n;
+  return v;
+}
+static inline int64_t g_integer(VALUE v) {
+  if (!RB_INTEGER_TYPE_P(v)) g_fail();
+  return v->number;
+}
+#define LONG2NUM(x) g_num(x)
+#define INT2NUM(x) g_num(x)
+#define NUM2LONG(x) ((long)g_integer(x))
+#define NUM2ULONG(x) ((unsigned long)g_integer(x))
+#define NUM2INT(x) ((int)g_integer(x))
+static inline VALUE g_string(VALUE v) {
+  if (!v || v->type != 's') g_fail();
+  return v;
+}
+#define RSTRING_PTR(x) (g_string(x)->ptr)
+#define RSTRING_END(x) (RSTRING_PTR(x)+RSTRING_LEN(x))
+#define RSTRING_LEN(x) ((long)g_string(x)->len)
+#define StringValuePtr(x) RSTRING_PTR(x)
+static inline char *StringValueCStr(VALUE x) {
+  if (memchr(RSTRING_PTR(x), 0, x->len)) g_fail();
+  return x->ptr;
+}
+static inline VALUE rb_str_new(const char *s, long n) {
+  if (n < 0 || (size_t)n >= sizeof(gruby_sdk_state.strings) - gruby_sdk_state.offset) g_fail();
+  VALUE v = g_value_new('s');
+  v->ptr = gruby_sdk_state.strings + gruby_sdk_state.offset;
+  v->len = n;
+  if (s) memmove(v->ptr, s, n);
+  else memset(v->ptr, 0, n);
+  v->ptr[n] = 0;
+  gruby_sdk_state.offset += n + 1;
+  return v;
+}
+static inline VALUE rb_str_new_cstr(const char *s) { return rb_str_new(s, strlen(s)); }
+#define rb_str_new2 rb_str_new_cstr
+#define rb_utf8_str_new_cstr rb_str_new_cstr
+#define rb_str_new_frozen(x) (x)
+#define RUBY_ASSERT(x) do { if (!(x)) g_fail(); } while (0)
+#define RB_GC_GUARD(x) ((void)(x))
+#define rb_ext_ractor_safe(x) ((void)(x))
+#define RUBY_METHOD_FUNC(f) (f)
+#define rb_cObject Qnil
+#define rb_cString rb_define_class("String",rb_cObject)
+#define rb_define_method(m,n,f,a) g_define(m,n,(g_func)(f),a,2)
+
+// A '+' marks a class segment. Unmarked segments are modules.
+static inline VALUE g_namespace(VALUE parent, const char *name, int klass) {
+  size_t n = (parent ? parent->len + 2 : 0) + strlen(name) + klass;
+  VALUE v = rb_str_new(NULL, n);
+  snprintf(v->ptr, n+1, "%s%s%s%s", parent ? parent->ptr : "",
+           parent ? "::" : "", klass ? "+" : "", name);
+  return v;
+}
+#define rb_define_module(n) g_namespace(NULL,n,0)
+#define rb_define_module_under(m,n) g_namespace(m,n,0)
+#define rb_define_class(n,s) g_namespace(NULL,n,1)
+#define rb_define_class_under(m,n,s) g_namespace(m,n,1)
+static inline void g_define(VALUE mod, const char *name, g_func fn, int arity, int both) {
+  if (!mod || gruby_sdk_state.method_count >= 128) g_fail();
+  gruby_sdk_state.methods[gruby_sdk_state.method_count++] = (g_method){mod, name, fn, arity, both};
+}
+#define rb_define_singleton_method(m,n,f,a) g_define(m,n,(g_func)(f),a,0)
+#define rb_define_module_function(m,n,f,a) g_define(m,n,(g_func)(f),a,1)
 #endif

@@ -21,6 +21,7 @@ module GrubyExtension
     result = reply.fetch("value").unpack1("m0")
     case result.byteslice(0, 1)
     when "s" then result.byteslice(1..)
+    when "a" then args.fetch(result.getbyte(1))
     when "i" then result.unpack1("@1q<")
     when "t" then true
     when "f" then false

@@ -68,7 +68,7 @@ SQLite3 and MessagePack are compiled into the guest. The database lives
 in the session's filesystem by default. Use the example's `-data-dir` option
 to keep the SQLite database across restarts.
 
-For trusted host-native gems, use the [link and load workflow](../ext).
+For trusted native SDK extensions, use the [link and load workflow](../ext).
 To customize the Wasm interpreter, build extensions in a prepared
 [ruby-wasm checkout](https://github.com/syumai/ruby-wasm) with
 `bin/gruby ext build -sdk ../ruby-wasm`. This runs trusted gem build

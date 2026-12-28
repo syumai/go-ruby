@@ -109,12 +109,12 @@ func project(ctx context.Context, mode string, args []string, output string, in 
 		return fail(err)
 	}
 	var boot strings.Builder
-	boot.WriteString("$LOAD_PATH.unshift(File.expand_path('lib'), File.expand_path('test'), *Dir['vendor/*/lib', 'vendor/concurrent-ruby-*/lib/concurrent-ruby'].map { |p| File.expand_path(p) })\n")
+	boot.WriteString("$LOAD_PATH.unshift('/lib', '/test', *Dir['/vendor/*/lib'], *Dir['/vendor/concurrent-ruby-*/lib/concurrent-ruby'])\n")
 	if testing {
 		boot.WriteString("ENV['MT_CPU'] = '0'\n")
 	}
 	for _, file := range files {
-		fmt.Fprintf(&boot, "$0 = File.expand_path(['%x'].pack('H*').force_encoding('UTF-8'))\nload $0\n", file)
+		fmt.Fprintf(&boot, "$0 = ['%x'].pack('H*').force_encoding('UTF-8')\nload $0\n", "/"+file)
 	}
 	const entry = ".gruby.rb"
 	if err := os.WriteFile(filepath.Join(root, entry), []byte(boot.String()), 0600); err != nil {

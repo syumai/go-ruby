@@ -108,7 +108,7 @@ func evaluate(ctx context.Context, args []string, in *os.File, out, diagnostics 
 		fmt.Fprintln(diagnostics, "       gruby ext build [-prelink] [-o DIR] name@version | file.gem ...")
 		fmt.Fprintln(diagnostics, "       gruby ext build [-prelink] -o DIR -lock Gemfile.lock [-pins FILE | -resolve]")
 		fmt.Fprintln(diagnostics, "       gruby ext build [-sdk ../ruby-wasm] [-lock Gemfile.lock -output DIR [-plan [-resolve]] [-pins FILE] [-wasm-only]]")
-		fmt.Fprintln(diagnostics, "Native extensions require trusted code. GRUBYNATIVE=link (default) or load. Native gems run the app in host CRuby.")
+		fmt.Fprintln(diagnostics, "Native extensions require trusted code. GRUBYNATIVE=link (default) or load. Only extensions run natively.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {

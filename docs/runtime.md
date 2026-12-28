@@ -48,11 +48,9 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
 
 ## Extension isolation
 
-The standard interpreter and its bundled C gems run in Wasm linear memory.
-Host services can access resources you grant. Explicit C SDK extensions
-run as native code in the Go process. Adding a native CRuby gem package
-switches the entire application to a native CRuby subprocess. Its Ruby
-and C code can access the host filesystem, environment and network.
-Both `link` and `load` require trusted applications and dependencies.
-Build scripts also run on the host. Use OS isolation for untrusted workloads.
-See the [extension guide](../ext) for the separate Wasm prelink workflow.
+CRuby always runs in Wasm linear memory. This includes scripts, Rack and
+tests packaged with native SDK gems. The guest calls fixed method indices
+in build-time registered modules using the Go services bridge. Arguments
+and results are copied. Both `link` and `load` execute the extension with
+host privileges. Build scripts also run on the host. Use trusted extensions
+and OS isolation for untrusted workloads. See the [extension guide](../ext).

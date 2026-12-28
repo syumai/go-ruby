@@ -9,3 +9,7 @@ bench/.work/
 /examples/ext/server
 /examples/ext/checks
 /compat/gemext/checks
+
+/compat/gemext/sdk/checks
+/compat/gemext/sdk/checks-load
+/compat/gemext/sdk/mixed

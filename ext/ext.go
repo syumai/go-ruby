@@ -32,7 +32,7 @@ type instance struct {
 // Set owns the modules for a single reactor.
 type Set map[string]instance
 
-var method = regexp.MustCompile(`^([A-Z][A-Za-z0-9_]*)([.#])([A-Za-z_][A-Za-z0-9_]*[!?]?)/([0-4])$`)
+var method = regexp.MustCompile(`^(\+?[A-Z][A-Za-z0-9_]*(?:::\+?[A-Z][A-Za-z0-9_]*)*)([.#@])([A-Za-z_][A-Za-z0-9_]*[!?]?)/([0-4])$`)
 
 func trap(err *error) {
 	if r := recover(); r != nil {
@@ -40,7 +40,7 @@ func trap(err *error) {
 	}
 }
 
-// Open creates isolated Wasm instances for a reactor. Only validated names
+// Open creates the wrappers for one reactor. Only validated names
 // from the extension table are interpolated into Ruby source.
 func (s *Set) Open() (files map[string][]byte, err error) {
 	if len(factories) == 0 {
@@ -78,14 +78,35 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 			seen[key] = true
 			args := strings.Join([]string{"a", "b", "c", "d"}[:match[4][0]-'0'], ",")
 			receiver := "self."
-			if match[2] == "#" {
+			if match[2] != "." {
 				receiver = ""
 			}
-			fmt.Fprintf(&b, "module %s\n def %s%s(%s)\n ::GrubyExtension.call(%q,%d,[%s])\n end\n", match[1], receiver, match[3], args, name, i, args)
-			if receiver == "" {
-				fmt.Fprintf(&b, " module_function :%s\n", match[3])
+			parts := strings.Split(match[1], "::")
+			for _, part := range parts {
+				if cls, ok := strings.CutPrefix(part, "+"); ok {
+					fmt.Fprintf(&b, "class %s\n", cls)
+				} else {
+					fmt.Fprintf(&b, "module %s\n", part)
+				}
+			}
+			fmt.Fprintf(&b, "def %s%s(%s)\n", receiver, match[3], args)
+			if match[2] == "@" {
+				args = strings.TrimSuffix("self,"+args, ",")
+			}
+			// ERB converts in Ruby before passing ASCII-compatible bytes into C.
+			html := match[1] == "+ERB::Escape" && match[3] == "html_escape" && args == "a"
+			if html {
+				b.WriteString(" a = a.to_s unless ::String === a\n return ::CGI.escapeHTML(a) unless a.encoding.ascii_compatible?\n result = ")
+			}
+			fmt.Fprintf(&b, " ::GrubyExtension.call(%q,%d,[%s])\n", name, i, args)
+			if html {
+				b.WriteString(" result.equal?(a) ? a : result.force_encoding(a.encoding)\n")
 			}
 			b.WriteString("end\n")
+			if match[2] == "#" {
+				fmt.Fprintf(&b, " module_function :%s\n", match[3])
+			}
+			b.WriteString(strings.Repeat("end\n", len(parts)))
 		}
 		(*s)[name] = instance{m, len(entries)}
 		files[name+".rb"] = []byte(b.String())

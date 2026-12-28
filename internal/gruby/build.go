@@ -170,11 +170,6 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		return fail(err)
 	}
 	main := strings.NewReplacer("APP_ENTRY", strconv.Quote("/"+entry), "APP_SERVER", strconv.FormatBool(server), "APP_DEFAULTS", fmt.Sprintf("%#v", defaults)).Replace(programSource)
-	isNative := cgo == "native"
-	if isNative {
-		main = nativeMain(entry, server, defaults)
-		cgo = "0"
-	}
 	build := []string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", dst}
 	// Match flags.sh without requiring a shell on the build machine.
 	prefix := runtimeModule + "/internal/internal/wasm2go"
@@ -213,9 +208,6 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		name string
 		data []byte
 	}{{"main.go", []byte(main)}, {"serve.go", serverSource}, {"licenses.go", noticesSource}} {
-		if item.name == "serve.go" && isNative {
-			continue
-		}
 		path := filepath.Join(work, item.name)
 		source := strings.Replace(string(item.data), "package gruby", "package main", 1)
 		if err := os.WriteFile(path, []byte(source), 0600); err != nil {
