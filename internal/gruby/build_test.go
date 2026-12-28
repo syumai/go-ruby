@@ -85,3 +85,27 @@ func TestExtractRubyFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestMinitestNotice(t *testing.T) {
+	const notice = "== LICENSE:\n\n(The MIT License)\n"
+	data := "description\n" + notice
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	if err := w.WriteHeader(&tar.Header{Name: "README.rdoc", Typeflag: tar.TypeReg, Size: int64(len(data))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte(data)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "minitest-5.25.5")
+	if err := extractRubyFiles(dir, &b); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "LICENSE"))
+	if err != nil || string(got) != notice {
+		t.Fatal(string(got), err)
+	}
+}

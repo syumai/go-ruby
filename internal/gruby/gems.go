@@ -271,6 +271,19 @@ func extractRubyFiles(dir string, src io.Reader) error {
 		if !fs.ValidPath(n) || strings.ContainsAny(n, "\\:") {
 			return fmt.Errorf("invalid gem path %q", n)
 		}
+		// Minitest 5.25.5 distributes its MIT notice at the end of README.rdoc.
+		if n == "README.rdoc" && filepath.Base(dir) == "minitest-5.25.5" && h.Size <= 1<<20 {
+			readme, err := io.ReadAll(files)
+			if err != nil {
+				return err
+			}
+			if start := bytes.Index(readme, []byte("== LICENSE:\n")); start >= 0 {
+				if err := writeGemFile(filepath.Join(dir, "LICENSE"), bytes.NewReader(readme[start:])); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		prefix, _, _ := strings.Cut(n, "/")
 		javascript := strings.HasPrefix(n, "app/assets/javascripts/") && strings.HasSuffix(n, ".js")
 		if !javascript && prefix != "lib" && prefix != "data" && prefix != "stdlib" && prefix != "core" && !notice.MatchString(n) {
