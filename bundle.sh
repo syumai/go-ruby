@@ -8,7 +8,16 @@ test -s "$sdk/ruby-stdlib.zip"
 dst="$sdk/go-ruby"
 mkdir -p "$dst/internal"
 cd "$src"
-cp -f go.mod go.sum flags.sh Makefile memfs.patch ruby.go LICENSE LICENSE.wasm2go "$dst/"
+cp -f go.mod go.sum flags.sh Makefile memfs.patch ruby.go LICENSE LICENSE.wasm2go LICENSE.wasmify DISTRIBUTION.md "$dst/"
+cp -R licenses "$dst/"
+cp internal/compat/nio/LICENSE.md "$dst/licenses/nio4r.md"
+cp "$sdk/extensions.lock" "$dst/licenses/extensions.lock"
+if test -d "$sdk/licenses"; then
+  cp -R "$sdk/licenses/." "$dst/licenses/"
+  cp "$sdk/DISTRIBUTION.md" "$dst/licenses/REACTOR.md"
+else
+  echo "Older SDK without locked gem notices. Rebuild before distribution." >&2
+fi
 cp -R rack cmd "$dst/"
 cp -R internal/compat internal/*.go "$dst/internal/"
 cd "$dst"

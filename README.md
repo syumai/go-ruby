@@ -1,5 +1,9 @@
 # go-ruby
 
+**[Distribution and third-party licenses](DISTRIBUTION.md)**
+
+Include runtime and dependency notices when shipping gruby or embedding the VM. The project’s [MIT license](LICENSE) covers its original code.
+
 Embed CRuby 4.1.0 in Go or run it with gruby. The generated interpreter
 is included in this repository. Building it requires Go 1.26 or newer.
 The executable runs without cgo, an installed Ruby, or an external Wasm
