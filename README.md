@@ -13,7 +13,7 @@
 The generated interpreter ships as the pinned
 [rubywasm2go](https://github.com/syumai/rubywasm2go) module. This repository
 provides the Go API, bridge, embedded Ruby standard library and CLI.
-Go 1.26+ builds the interpreter without cgo, a Ruby installation or a Wasm runtime.
+Go 1.27.5+ builds the interpreter without cgo, a Ruby installation or a Wasm runtime.
 
 ```sh
 go install github.com/syumai/go-ruby/cmd/gruby@latest

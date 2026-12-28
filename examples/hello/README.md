@@ -1,6 +1,6 @@
 # Hello Ruby
 
-Run these commands in this directory with Go 1.26+.
+Run these commands in this directory with Go 1.27.5+.
 
 ## Install
 

@@ -5,7 +5,7 @@ go install github.com/syumai/go-ruby/cmd/gruby@latest
 gruby help
 ```
 
-Use Go 1.26+ and put the Go binary directory on PATH. Keep the Go toolchain
+Use Go 1.27.5+ and put the Go binary directory on PATH. Keep the Go toolchain
 available for building standalone executables.
 
 ## Run and build

@@ -1,6 +1,6 @@
 module github.com/syumai/go-ruby
 
-go 1.26.0
+go 1.27.5
 
 require (
 	github.com/andybalholm/cascadia v1.3.5
@@ -9,7 +9,7 @@ require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.12.3
 	github.com/microcosm-cc/bluemonday v1.0.27
-	github.com/syumai/rubywasm2go v0.0.0-20261228162516-d3d4e5da0fa2
+	github.com/syumai/rubywasm2go v0.0.0-20261228170306-68730901106d
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 )

@@ -1,7 +1,7 @@
 # Comparing CRuby hosts
 
 Run `make bench-compare` from go-ruby with ruby-wasm checked out beside
-it. Requires Go 1.26+, Python 3.9+, Node 22+, npm, curl, shasum, tar and
+it. Requires Go 1.27.5+, Python 3.9+, Node 22+, npm, curl, shasum, tar and
 a host Ruby 3.4+ with development tools and the CRuby native build prerequisites. The script builds CRuby 4.1.0 without
 JIT from a verified tarball or uses the executable in NATIVE_RUBY. It checks
 the sibling reactor hash and each interpreter's RUBY_VERSION. Run `make bench`
