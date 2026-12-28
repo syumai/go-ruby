@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	ruby "github.com/syumai/go-ruby"
+	"github.com/syumai/go-ruby/ext"
 )
 
 func Run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Writer) int {
@@ -18,6 +19,9 @@ func Run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 		switch args[0] {
 		case "run":
 			args = args[1:]
+			if hasExtensions(args) {
+				return runExtended(ctx, false, args, in, out, diagnostics)
+			}
 			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 				return project(ctx, "run", false, args, "", in, out, diagnostics)
 			}
@@ -32,6 +36,9 @@ func Run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 			return 2
 		case "rack":
 			if len(args) >= 2 && args[1] == "run" {
+				if hasExtensions(args[2:]) {
+					return runExtended(ctx, true, args[2:], in, out, diagnostics)
+				}
 				return serveFS(ctx, args[2:], out, diagnostics, nil, func(entry string) (string, error) {
 					return rackProject(ctx, entry, diagnostics)
 				})
@@ -39,7 +46,7 @@ func Run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 			if len(args) >= 2 && args[1] == "build" {
 				return buildApp(ctx, true, args[2:], out, diagnostics)
 			}
-			fmt.Fprintln(diagnostics, "Usage: gruby rack run|build [options] [config.ru]")
+			fmt.Fprintln(diagnostics, "Usage: gruby rack run|build [-ext DIR ...] [options] [config.ru]")
 			return 2
 		case "build":
 			return buildApp(ctx, false, args[1:], out, diagnostics)
@@ -54,10 +61,17 @@ func Run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 			fmt.Fprintln(diagnostics, "Usage: gruby gem install [options] pins.txt")
 			return 2
 		case "ext":
+			if len(args) == 3 && args[1] == "sdk" {
+				if err := ext.WriteSDK(args[2]); err != nil {
+					fmt.Fprintln(diagnostics, err)
+					return 1
+				}
+				return 0
+			}
 			if len(args) >= 2 && args[1] == "build" {
 				return buildExtensions(ctx, args[2:], out, diagnostics)
 			}
-			fmt.Fprintln(diagnostics, "Usage: gruby ext build [options]")
+			fmt.Fprintln(diagnostics, "Usage: gruby ext sdk DIR | ext build [options]")
 			return 2
 		case "help":
 			args = []string{"-h"}
@@ -81,14 +95,16 @@ func evaluate(ctx context.Context, args []string, in *os.File, out, diagnostics 
 	version := flags.Bool("v", false, "show the embedded Ruby version")
 	flags.Usage = func() {
 		fmt.Fprintln(diagnostics, "Usage: gruby [run] [-i] [-e code | script.rb | -] [args...]")
-		fmt.Fprintln(diagnostics, "       gruby build [-purego] [-o executable] script.rb")
-		fmt.Fprintln(diagnostics, "       gruby test [-c [-purego] [-o executable]] [files or directories]")
-		fmt.Fprintln(diagnostics, "       gruby rack run|build [options] [config.ru]")
+		fmt.Fprintln(diagnostics, "       gruby run -ext DIR [-ext DIR ...] script.rb [args...]")
+		fmt.Fprintln(diagnostics, "       gruby build [-purego | -ext DIR ...] [-o executable] script.rb")
+		fmt.Fprintln(diagnostics, "       gruby test [-ext DIR ...] [-c [-purego] [-o executable]] [files or directories]")
+		fmt.Fprintln(diagnostics, "       gruby rack run|build [-ext DIR ...] [options] [config.ru]")
 		fmt.Fprintln(diagnostics, "       gruby mod download [gems.txt]")
 		fmt.Fprintln(diagnostics, "       gruby gem install [-dir vendor] pins.txt")
-		fmt.Fprintln(diagnostics, "       gruby [rack] build [-purego] -root app -o executable [entry]")
+		fmt.Fprintln(diagnostics, "       gruby [rack] build [-purego | -ext DIR ...] -root app -o executable [entry]")
 		fmt.Fprintln(diagnostics, "       gruby serve [-root directory] [-addr host:port] [-I path] [-env NAME=value] [config.ru]")
 		fmt.Fprintln(diagnostics, "       gruby licenses [-strict] [-binary executable] [-root app] [-modcache directory]")
+		fmt.Fprintln(diagnostics, "       gruby ext sdk DIR | ext build [-I DIR] [-o DIR] file.c [library.a ...]")
 		fmt.Fprintln(diagnostics, "       gruby ext build [-sdk ../ruby-wasm] [-lock Gemfile.lock -output DIR [-plan [-resolve]] [-pins FILE] [-wasm-only]]")
 		flags.PrintDefaults()
 	}

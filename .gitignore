@@ -3,3 +3,8 @@ bench/.work/
 /examples/hello/hello
 /examples/hello/checks
 /examples/hello/ruby.test
+
+*.grubyext/
+/examples/ext/hello
+/examples/ext/server
+/examples/ext/checks

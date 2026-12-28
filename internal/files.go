@@ -64,7 +64,8 @@ func (r *Reactor) Mount(source fs.FS) error {
 		return err
 	}
 	mem := base.NewMemFS()
-	r.files = &guestFS{FS: mem, transport: base.NewMemFS()}
+	guest := &guestFS{FS: mem, transport: base.NewMemFS()}
+	r.files = guest
 	if err := mem.MkdirAll("tmp", 0777); err != nil {
 		return err
 	}
@@ -73,6 +74,19 @@ func (r *Reactor) Mount(source fs.FS) error {
 	}
 	for name, data := range libs {
 		if err := mem.WriteFile(name, data, 0644); err != nil {
+			return err
+		}
+	}
+	wrappers, err := guest.linked.Open()
+	if err != nil {
+		return err
+	}
+	for file, data := range wrappers {
+		path := "usr/local/lib/ruby/4.1.0/" + file
+		if _, ok := libs[path]; ok {
+			return fmt.Errorf("extension shadows %s", file)
+		}
+		if err := mem.WriteFile(path, data, 0644); err != nil {
 			return err
 		}
 	}

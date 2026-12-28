@@ -1,7 +1,9 @@
 package internal
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"github.com/syumai/go-ruby/ext"
 	"io"
 	"os"
 	"slices"
@@ -114,6 +116,19 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	}
 	var text string
 	switch q.Op {
+	case "extension":
+		if len(q.Payload) > base64.StdEncoding.EncodedLen(ext.Limit) {
+			return f.respond(name, flags, response{"error": "extension input too large"})
+		}
+		input, e := base64.StdEncoding.DecodeString(q.Payload)
+		if e != nil {
+			return f.respond(name, flags, response{"error": "invalid extension input"})
+		}
+		result, e := f.linked.Call(q.Driver, q.ID, input)
+		if e != nil {
+			return f.respond(name, flags, response{"error": e.Error()})
+		}
+		return f.respond(name, flags, response{"value": base64.StdEncoding.EncodeToString(result)})
 	case "sql":
 		return f.respond(name, flags, f.db.run(q.Driver, q.ID, q.Action, q.SQL, q.Args))
 	case "dom":

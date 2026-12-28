@@ -28,6 +28,15 @@ jobs:
           gruby test -c -o checks
           ./hello Ruby
           ./checks
+      - name: Exercise Wasm and trusted native extensions
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o wasi-sdk.tar.gz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-31/wasi-sdk-31.0-x86_64-linux.tar.gz
+          echo "e1cdf3f851ba090353c255627b1da997db57e0efc27631c5da55089c8bfb6a5d  wasi-sdk.tar.gz" | sha256sum -c -
+          mkdir wasi-sdk
+          tar xzf wasi-sdk.tar.gz --strip-components=1 -C wasi-sdk
+          cd "$GITHUB_WORKSPACE"
+          WASI_SDK_PATH="$RUNNER_TEMP/wasi-sdk" sh scripts/test-extensions.sh
       - name: Package runtime and licenses
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         run: sh scripts/package.sh

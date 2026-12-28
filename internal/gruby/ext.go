@@ -9,11 +9,24 @@ import (
 	"path/filepath"
 )
 
-// ext build operates on a trusted ruby-wasm build tree. Each locked gem
-// executes its own extconf.rb on the host against the target CRuby SDK.
+// A C source selects the bundled SDK. Locked gems still use extconf.rb
+// in a prepared ruby-wasm build tree.
 func buildExtensions(ctx context.Context, args []string, out, diagnostics io.Writer) int {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprintln(diagnostics, "gruby ext build [-I DIR] [-o DIR] file.c [library.a ...]")
+	}
 	fs := flag.NewFlagSet("gruby ext build", flag.ContinueOnError)
 	fs.SetOutput(diagnostics)
+	var include []string
+	fs.Func("I", "additional header directory (repeatable)", func(s string) error {
+		dir, err := filepath.Abs(s)
+		if err != nil {
+			return err
+		}
+		include = append(include, dir)
+		return nil
+	})
+	dest := fs.String("o", "", "new directory for the extension package")
 	sdk := fs.String("sdk", "../ruby-wasm", "prepared ruby-wasm checkout containing extensions.lock")
 	lock := fs.String("lock", "", "trusted application Gemfile.lock")
 	output := fs.String("output", "", "isolated build directory for -lock")
@@ -27,7 +40,24 @@ func buildExtensions(ctx context.Context, args []string, out, diagnostics io.Wri
 		}
 		return 2
 	}
-	if fs.NArg() != 0 || (*lock == "") != (*output == "") ||
+	if fs.NArg() > 0 || *dest != "" || len(include) > 0 {
+		legacy := false
+		fs.Visit(func(v *flag.Flag) {
+			if v.Name != "o" && v.Name != "I" {
+				legacy = true
+			}
+		})
+		if legacy || fs.NArg() == 0 {
+			fs.Usage()
+			return 2
+		}
+		if err := buildPackage(ctx, fs.Args(), *dest, include); err != nil {
+			fmt.Fprintln(diagnostics, err)
+			return 1
+		}
+		return 0
+	}
+	if (*lock == "") != (*output == "") ||
 		(*lock == "" && (*plan || *resolve || *pins != "" || *wasmOnly)) ||
 		(*resolve && !*plan) || (*wasmOnly && *plan) {
 		fs.Usage()

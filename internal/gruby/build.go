@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -78,6 +79,7 @@ func sourceDir(ctx context.Context) (string, error) {
 func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writer) int {
 	f := flag.NewFlagSet("gruby build", flag.ContinueOnError)
 	f.SetOutput(diag)
+	extensions := extensionFlags(f)
 	pure := f.Bool("purego", false, "replace all external C gems with portable backends")
 	root := f.String("root", "", "directory to embed in full")
 	output := f.String("o", "app", "output executable, outside the guest root")
@@ -93,6 +95,10 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		}
 		return 2
 	}
+	if *pure && len(*extensions) > 0 {
+		fmt.Fprintln(diag, "-ext cannot be combined with -purego")
+		return 2
+	}
 	if *root == "" && !server && f.NArg() == 1 {
 		if !hasOutput(f) {
 			*output = strings.TrimSuffix(filepath.Base(f.Arg(0)), ".rb")
@@ -101,7 +107,7 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 			fmt.Fprintln(diag, "empty output")
 			return 2
 		}
-		return project(ctx, "build", *pure, f.Args(), *output, nil, out, diag)
+		return project(ctx, "build", *pure, f.Args(), *output, nil, out, diag, *extensions...)
 	}
 	if (*root == "" && !server) || f.NArg() > 1 {
 		f.Usage()
@@ -153,7 +159,18 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		return fail(err)
 	}
 	defer os.RemoveAll(work)
-	if *pure {
+	cgo := "0"
+	if len(*extensions) > 0 {
+		staged := filepath.Join(work, "runtime")
+		if err := copyRuntime(dir, staged, false); err != nil {
+			return fail(err)
+		}
+		cgo, err = attachExtensions(ctx, staged, *extensions)
+		if err != nil {
+			return fail(err)
+		}
+		dir = staged
+	} else if *pure {
 		staged := filepath.Join(work, "runtime")
 		if err := stagePureGo(dir, staged); err != nil {
 			return fail(err)
@@ -211,7 +228,7 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 	}
 	cmd := exec.CommandContext(ctx, "go", build...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED="+cgo, "GOWORK=off")
 	cmd.Stdout = out
 	cmd.Stderr = diag
 	if err := cmd.Run(); err != nil {
@@ -234,8 +251,9 @@ func packApp(src, entry, name string, pure bool) error {
 	if !st.Mode().IsRegular() {
 		return fmt.Errorf("invalid entry %q", entry)
 	}
+	files := applicationFS{root.FS()}
 	if pure {
-		if err := fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err := fs.WalkDir(files, ".", func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
 			}
@@ -253,5 +271,27 @@ func packApp(src, entry, name string, pure bool) error {
 		return err
 	}
 	w := zip.NewWriter(file)
-	return errors.Join(w.AddFS(root.FS()), w.Close(), file.Close())
+	return errors.Join(w.AddFS(files), w.Close(), file.Close())
+}
+
+// Exclude SDK build artifacts from the guest, including custom -o directories.
+type applicationFS struct{ fs.FS }
+
+func (f applicationFS) ReadDir(dir string) ([]fs.DirEntry, error) {
+	entries, err := fs.ReadDir(f.FS, dir)
+	if err != nil {
+		return nil, err
+	}
+	keep := entries[:0]
+	for _, e := range entries {
+		if e.IsDir() {
+			if _, err := fs.Stat(f.FS, path.Join(dir, e.Name(), "gruby-extension.json")); err == nil {
+				continue
+			} else if !os.IsNotExist(err) {
+				return nil, err
+			}
+		}
+		keep = append(keep, e)
+	}
+	return keep, nil
 }

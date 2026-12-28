@@ -39,36 +39,8 @@ func stagePureGo(src, dst string) error {
 			return err
 		}
 	}
-	for _, root := range []string{".", "internal", "rack", "licenses"} {
-		err := fs.WalkDir(os.DirFS(src), root, func(name string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				if name == "internal/gruby" || name == "internal/compat/sqlite3" || name == "licenses/native" || name == "licenses/sqlite3" || name == "licenses/msgpack" || name == "licenses/go/github.com/syumai" || (root == "." && name != ".") {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if root == "." && !(strings.HasSuffix(name, ".go") || strings.HasPrefix(name, "LICENSE") || name == "DISTRIBUTION.md") {
-				return nil
-			}
-			if strings.HasSuffix(name, "_test.go") || name == "internal/stdlib.zip" || name == "internal/extensions.go" || name == "licenses/REACTOR.md" || name == "licenses/extensions.lock" {
-				return nil
-			}
-			target := filepath.Join(dst, name)
-			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-				return err
-			}
-			data, err := os.ReadFile(filepath.Join(src, name))
-			if err != nil {
-				return err
-			}
-			return os.WriteFile(target, data, 0600)
-		})
-		if err != nil {
-			return err
-		}
+	if err := copyRuntime(src, dst, true); err != nil {
+		return err
 	}
 	if err := os.WriteFile(filepath.Join(dst, "licenses/extensions.lock"), nil, 0600); err != nil {
 		return err
@@ -111,4 +83,52 @@ func portableLibrary(src, dst string) error {
 		}
 	}
 	return w.Close()
+}
+
+func copyRuntime(src, dst string, pure bool) error {
+	for _, root := range []string{".", "internal", "rack", "ext", "licenses"} {
+		err := fs.WalkDir(os.DirFS(src), root, func(name string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if pure {
+				// The portable profile supplies its own copies or omits these.
+				switch name {
+				case "internal/compat/sqlite3", "licenses/native", "licenses/sqlite3", "licenses/msgpack", "licenses/go/github.com/syumai":
+					return fs.SkipDir
+				case "internal/stdlib.zip", "internal/extensions.go", "licenses/REACTOR.md", "licenses/extensions.lock", "go.mod", "go.sum", "ruby.sha256":
+					return nil
+				}
+			}
+			if d.IsDir() {
+				if name == "internal/gruby" || (root == "." && name != ".") {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if strings.HasSuffix(name, "_test.go") {
+				return nil
+			}
+			if root == "." && !strings.HasSuffix(name, ".go") && !strings.HasPrefix(name, "LICENSE") {
+				switch name {
+				case "go.mod", "go.sum", "ruby.sha256", "DISTRIBUTION.md":
+				default:
+					return nil
+				}
+			}
+			target := filepath.Join(dst, name)
+			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+				return err
+			}
+			data, err := os.ReadFile(filepath.Join(src, name))
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(target, data, 0600)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -12,6 +12,7 @@ import (
 	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/json"
+	"github.com/syumai/go-ruby/ext"
 	"github.com/syumai/rubywasm2go/base"
 	"hash"
 	"io"
@@ -23,12 +24,14 @@ import (
 // Ruby passes raw bytes via base64 JSON. The response is binary.
 type guestFS struct {
 	base.FS
+	linked    ext.Set
 	transport *base.MemFS
 	db        dbState
 }
 
 func (f *guestFS) Close() error {
 
+	f.linked.Close()
 	f.db.release()
 	f.transport.Close()
 	return f.FS.Close()

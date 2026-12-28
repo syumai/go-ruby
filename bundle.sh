@@ -25,7 +25,7 @@ fi
 for name in build build_test ext ext_test gems licenses licenses_test main_test serve serve_test; do
   rm -f "$dst/cmd/gruby/$name.go"
 done
-cp -R rack cmd scripts "$dst/"
+cp -R ext rack cmd scripts "$dst/"
 # Remove obsolete fallback sources when refreshing an existing SDK build.
 rm -f "$dst/internal/password.go" "$dst/internal/compat/bcrypt.rb"
 cp -R internal/gruby internal/compat internal/*.go "$dst/internal/"

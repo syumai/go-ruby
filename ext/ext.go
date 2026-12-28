@@ -1,0 +1,115 @@
+package ext
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Module is one SDK extension. Index -1 returns the method table.
+type Module interface {
+	Invoke(index int32, input, output []byte) int32
+	Close()
+}
+
+var factories = map[string]func() Module{}
+
+// Register is called during init by the generated application.
+func Register(name string, open func() Module) {
+	if factories[name] != nil {
+		panic("duplicate extension: " + name)
+	}
+	factories[name] = open
+}
+
+const Limit = 65536
+
+type instance struct {
+	module Module
+	count  int
+}
+
+// Set owns the modules for a single reactor.
+type Set map[string]instance
+
+var method = regexp.MustCompile(`^([A-Z][A-Za-z0-9_]*)([.#])([A-Za-z_][A-Za-z0-9_]*[!?]?)/([0-4])$`)
+
+func trap(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("extension trap: %v", r)
+	}
+}
+
+// Open creates isolated Wasm instances for a reactor. Only validated names
+// from the extension table are interpolated into Ruby source.
+func (s *Set) Open() (files map[string][]byte, err error) {
+	if len(factories) == 0 {
+		return nil, nil
+	}
+	defer func() {
+		if err != nil {
+			s.Close()
+		}
+	}()
+	defer trap(&err)
+	*s = Set{}
+	files = map[string][]byte{}
+	seen := map[string]bool{}
+	for name, open := range factories {
+		m := open()
+		(*s)[name] = instance{m, 0}
+		buf := make([]byte, Limit)
+		n := m.Invoke(-1, nil, buf)
+		if n < 1 || n > Limit || buf[n-1] != 0 {
+			return nil, fmt.Errorf("%s: invalid method table", name)
+		}
+		entries := strings.Split(string(buf[:n-1]), "\x00")
+		if len(entries) > 128 {
+			return nil, fmt.Errorf("%s: too many methods", name)
+		}
+		var b strings.Builder
+		b.WriteString("require 'gruby_extension'\n")
+		for i, e := range entries {
+			match := method.FindStringSubmatch(e)
+			key, _, _ := strings.Cut(strings.Replace(e, "#", ".", 1), "/")
+			if match == nil || seen[key] {
+				return nil, fmt.Errorf("%s: invalid or duplicate method %q", name, e)
+			}
+			seen[key] = true
+			args := strings.Join([]string{"a", "b", "c", "d"}[:match[4][0]-'0'], ",")
+			receiver := "self."
+			if match[2] == "#" {
+				receiver = ""
+			}
+			fmt.Fprintf(&b, "module %s\n def %s%s(%s)\n ::GrubyExtension.call(%q,%d,[%s])\n end\n", match[1], receiver, match[3], args, name, i, args)
+			if receiver == "" {
+				fmt.Fprintf(&b, " module_function :%s\n", match[3])
+			}
+			b.WriteString("end\n")
+		}
+		(*s)[name] = instance{m, len(entries)}
+		files[name+".rb"] = []byte(b.String())
+	}
+	return files, nil
+}
+
+func (s Set) Call(name string, index int, input []byte) (result []byte, err error) {
+	defer trap(&err)
+	inst := s[name]
+	if index < 0 || index >= inst.count || len(input) > Limit {
+		return nil, fmt.Errorf("invalid extension request")
+	}
+	out := make([]byte, Limit)
+	n := inst.module.Invoke(int32(index), input, out)
+	if n <= 0 || n > Limit {
+		return nil, fmt.Errorf("%s: extension call failed", name)
+	}
+	return out[:n], nil
+}
+
+func (s Set) Close() {
+	for k, v := range s {
+		v.module.Close()
+		delete(s, k)
+	}
+}

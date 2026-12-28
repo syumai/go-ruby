@@ -1,0 +1,378 @@
+package gruby
+
+import (
+	"context"
+	"crypto/sha256"
+	"embed"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"go/format"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+
+	"github.com/syumai/go-ruby/ext"
+)
+
+//go:embed adapters/*.txt
+var adapters embed.FS
+
+type extensionInfo struct {
+	ABI                int
+	Name, Mode, Target string
+}
+
+var featureName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func buildPackage(ctx context.Context, sources []string, out string, include []string) error {
+	if out == "" {
+		out = strings.TrimSuffix(filepath.Base(sources[0]), ".c") + ".grubyext"
+	}
+	if _, err := os.Lstat(out); !os.IsNotExist(err) {
+		return fmt.Errorf("extension output must be a new directory: %s", out)
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(out), ".gruby-ext-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := compileExtension(ctx, sources, dir, include...); err != nil {
+		return err
+	}
+	return os.Rename(dir, out)
+}
+
+func runTool(ctx context.Context, dir, tool string, args ...string) error {
+	cmd := exec.CommandContext(ctx, tool, args...)
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s: %w", tool, err)
+	}
+	return nil
+}
+
+func compileExtension(ctx context.Context, sources []string, dst string, include ...string) error {
+	mode := os.Getenv("GRUBYNATIVE")
+	if mode == "" {
+		mode = "wasm"
+	}
+	if mode != "wasm" && mode != "link" && mode != "load" {
+		return fmt.Errorf("GRUBYNATIVE must be wasm, link or load")
+	}
+	src, err := filepath.Abs(sources[0])
+	if err != nil {
+		return err
+	}
+	if filepath.Ext(src) != ".c" {
+		return fmt.Errorf("expected a .c extension source")
+	}
+	name := strings.TrimSuffix(filepath.Base(src), ".c")
+	if !featureName.MatchString(name) {
+		return fmt.Errorf("invalid extension name %q", name)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp("", "gruby-sdk-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+	if err := ext.WriteSDK(work); err != nil {
+		return err
+	}
+	symbol := fmt.Sprintf("gruby_entry_%x", sha256.Sum256(append([]byte(name+"\x00"), data...)))
+	code := append(data, []byte("\n#include \"entry.c\"\n")...)
+	if err := os.WriteFile(filepath.Join(work, "unit.c"), code, 0600); err != nil {
+		return err
+	}
+	args := []string{"-O2", "-Iinclude", "-iquote", filepath.Dir(src), "-DGRUBY_INIT=Init_" + name, "-DGRUBY_ENTRY=" + symbol, "unit.c"}
+	for _, inc := range include {
+		args = append(args, "-I", inc)
+	}
+	var archives []string
+	for _, lib := range sources[1:] {
+		path, err := filepath.Abs(lib)
+		if err != nil {
+			return err
+		}
+		if filepath.Ext(path) != ".a" {
+			return fmt.Errorf("expected static archive %s", lib)
+		}
+		archives = append(archives, path)
+	}
+	dst, err = filepath.Abs(dst)
+	if err != nil {
+		return err
+	}
+	packageDir := dst
+	dst = filepath.Join(dst, "_go")
+	if err := os.Mkdir(dst, 0700); err != nil {
+		return err
+	}
+	info := extensionInfo{ABI: 1, Name: name, Mode: mode}
+	if mode != "link" {
+		args = append(args, archives...)
+	}
+	if mode == "wasm" {
+		sdk := os.Getenv("WASI_SDK_PATH")
+		if sdk == "" {
+			return fmt.Errorf("set WASI_SDK_PATH to a WASI SDK installation")
+		}
+		clang, err := filepath.Abs(filepath.Join(sdk, "bin", "clang"))
+		if err != nil {
+			return err
+		}
+		args = append(args, "-mexec-model=reactor", "-Wl,--export=ginput,--export=goutput,--export=ginvoke,--max-memory=16777216,-z,stack-size=1048576", "-o", "module.wasm")
+		if err := runTool(ctx, work, clang, args...); err != nil {
+			return err
+		}
+		if err := runTool(ctx, work, "go", "run", "github.com/goccy/wasm2go/cmd/wasm2go@v0.9.1", "-pure", "-step-budget", "-i", "module.wasm", "-o", filepath.Join(dst, "module.go"), "-pkg", "extension", "-import", runtimeModule+"/grubybuild/extension"); err != nil {
+			return err
+		}
+	} else {
+		info.Target = runtime.GOOS + "/" + runtime.GOARCH
+		if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+			return fmt.Errorf("unsupported native extension target %s", info.Target)
+		}
+		cc := os.Getenv("CC")
+		if cc == "" {
+			cc = "cc"
+		}
+		args = append(args, "-fPIC", "-fvisibility=hidden")
+		if mode == "load" {
+			args = append(args, "-shared", "-o", filepath.Join(dst, "module.so"))
+		} else {
+			args = append(args, "-c", "-o", "raw.o")
+		}
+		if err := runTool(ctx, work, cc, args...); err != nil {
+			return err
+		}
+		if mode == "link" {
+			obj := filepath.Join(dst, "module.o")
+			if runtime.GOOS == "darwin" {
+				err = runTool(ctx, work, "ld", append([]string{"-r", "-exported_symbol", "_" + symbol, "-o", obj, "raw.o"}, archives...)...)
+			} else {
+				if err := runTool(ctx, work, "ld", append([]string{"-r", "-o", "merged.o", "raw.o"}, archives...)...); err != nil {
+					return err
+				}
+				err = runTool(ctx, work, "objcopy", "--keep-global-symbol="+symbol, "merged.o", obj)
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+	adapter, err := adapters.ReadFile("adapters/" + mode + ".txt")
+	if err != nil {
+		return err
+	}
+	b, err := format.Source([]byte(strings.ReplaceAll(string(adapter), "GRUBY_ENTRY", symbol)))
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(dst, "adapter.go"), b, 0644); err != nil {
+		return err
+	}
+	license, err := os.ReadFile(filepath.Join(filepath.Dir(src), "LICENSE"))
+	if err == nil {
+		if err = os.WriteFile(filepath.Join(packageDir, "LICENSE"), license, 0644); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	manifest, err := json.Marshal(info)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(packageDir, "gruby-extension.json"), manifest, 0644)
+}
+
+func extensionFlags(f *flag.FlagSet) *[]string {
+	var paths []string
+	f.Func("ext", "extension package or C source (repeatable)", func(path string) error {
+		if path == "" {
+			return fmt.Errorf("empty extension path")
+		}
+		paths = append(paths, path)
+		return nil
+	})
+	return &paths
+}
+
+// Packages are trusted build inputs. The guest cannot add imports at runtime.
+func attachExtensions(ctx context.Context, dir string, paths []string) (string, error) {
+	cgo := "0"
+	load := false
+	var imports, init strings.Builder
+	fmt.Fprintf(&imports, "package internal\nimport (\n%q\n", runtimeModule+"/ext")
+	seen := map[string]bool{}
+	for i, src := range paths {
+		alias := fmt.Sprintf("ext%d", i)
+		dest := filepath.Join(dir, "internal/grubybuild", alias)
+		pkg := src
+		if filepath.Ext(src) == ".c" {
+			pkg = filepath.Join(dir, "_sources", alias)
+			if err := os.MkdirAll(pkg, 0700); err != nil {
+				return "", err
+			}
+			if err := compileExtension(ctx, []string{src}, pkg); err != nil {
+				return "", err
+			}
+		}
+		data, err := os.ReadFile(filepath.Join(pkg, "gruby-extension.json"))
+		if err != nil {
+			return "", err
+		}
+		var info extensionInfo
+		if json.Unmarshal(data, &info) != nil || info.ABI != 1 || !featureName.MatchString(info.Name) {
+			return "", fmt.Errorf("invalid gruby extension %s", src)
+		}
+		if seen[info.Name] {
+			return "", fmt.Errorf("duplicate extension %q", info.Name)
+		}
+		seen[info.Name] = true
+		switch info.Mode {
+		case "link":
+			cgo = "1"
+		case "load":
+			load = true
+		case "wasm":
+		default:
+			return "", fmt.Errorf("invalid extension backend %q", info.Mode)
+		}
+		if info.Mode != "wasm" {
+			target, arch := os.Getenv("GOOS"), os.Getenv("GOARCH")
+			if target == "" {
+				target = runtime.GOOS
+			}
+			if arch == "" {
+				arch = runtime.GOARCH
+			}
+			if info.Target != target+"/"+arch {
+				return "", fmt.Errorf("%s requires %s", src, info.Target)
+			}
+		}
+		if err := os.CopyFS(dest, os.DirFS(filepath.Join(pkg, "_go"))); err != nil {
+			return "", err
+		}
+		notice := filepath.Join(dir, "licenses/extensions", info.Name)
+		if err := os.MkdirAll(notice, 0700); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(notice, "gruby-extension.json"), data, 0600); err != nil {
+			return "", err
+		}
+		license, err := os.ReadFile(filepath.Join(pkg, "LICENSE"))
+		file := "LICENSE"
+		if os.IsNotExist(err) {
+			license = []byte("Missing license for " + info.Name)
+			file = "REVIEW.txt"
+		} else if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(notice, file), license, 0600); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&imports, "%s %q\n", alias, runtimeModule+"/internal/grubybuild/"+alias)
+		fmt.Fprintf(&init, "ext.Register(%q,%s.Open)\n", info.Name, alias)
+	}
+	if load {
+		if err := addLoader(dir); err != nil {
+			return "", err
+		}
+	}
+	return cgo, os.WriteFile(filepath.Join(dir, "internal/static.go"), []byte(imports.String()+")\nfunc init(){\n"+init.String()+"}\n"), 0600)
+}
+
+func addLoader(dir string) error {
+	for file, suffix := range map[string]string{
+		"go.mod": "\nrequire github.com/ebitengine/purego v0.11.3\n",
+		"go.sum": "\ngithub.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=\ngithub.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=\n",
+	} {
+		path := filepath.Join(dir, file)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, append(data, suffix...), 0600); err != nil {
+			return err
+		}
+	}
+	notice := filepath.Join(dir, "licenses/go/github.com/ebitengine/purego@v0.11.3")
+	if err := os.MkdirAll(notice, 0700); err != nil {
+		return err
+	}
+	data, err := adapters.ReadFile("adapters/purego-license.txt")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(notice, "LICENSE"), data, 0600)
+}
+
+// The run form accepts leading -ext options, leaving script arguments intact.
+func hasExtensions(args []string) bool {
+	return len(args) > 0 && (args[0] == "-ext" || strings.HasPrefix(args[0], "-ext=") || args[0] == "--ext" || strings.HasPrefix(args[0], "--ext="))
+}
+
+func runExtended(ctx context.Context, server bool, args []string, in *os.File, out, diag io.Writer) int {
+	f := flag.NewFlagSet("run", flag.ContinueOnError)
+	f.SetOutput(diag)
+	paths := extensionFlags(f)
+	var runtimeArgs []string
+	if server {
+		for _, name := range []string{"addr", "data-dir", "env", "I", "db"} {
+			f.Func(name, "Rack option", func(v string) error { runtimeArgs = append(runtimeArgs, "-"+name, v); return nil })
+		}
+	}
+	if err := f.Parse(args); err != nil {
+		return 2
+	}
+	var build []string
+	for _, path := range *paths {
+		build = append(build, "-ext", path)
+	}
+	args = f.Args()
+	if !server {
+		if len(args) == 0 {
+			fmt.Fprintln(diag, "expected script after -ext")
+			return 2
+		}
+		runtimeArgs = args[1:]
+		args = args[:1]
+	}
+	return temporaryApp(ctx, runtimeArgs, in, out, diag, func(exe string) int {
+		return buildApp(ctx, server, append(append(build, "-o", exe), args...), io.Discard, diag)
+	})
+}
+
+func temporaryApp(ctx context.Context, args []string, in *os.File, out, diag io.Writer, build func(string) int) int {
+	dir, err := os.MkdirTemp("", "gruby-run-")
+	if err != nil {
+		fmt.Fprintln(diag, err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	exe := filepath.Join(dir, "run")
+	if status := build(exe); status != 0 {
+		return status
+	}
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, diag
+	if err := cmd.Run(); err != nil {
+		if e, ok := err.(*exec.ExitError); ok {
+			return e.ExitCode()
+		}
+		fmt.Fprintln(diag, err)
+		return 1
+	}
+	return 0
+}

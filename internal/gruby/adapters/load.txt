@@ -1,0 +1,47 @@
+package extension
+
+import (
+	_ "embed"
+	"github.com/ebitengine/purego"
+	"github.com/syumai/go-ruby/ext"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"unsafe"
+)
+
+//go:embed module.so
+var image []byte
+
+type instance struct{}
+
+var mu sync.Mutex
+var entry func(int32, *byte, int32, *byte, int32) int32
+var load = sync.OnceFunc(func() {
+	dir, err := os.MkdirTemp("", "gruby-extension-*")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	name := filepath.Join(dir, "module.so")
+	if err = os.WriteFile(name, image, 0600); err != nil {
+		panic(err)
+	}
+	handle, err := purego.Dlopen(name, purego.RTLD_NOW|purego.RTLD_LOCAL)
+	if err != nil {
+		panic(err)
+	}
+	purego.RegisterLibFunc(&entry, handle, "GRUBY_ENTRY")
+})
+
+func Open() ext.Module  { load(); return instance{} }
+func (instance) Close() {}
+func (instance) Invoke(i int32, in, out []byte) int32 {
+	mu.Lock()
+	defer mu.Unlock()
+	n := entry(i, unsafe.SliceData(in), int32(len(in)), unsafe.SliceData(out), int32(len(out)))
+	runtime.KeepAlive(in)
+	runtime.KeepAlive(out)
+	return n
+}

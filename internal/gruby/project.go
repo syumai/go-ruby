@@ -46,6 +46,7 @@ func download(ctx context.Context, args []string, out, diag io.Writer) int {
 func testProject(ctx context.Context, args []string, in *os.File, out, diag io.Writer) int {
 	f := flag.NewFlagSet("gruby test", flag.ContinueOnError)
 	f.SetOutput(diag)
+	extensions := extensionFlags(f)
 	pure := f.Bool("purego", false, "use the portable extension profile with -c")
 	compile := f.Bool("c", false, "build a standalone test executable")
 	output := f.String("o", "ruby.test", "test executable (requires -c)")
@@ -65,12 +66,17 @@ func testProject(ctx context.Context, args []string, in *os.File, out, diag io.W
 		fmt.Fprintln(diag, "empty output")
 		return 2
 	}
-	return project(ctx, "test", *pure, f.Args(), *output, in, out, diag)
+	if len(*extensions) > 0 && !*compile {
+		return temporaryApp(ctx, nil, in, out, diag, func(exe string) int {
+			return project(ctx, "test", false, f.Args(), exe, in, io.Discard, diag, *extensions...)
+		})
+	}
+	return project(ctx, "test", *pure, f.Args(), *output, in, out, diag, *extensions...)
 }
 
 // Stage only project inputs. Never package the entire working directory by
 // default: it can contain credentials, VCS data and previous build outputs.
-func project(ctx context.Context, mode string, pure bool, args []string, output string, in *os.File, out, diag io.Writer) int {
+func project(ctx context.Context, mode string, pure bool, args []string, output string, in *os.File, out, diag io.Writer, extensions ...string) int {
 	fail := func(err error) int { fmt.Fprintln(diag, err); return 1 }
 	base := "."
 	testing := mode == "test"
@@ -116,7 +122,11 @@ func project(ctx context.Context, mode string, pure bool, args []string, output 
 		return fail(err)
 	}
 	if output != "" {
-		return buildApp(ctx, false, []string{fmt.Sprintf("-purego=%t", pure), "-root", root, "-o", output, entry}, out, diag)
+		opts := []string{fmt.Sprintf("-purego=%t", pure), "-root", root, "-o", output}
+		for _, path := range extensions {
+			opts = append(opts, "-ext", path)
+		}
+		return buildApp(ctx, false, append(opts, entry), out, diag)
 	}
 	opts := []string{"-root", root, "-e", boot.String(), "--"}
 	if !testing {

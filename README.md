@@ -76,7 +76,8 @@ checks cover bcrypt and nio4r. See [coverage and regression checks](compat/READM
   a standalone server. Try [Rails with Hotwire](https://github.com/syumai/go-ruby-examples/tree/main/rails).
 - **Go-style tooling**. The [gruby command](cmd/gruby) runs scripts,
   downloads pinned gems and builds application and test binaries.
-- **C extensions**. Use the [ruby-wasm SDK](docs/development.md) to compile
+- **C extensions**. Build [reusable extensions](ext) with the bundled SDK.
+  Use the [ruby-wasm SDK](docs/development.md) to compile
   supported locked gem versions into a custom interpreter.
 - **Reproducible inputs**. Gem installation verifies SHA-256 digests.
   The interpreter fingerprint and bundled notices are available via `gruby licenses`.
@@ -160,18 +161,35 @@ gruby test -c -o checks
 | --- | --- |
 | `gruby` | Start a REPL on a terminal or read piped input |
 | `gruby run script.rb [args...]` | Stage a script, lib and pinned gems and run it |
-| `gruby build [-purego] [-o out] script.rb` | Build a standalone executable |
+| `gruby build [-purego \| -ext DIR ...] [-o out] script.rb` | Build a standalone executable |
 | `gruby test [files or directories]` | Run tests, defaulting to `test/**/*_test.rb` |
-| `gruby test -c [-purego] [-o checks]` | Embed the test suite in an executable |
+| `gruby test -c [-purego \| -ext DIR ...] [-o checks]` | Embed the test suite in an executable |
 | `gruby rack run config.ru` | Serve a Rack app on 127.0.0.1:9292 |
-| `gruby rack build [-purego] -o server config.ru` | Build a standalone HTTP server |
+| `gruby rack build [-purego \| -ext DIR ...] -o server config.ru` | Build a standalone HTTP server |
 | `gruby mod download [gems.txt]` | Populate and verify the gem cache |
 | `gruby gem install -dir vendor gems.txt` | Install verified gem files |
-| `gruby ext build` | Build supported C extensions with the SDK |
+| `gruby ext sdk DIR` | Export the bundled C header and entry adapter |
+| `gruby ext build [-o DIR] file.c [library.a ...]` | Compile a reusable extension |
+| `gruby ext build -sdk DIR` | Build supported gems in a ruby-wasm tree |
 | `gruby licenses -strict` | Report notices and flag unresolved entries |
 
 See [command usage](cmd/gruby/README.md), [packaging](docs/packaging.md)
 and the [framework examples](https://github.com/syumai/go-ruby-examples).
+
+### Add C extensions
+
+From [examples/ext](examples/ext), set `WASI_SDK_PATH` to the WASI SDK root.
+
+```sh
+gruby ext build demo.c
+gruby build -ext demo.grubyext -o hello main.rb
+./hello
+```
+
+Repeat `-ext` for additional packages. The default build translates Wasm
+to Go. For trusted C code only, set `GRUBYNATIVE=link` or `GRUBYNATIVE=load`
+when compiling the extension. See the [SDK guide](ext) for the supported
+Ruby C API subset, trust boundary and packaging requirements.
 
 ### Build without external C extensions
 
