@@ -23,8 +23,11 @@ the CRuby runtime, static libraries and embedded Ruby code.
 * An application built with bundle.sh needs the notices from its own
   generated module. Rebuild older profiles without licenses/extensions.lock
   or missing native notices. Review any additional gems, services and files
-  mounted at runtime. For example, the MySQL driver in the companion
-  database tests has MPL-2.0 source availability requirements.
+  mounted at runtime. The gruby CLI now links the PostgreSQL
+  and MySQL drivers even when no database access is granted. Keep the
+  notices in licenses/go. For the unmodified MySQL driver, tell recipients
+  where to obtain the [v1.11.0 source](https://github.com/go-sql-driver/mysql/tree/v1.11.0)
+  and keep any covered modifications available under MPL-2.0.
 
 These notes describe the checked profile. Review the precise release contents
 and any source delivery obligations before shipping.

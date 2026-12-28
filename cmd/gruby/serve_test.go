@@ -1,0 +1,60 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestServe(t *testing.T) {
+	root := t.TempDir()
+	for name, src := range map[string]string{
+		"vendor/demo/lib/rack.rb":         "module Rack; end",
+		"vendor/demo/lib/rack/builder.rb": "class Rack::Builder; def self.parse_file(path); eval(File.read(path)); end; end",
+		"site/config.ru":                  `->(env){[200,{'content-type'=>'text/plain'},[ENV.fetch('NAME')+env['PATH_INFO']]]}`,
+	} {
+		file := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("NAME", "hello")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	r, w := io.Pipe()
+	defer r.Close()
+	var diag bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		status := serve(ctx, []string{"-root", root, "-I", "/vendor/*/lib", "-env", "NAME", "-addr", "127.0.0.1:0", "/site/config.ru"}, w, &diag)
+		w.Close()
+		done <- status
+	}()
+	scanner := bufio.NewScanner(r)
+	if !scanner.Scan() {
+		t.Fatal(<-done, diag.String())
+	}
+	client := http.Client{Timeout: 10 * time.Second}
+	res, err := client.Get("http://" + scanner.Text() + "/world")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	if err != nil || string(data) != "hello/world" {
+		t.Fatal(err, string(data))
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatal(code, diag.String())
+	}
+}

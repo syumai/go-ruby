@@ -1,0 +1,119 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	_ "github.com/go-sql-driver/mysql"
+	_ "github.com/lib/pq"
+	ruby "github.com/syumai/go-ruby"
+	"github.com/syumai/go-ruby/rack"
+)
+
+func serve(ctx context.Context, args []string, out, diagnostics io.Writer) int {
+	f := flag.NewFlagSet("gruby serve", flag.ContinueOnError)
+	f.SetOutput(diagnostics)
+	root := f.String("root", ".", "directory to copy into the guest")
+	addr := f.String("addr", "127.0.0.1:9292", "HTTP listen address")
+	data := f.String("data-dir", "", "writable host directory mounted at /data")
+	var cfg ruby.Config
+	var paths []string
+	f.Func("I", "guest load path or directory glob (repeatable)", func(s string) error { paths = append(paths, s); return nil })
+	f.Func("env", "guest NAME=value or host variable NAME (repeatable)", func(s string) error {
+		name, _, explicit := strings.Cut(s, "=")
+		if name == "" {
+			return errors.New("empty environment name")
+		}
+		if !explicit {
+			v, ok := os.LookupEnv(name)
+			if !ok {
+				return nil
+			}
+			s += "=" + v
+		}
+		cfg.Env = append(cfg.Env, s)
+		return nil
+	})
+	cfg.Databases = map[string]*sql.DB{}
+	defer func() {
+		for _, db := range cfg.Databases {
+			db.Close()
+		}
+	}()
+	f.Func("db", "grant pg=DSN_ENV or mysql2=DSN_ENV to trusted code (repeatable)", func(s string) error {
+		name, key, _ := strings.Cut(s, "=")
+		driver := map[string]string{"pg": "postgres", "mysql2": "mysql"}[name]
+		if driver == "" || os.Getenv(key) == "" || cfg.Databases[name] != nil {
+			return errors.New("expected a unique driver and a populated DSN environment variable")
+		}
+		db, err := sql.Open(driver, os.Getenv(key))
+		if err != nil {
+			return fmt.Errorf("invalid %s configuration", name)
+		}
+		cfg.Databases[name] = db
+		return nil
+	})
+	f.Usage = func() { fmt.Fprintln(diagnostics, "Usage: gruby serve [flags] [config.ru]"); f.PrintDefaults() }
+	if err := f.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if f.NArg() > 1 {
+		f.Usage()
+		return 2
+	}
+	entry := "config.ru"
+	if f.NArg() == 1 {
+		entry = f.Arg(0)
+	}
+	fail := func(err error) int { fmt.Fprintln(diagnostics, err); return 1 }
+	dir, err := os.OpenRoot(*root)
+	if err != nil {
+		return fail(err)
+	}
+	defer dir.Close()
+	cfg.FS = dir.FS()
+	cfg.DataDir = *data
+	for _, p := range paths {
+		if !strings.ContainsAny(p, "*?[") {
+			cfg.LoadPaths = append(cfg.LoadPaths, p)
+			continue
+		}
+		matches, err := fs.Glob(cfg.FS, strings.TrimPrefix(p, "/"))
+		if err != nil {
+			return fail(err)
+		}
+		for _, m := range matches {
+			cfg.LoadPaths = append(cfg.LoadPaths, "/"+m)
+		}
+	}
+	h, err := rack.New(ctx, cfg, entry)
+	if err != nil {
+		return fail(err)
+	}
+	defer h.Close(context.Background())
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return fail(err)
+	}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
+	stop := context.AfterFunc(ctx, func() { srv.Close() })
+	defer stop()
+	fmt.Fprintln(out, listener.Addr())
+	if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fail(err)
+	}
+	return 0
+}

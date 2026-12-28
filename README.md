@@ -96,7 +96,26 @@ bin/gruby -data-dir "$store" -e 'puts File.read("/data/message")'
 ## Hosting applications
 
 Use `bin/gruby -root ./app -I /lib -e 'load "/main.rb"'` to run a multi-file
-program. For HTTP, use [rack.New](rack/rack.go) with an fs.FS containing the
+program.
+
+### Serve a Rack application
+
+```sh
+gruby serve -root ./app -I '/vendor/*/lib' -env RACK_ENV=production /config.ru
+```
+
+Install the command by copying `bin/gruby` to a directory on PATH. The guest
+root must include Rack 3, the application and its gems. Quote guest globs
+so the host shell leaves them intact. The default address is 127.0.0.1:9292.
+Use `-addr 127.0.0.1:0` to pick a free port. The first stdout line gives
+the bound address. Use Ctrl-C to stop.
+
+Repeat `-env NAME=value` to set guest variables or `-env NAME` to copy a
+specific host variable when set. Use `-data-dir` for writable storage.
+For trusted code only, `-db pg=PG_DSN` and `-db mysql2=MYSQL_DSN` grant
+SQL access using connection strings from the named host variables.
+
+For embedding in Go, use [rack.New](rack/rack.go) with an fs.FS containing the
 application, the Ruby sources of Rack 3 and its gems. Put their lib directories
 on Config.LoadPaths. The [examples](https://github.com/syumai/go-ruby-examples)
 include independent Rails, Rack, Roda and Sinatra applications and upstream tests.
