@@ -10,6 +10,7 @@ mkdir -p internal/internal
 rm -rf internal/internal/wasm2go
 cp -R "$sdk/build/internal/internal/wasm2go" internal/internal/
 patch -p1 < memfs.patch
+go run ./scripts/locals
 cp "$sdk/build/internal/ruby.go" internal/
 cp "$sdk/ruby-stdlib.zip" internal/stdlib.zip
 (cd "$sdk" && shasum -a 256 ruby.wasm) > ruby.sha256

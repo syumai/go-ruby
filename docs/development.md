@@ -10,6 +10,13 @@ Run `make test`. The Makefile disables compiler optimization only for the larges
 Asyncify-generated functions to shorten the first build. Set
 `GOFLAGS_RUBY=` to use default compiler optimizations.
 
+During `make sync`, [scripts/locals](../scripts/locals) rewrites very large
+generated functions to store their numeric temporaries in fixed-size local
+arrays. Each temporary has its own slot of the original type. This bounds
+the work the Go compiler spends merging variable definitions across branches
+when users run `go install` without special compiler flags. Regenerate these
+files with the script instead of editing individual array indices.
+
 The companion [ruby-wasm](https://github.com/syumai/ruby-wasm) checkout
 is needed only for regeneration. Place it next to this directory and run
 `make generate`. This calls Wasmify's Go plugin with wasm2go's pure Go
