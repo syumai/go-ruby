@@ -2,7 +2,7 @@
 # Refresh the bridge and stdlib, keeping the default interpreter out of tree.
 set -eu
 sdk=$1
-test -s "$sdk/build/internal/internal/wasm2go/data.bin.gz"
+test -s "$sdk/build/internal/internal/wasm2go/data.bin"
 test -s "$sdk/ruby-stdlib.zip"
 test -s "$sdk/build/internal/ruby.go"
 test -s "$sdk/ruby.wasm"

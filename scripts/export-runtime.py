@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 source = Path("bin/.runtime-build/internal/internal/wasm2go")
-if not (source / "data.bin.gz").is_file():
+if not (source / "data.bin").is_file():
     raise SystemExit("run make sync first")
 out = Path(sys.argv[1])
 out.mkdir()
