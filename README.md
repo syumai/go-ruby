@@ -225,6 +225,12 @@ for warm Rack requests.
 
 ## Development
 
+Run `make compat` for isolated gem and standard library cases or
+`make compat CASES="rack mail"` for a subset. Run `make compat-upstream`
+for selected Rails, SQLite, Rack, Roda, Sinatra, Ruby and JRuby tests.
+See [compatibility testing](compat/README.md) for coverage, dependency
+pins, CI artifacts and regression thresholds.
+
 Run `make test`. The Makefile disables compiler optimization only for the largest
 Asyncify-generated functions to shorten the first build. Set
 `GOFLAGS_RUBY=` to use default compiler optimizations.

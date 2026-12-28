@@ -36,3 +36,10 @@ stdlib:
 .PHONY: bin/optimized
 bin/optimized:
 	CGO_ENABLED=0 go build $(GOFLAGS_RUBY) -ldflags="-s -w" -o bin/optimized ./bench
+
+.PHONY: compat compat-upstream
+compat: gruby
+	python3 -B -m unittest discover -s compat
+	python3 compat/run.py $(CASES)
+compat-upstream: gruby
+	sh compat/upstream.sh

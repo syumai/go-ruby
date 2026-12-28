@@ -38,11 +38,30 @@ module Nokogiri
       def query(mode, selector)
         result = GoServices.request(op: "dom", html: @markup, format: @format, mode: mode, selector: selector)
         raise SyntaxError, result["error"] if result["error"]
-        NodeSet.new(result.fetch("nodes").map { |data| Node.new(data, @format) })
+        nodes = result.fetch("nodes").map do |data|
+          node = Node.new(data, @format)
+          @document&.decorate(node)
+          node
+        end
+        set = NodeSet.new(nodes)
+        @document&.decorate(set)
+        set
       end
     end
 
     class Document < Node
+      attr_accessor :encoding
+      def initialize(data = {"Markup" => "", "Text" => "", "Attrs" => {}}, format = "xml")
+        super(data, format)
+        @document = self
+        @decorators = {}
+      end
+      def decorators(type) = (@decorators[type] ||= [])
+      def decorate(node)
+        @decorators.each do |type, modules|
+          modules.each { |mod| node.extend(mod) } if node.is_a?(type)
+        end
+      end
       def self.parse(source, *args)
         format = self == XML::Document ? "xml" : "html"
         source = source.read if source.respond_to?(:read)
@@ -52,12 +71,29 @@ module Nokogiri
       end
       def root = at_xpath("/*")
     end
+    # Read-only fragments. Tree mutation (including Loofah scrubbing)
+    # requires a mutable DOM and is intentionally unsupported.
+    class DocumentFragment < Node
+      def self.parse(source) = new(Document.new, source)
+      def initialize(document, source)
+        @document = document
+        html = document.is_a?(HTML4::Document)
+        parsed = html ? HTML4::Document.parse(source) : Document.parse("<fragment>#{source}</fragment>")
+        super({"Name" => "#document-fragment", "Text" => parsed.text,
+               "Markup" => source, "Attrs" => {}}, html ? "html" : "xml")
+        document.decorate(self)
+      end
+    end
     def self.parse(...) = Document.parse(...)
   end
   module HTML4
     class Document < XML::Document; end
+    class DocumentFragment < XML::DocumentFragment
+      def self.parse(source) = new(Document.new, source)
+    end
     def self.parse(...) = Document.parse(...)
   end
+  def self.uses_gumbo? = false
   HTML = HTML4
   HTML5 = HTML4
   def self.XML(...) = XML.parse(...)
