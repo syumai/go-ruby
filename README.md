@@ -161,11 +161,11 @@ gruby test -c -o checks
 | --- | --- |
 | `gruby` | Start a REPL on a terminal or read piped input |
 | `gruby run script.rb [args...]` | Stage a script, lib and pinned gems and run it |
-| `gruby build [-purego \| -ext DIR ...] [-o out] script.rb` | Build a standalone executable |
+| `gruby build [-ext DIR ...] [-o out] script.rb` | Build a standalone executable |
 | `gruby test [files or directories]` | Run tests, defaulting to `test/**/*_test.rb` |
-| `gruby test -c [-purego \| -ext DIR ...] [-o checks]` | Embed the test suite in an executable |
+| `gruby test -c [-ext DIR ...] [-o checks]` | Embed the test suite in an executable |
 | `gruby rack run config.ru` | Serve a Rack app on 127.0.0.1:9292 |
-| `gruby rack build [-purego \| -ext DIR ...] -o server config.ru` | Build a standalone HTTP server |
+| `gruby rack build [-ext DIR ...] -o server config.ru` | Build a standalone HTTP server |
 | `gruby mod download [gems.txt]` | Populate and verify the gem cache |
 | `gruby gem install -dir vendor gems.txt` | Install verified gem files |
 | `gruby ext sdk DIR` | Export the bundled C header and entry adapter |
@@ -186,10 +186,11 @@ gruby build -ext demo.grubyext -o hello main.rb
 ./hello
 ```
 
-Repeat `-ext` for additional packages. The default build translates Wasm
-to Go. For trusted C code only, set `GRUBYNATIVE=link` or `GRUBYNATIVE=load`
-when compiling the extension. See the [SDK guide](ext) for the supported
-Ruby C API subset, trust boundary and packaging requirements.
+Repeat `-ext` for additional packages. Leave `GRUBYNATIVE` unset for Wasm.
+For trusted C code, prepare a native package with `GRUBYNATIVE=link`.
+The same package supports `GRUBYNATIVE=load gruby build` to embed and
+load the library at runtime. Both native modes run with host privileges.
+See the [SDK guide](ext) for the Ruby C API subset and packaging details.
 
 ### Build native gems
 
@@ -206,35 +207,6 @@ Use `gruby ext build -lock Gemfile.lock -o gems.grubyext` to select
 supported locked versions. Only run trusted gem build scripts.
 See the [gem workflow](ext#build-cruby-gems-from-source) and
 [compatibility tests](compat/gemext).
-
-### Build without external C extensions
-
-Use `-purego` to replace **all four external gem extensions** together.
-The flag selects a [separate interpreter](https://github.com/syumai/rubywasm2go/tree/purego)
-linked with an empty gem manifest. Both profiles build with `CGO_ENABLED=0`.
-The first build downloads the additional Go modules.
-
-```sh
-gruby build -purego -o hello hello.rb
-gruby rack build -purego -o server config.ru
-gruby test -c -purego -o checks
-```
-
-| Gem | Backend in a purego executable |
-| --- | --- |
-| bcrypt | Go x/crypto/bcrypt, costs 4–14 |
-| sqlite3 | modernc.org/sqlite, isolated in-memory databases only |
-| msgpack | Go codec, JSON-compatible values with string keys |
-| Racc | Upstream Ruby parser |
-
-Inside Ruby, `GRUBY_PUREGO` is true and `GRUBY_NATIVE_GEMS` is empty.
-Custom SDK runtimes and packaged shared libraries are rejected. There is
-no native fallback for missing gem APIs. Run `./server licenses -strict`
-to inspect the actual distribution.
-
-CRuby and its standard extensions still run as Wasm translated to Go.
-The Go adapters execute in the host process. The flag does not isolate
-untrusted programs or revoke host capabilities. See [runtime limits](docs/runtime.md#purego-builds).
 
 ## Performance
 

@@ -25,11 +25,9 @@ gruby test -c -o checks
 For development, use `gruby run hello.rb Ruby` and `gruby test`.
 The latter discovers [the Minitest case](test/greeting_test.rb).
 
-To omit external C gems, add `-purego` to both builds.
+Inspect the bundled licenses with the following commands.
 
 ```sh
-gruby build -purego -o hello hello.rb
-gruby test -c -purego -o checks
 ./hello licenses -strict
 ./checks licenses -strict
 ```

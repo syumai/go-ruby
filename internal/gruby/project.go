@@ -47,7 +47,6 @@ func testProject(ctx context.Context, args []string, in *os.File, out, diag io.W
 	f := flag.NewFlagSet("gruby test", flag.ContinueOnError)
 	f.SetOutput(diag)
 	extensions := extensionFlags(f)
-	pure := f.Bool("purego", false, "use the portable extension profile with -c")
 	compile := f.Bool("c", false, "build a standalone test executable")
 	output := f.String("o", "ruby.test", "test executable (requires -c)")
 	if err := f.Parse(args); err != nil {
@@ -57,8 +56,8 @@ func testProject(ctx context.Context, args []string, in *os.File, out, diag io.W
 		return 2
 	}
 	if !*compile {
-		if hasOutput(f) || *pure {
-			fmt.Fprintln(diag, "-o and -purego require -c")
+		if hasOutput(f) {
+			fmt.Fprintln(diag, "-o requires -c")
 			return 2
 		}
 		*output = ""
@@ -68,15 +67,15 @@ func testProject(ctx context.Context, args []string, in *os.File, out, diag io.W
 	}
 	if len(*extensions) > 0 && !*compile {
 		return temporaryApp(ctx, nil, in, out, diag, func(exe string) int {
-			return project(ctx, "test", false, f.Args(), exe, in, io.Discard, diag, *extensions...)
+			return project(ctx, "test", f.Args(), exe, in, io.Discard, diag, *extensions...)
 		})
 	}
-	return project(ctx, "test", *pure, f.Args(), *output, in, out, diag, *extensions...)
+	return project(ctx, "test", f.Args(), *output, in, out, diag, *extensions...)
 }
 
 // Stage only project inputs. Never package the entire working directory by
 // default: it can contain credentials, VCS data and previous build outputs.
-func project(ctx context.Context, mode string, pure bool, args []string, output string, in *os.File, out, diag io.Writer, extensions ...string) int {
+func project(ctx context.Context, mode string, args []string, output string, in *os.File, out, diag io.Writer, extensions ...string) int {
 	fail := func(err error) int { fmt.Fprintln(diag, err); return 1 }
 	base := "."
 	testing := mode == "test"
@@ -122,7 +121,7 @@ func project(ctx context.Context, mode string, pure bool, args []string, output 
 		return fail(err)
 	}
 	if output != "" {
-		opts := []string{fmt.Sprintf("-purego=%t", pure), "-root", root, "-o", output}
+		opts := []string{"-root", root, "-o", output}
 		for _, path := range extensions {
 			opts = append(opts, "-ext", path)
 		}

@@ -10,13 +10,18 @@ unset GRUBYNATIVE
 "$gruby" ext sdk "$work/sdk"
 test -f "$work/sdk/include/ruby.h"
 "$gruby" ext build -o "$work/flags" flags.c
-for mode in wasm link load; do
-  GRUBYNATIVE=$mode "$gruby" ext build -o "$work/$mode" demo.c
-  "$gruby" build -ext "$work/$mode" -o "$work/app" main.rb
+"$gruby" ext build -o "$work/wasm" demo.c
+GRUBYNATIVE=link "$gruby" ext build -o "$work/native" demo.c
+check_extension() {
+  "$gruby" build -ext "$work/$1" -o "$work/app" main.rb
   test "$("$work/app")" = 42
   "$work/app" licenses -strict > "$work/notices"
   grep -q 'licenses/extensions/demo/LICENSE' "$work/notices"
-done
+  grep -q '"Mode":"'"$2"'"' "$work/notices"
+}
+check_extension wasm wasm
+check_extension native link
+GRUBYNATIVE=load check_extension native load
 unset WASI_SDK_PATH
 "$gruby" test -c -ext "$work/wasm" -ext "$work/flags" -o "$work/check" main.rb both.rb
 "$work/check"

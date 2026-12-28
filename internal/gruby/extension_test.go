@@ -24,9 +24,9 @@ func TestExtensionCLI(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "include/ruby.h")); err != nil {
 		t.Fatal(err)
 	}
-	run(2, "build", "-ext", "demo", "-purego", "main.rb")
+	run(2, "build", "-purego", "main.rb")
 	run(2, "ext", "build", "-plan", "demo.c")
-	t.Setenv("GRUBYNATIVE", "invalid")
+	t.Setenv("GRUBYNATIVE", "wasm")
 	dest := filepath.Join(dir, "demo.grubyext")
 	run(1, "ext", "build", "-o", dest, "demo.c")
 	if _, err := os.Stat(dest); !os.IsNotExist(err) {
@@ -38,6 +38,7 @@ func TestExtensionCLI(t *testing.T) {
 }
 
 func TestExtensionPackage(t *testing.T) {
+	t.Setenv("GRUBYNATIVE", "")
 	root := t.TempDir()
 	pkg := filepath.Join(root, "demo")
 	if err := os.MkdirAll(filepath.Join(pkg, "_go"), 0700); err != nil {
@@ -57,6 +58,17 @@ func TestExtensionPackage(t *testing.T) {
 		}
 	}
 	write("demo/gruby-extension.json", `{"ABI":1,"Mode":"wasm","Name":"demo"}`)
+	// A native setting must never promote a prebuilt Wasm package.
+	t.Setenv("GRUBYNATIVE", "load")
+	wasm := t.TempDir()
+	if cgo, err := attachExtensions(t.Context(), wasm, []string{pkg}, os.Stderr); err != nil || cgo != "0" {
+		t.Fatal(cgo, err)
+	}
+	data, err := os.ReadFile(filepath.Join(wasm, "licenses/extensions/demo/gruby-extension.json"))
+	if err != nil || !bytes.Contains(data, []byte(`"Mode":"wasm"`)) {
+		t.Fatal(string(data), err)
+	}
+	t.Setenv("GRUBYNATIVE", "")
 	dst := t.TempDir()
 	if _, err := attachExtensions(context.Background(), dst, []string{pkg, pkg}, os.Stderr); err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Fatal(err)
@@ -65,7 +77,7 @@ func TestExtensionPackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := filepath.Join(t.TempDir(), "app.zip")
-	if err := packApp(root, "main.rb", archive, false); err != nil {
+	if err := packApp(root, "main.rb", archive); err != nil {
 		t.Fatal(err)
 	}
 	z, err := zip.OpenReader(archive)
@@ -86,7 +98,7 @@ func TestGemPackageCLI(t *testing.T) {
 		{"ext", "build", "-prelink", "-o", dest, "-lock", "Gemfile.lock"},
 	} {
 		var log bytes.Buffer
-		if Run(context.Background(), args, nil, &log, &log) != 1 || !strings.Contains(log.String(), "GRUBYNATIVE=wasm") {
+		if Run(context.Background(), args, nil, &log, &log) != 1 || !strings.Contains(log.String(), "unset GRUBYNATIVE") {
 			t.Fatal(log.String())
 		}
 	}

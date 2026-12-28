@@ -38,8 +38,10 @@ type gemBuildOptions struct {
 }
 
 func (opts gemBuildOptions) build(ctx context.Context, dest string, sources []string, log io.Writer) error {
-	if mode := os.Getenv("GRUBYNATIVE"); mode != "" && mode != "wasm" {
-		return fmt.Errorf("CRuby gems require GRUBYNATIVE=wasm")
+	if mode, err := nativeMode(); err != nil {
+		return err
+	} else if mode != "" {
+		return fmt.Errorf("CRuby gems run in Wasm: unset GRUBYNATIVE to build them")
 	}
 	if dest == "" {
 		if len(sources) != 1 {

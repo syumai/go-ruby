@@ -93,15 +93,3 @@ alongside the project to reuse them without a metadata lookup. Builds verify
 downloaded archives against these pins and reject conflicts with the lockfile.
 Use `-wasm-only` to test a reactor before generating the Go module. The next
 full build must omit this flag before running bundle.sh.
-
-## Refresh the purego profile
-
-After building the standard SDK with `make wasm`, run `make purego` there.
-Run `sh scripts/export-purego.sh` here with a fresh `bin/.pure-export`
-destination. Publish its contents on the rubywasm2go purego branch using
-the same manifest replacement and verification steps as the standard build.
-Update the pin with `go get -modfile=_purego/profile.mod github.com/syumai/rubywasm2go@REVISION`.
-Remove superseded notices under `_purego/licenses/go`, then run
-`python3 scripts/pure-notices.py` and `make test`. Review the Racc notices
-when updating the Ruby parser. TestPureGoBuild checks the backend choices,
-rejected native requires, SQLite restrictions and standalone licenses.

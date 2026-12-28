@@ -25,7 +25,6 @@ Repeat `-ext` for additional packages. It works with `build`, `run`, `test`,
 on run commands. Passing a C file directly recompiles it for that invocation.
 Run and uncompiled test commands build a temporary executable.
 Standalone builds omit extension package directories from the guest filesystem.
-The portable `-purego` profile rejects all add-on extensions.
 
 ## Build CRuby gems from source
 
@@ -79,21 +78,31 @@ OpenSSL, Nokogiri and nio4r still use the existing compatibility paths.
 
 ## Choosing a backend
 
-Set `GRUBYNATIVE` when compiling the C source. Prebuilt packages keep the
-backend in their manifest. There is no automatic fallback to native code.
+Leave `GRUBYNATIVE` unset for Wasm. A standalone C source then uses
+WASI SDK clang and wasm2go v0.9.1. Each interpreter gets separate linear
+memory capped at 16 MiB and a 50 million step budget per call. Prebuilt
+Wasm packages and CRuby gems always stay in Wasm.
 
-| GRUBYNATIVE | Build and execution |
+For trusted C sources, `GRUBYNATIVE` accepts two values. As in
+[gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),
+the application builder selects how the executable carries native code.
+
+| GRUBYNATIVE | How the application uses a native package |
 | --- | --- |
-| `wasm` (default) | WASI SDK clang, then wasm2go v0.9.1. Each interpreter gets separate linear memory, capped at 16 MiB, with a 50 million step budget per call. |
-| `link` | Build a relocatable object and link it into the executable with cgo. Requires ld and, on Linux, objcopy. |
-| `load` | Embed a shared library, extract it to a private temporary directory, load it once with purego and remove the file. Requires a dynamic loader and executable temporary filesystem. |
+| `link` | Link the relocatable object into the executable with cgo. |
+| `load` | Embed the shared library, extract it to a private temporary directory, load it once with purego and remove the file. Requires a dynamic loader and executable temporary filesystem. |
 
 ```sh
-GRUBYNATIVE=link gruby ext build -o linked demo.c
-GRUBYNATIVE=load gruby ext build -o shared demo.c
-gruby build -ext linked -o hello-linked main.rb
-gruby build -ext shared -o hello-shared main.rb
+GRUBYNATIVE=link gruby ext build -o native.grubyext demo.c
+gruby build -ext native.grubyext -o hello-linked main.rb
+GRUBYNATIVE=load gruby build -ext native.grubyext -o hello-shared main.rb
 ```
+
+The first command compiles the source once and packages both forms.
+Only the selected form enters the executable. With no override the app
+uses the package's original choice, including packages built with
+`GRUBYNATIVE=load`. Rebuild older native packages once to switch modes.
+Preparing a native package requires ld and, on Linux, objcopy.
 
 Native packages target the build host on macOS or Linux and may depend
 on system libraries. Use `CC` to select the compiler. **Only enable native

@@ -88,8 +88,7 @@ var textPolicy = bluemonday.StrictPolicy()
 
 type serviceRequest struct {
 	Op, HTML, Format, Selector, Mode, Driver, SQL, Action string
-	Secret, Hash, Payload                                 string
-	Cost                                                  int
+	Payload                                               string
 	ID                                                    int
 	Args                                                  []any
 	Attributes                                            []string
@@ -110,9 +109,6 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	dec.UseNumber()
 	if err = dec.Decode(&q); err != nil {
 		return nil, os.ErrInvalid
-	}
-	if result := f.extension(q); result != nil {
-		return f.respond(name, flags, result)
 	}
 	var text string
 	switch q.Op {
