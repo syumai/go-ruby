@@ -78,6 +78,7 @@ func sourceDir(ctx context.Context) (string, error) {
 func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writer) int {
 	f := flag.NewFlagSet("gruby build", flag.ContinueOnError)
 	f.SetOutput(diag)
+	pure := f.Bool("purego", false, "replace all external C gems with portable backends")
 	root := f.String("root", "", "directory to embed in full")
 	output := f.String("o", "app", "output executable, outside the guest root")
 	var defaults []string
@@ -100,7 +101,7 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 			fmt.Fprintln(diag, "empty output")
 			return 2
 		}
-		return project(ctx, "build", f.Args(), *output, nil, out, diag)
+		return project(ctx, "build", *pure, f.Args(), *output, nil, out, diag)
 	}
 	if (*root == "" && !server) || f.NArg() > 1 {
 		f.Usage()
@@ -152,7 +153,14 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		return fail(err)
 	}
 	defer os.RemoveAll(work)
-	if err := packApp(src, entry, filepath.Join(work, "app.zip")); err != nil {
+	if *pure {
+		staged := filepath.Join(work, "runtime")
+		if err := stagePureGo(dir, staged); err != nil {
+			return fail(err)
+		}
+		dir = staged
+	}
+	if err := packApp(src, entry, filepath.Join(work, "app.zip"), *pure); err != nil {
 		return fail(err)
 	}
 	main := strings.NewReplacer("APP_ENTRY", strconv.Quote("/"+entry), "APP_SERVER", strconv.FormatBool(server), "APP_DEFAULTS", fmt.Sprintf("%#v", defaults)).Replace(programSource)
@@ -213,7 +221,7 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 	return 0
 }
 
-func packApp(src, entry, name string) error {
+func packApp(src, entry, name string, pure bool) error {
 	root, err := os.OpenRoot(src)
 	if err != nil {
 		return err
@@ -225,6 +233,20 @@ func packApp(src, entry, name string) error {
 	}
 	if !st.Mode().IsRegular() {
 		return fmt.Errorf("invalid entry %q", entry)
+	}
+	if pure {
+		if err := fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			switch strings.ToLower(filepath.Ext(path)) {
+			case ".so", ".bundle", ".dylib", ".dll":
+				return fmt.Errorf("-purego cannot package shared library %q", path)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	file, err := os.Create(name)
 	if err != nil {

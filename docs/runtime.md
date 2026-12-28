@@ -45,3 +45,27 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
 * Standard builds load the upstream bcrypt gem and its compiled bcrypt_ext.
   The gem controls cost validation. Bound the work factor in your application
   before accepting untrusted hashes. Racc also uses its compiled C parser.
+
+## Purego builds
+
+The standard gruby supports `-purego` for script, Rack and compiled test
+binaries, including explicit `-root` builds. The Go adapters run outside
+the guest's linear memory. Apply process-level CPU, memory, filesystem and
+network restrictions when handling untrusted inputs. Review any database
+pools, directories and environment variables explicitly granted to the app.
+The existing pg, mysql2, OpenSSL, Nokogiri and nio4r adapters keep their
+usual limits. CRuby core components such as JSON, zlib and Psych remain
+part of the translated interpreter.
+
+* SQLite accepts `:memory:` with positional parameters, basic transactions,
+  result arrays or hashes, and first-row and first-value helpers. Its
+  [authorizer](https://www.sqlite.org/c3ref/set_authorizer.html) denies
+  ATTACH, DETACH, PRAGMA and virtual table creation. Persistent Rails
+  databases and the full Active Record adapter require the default profile.
+* BCrypt::Password supports creation and comparison, including 72-byte
+  truncation. The Go implementation bounds both operations to costs 4–14.
+* MessagePack supports pack, unpack, dump, load and to_msgpack for the
+  JSON-compatible subset. The bridge limits JSON or base64 input to 1 MiB.
+  Binary strings, extension types and custom factories are outside this API.
+* Racc uses its shipped Ruby fallback. Requiring the native features directly
+  raises LoadError. The flag does not run extconf.rb or compile user gems.

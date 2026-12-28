@@ -84,6 +84,15 @@ func railsHTML(input string, attrs []string) string {
 
 var textPolicy = bluemonday.StrictPolicy()
 
+type serviceRequest struct {
+	Op, HTML, Format, Selector, Mode, Driver, SQL, Action string
+	Secret, Hash, Payload                                 string
+	Cost                                                  int
+	ID                                                    int
+	Args                                                  []any
+	Attributes                                            []string
+}
+
 // The guest cannot load libxml2. Parse HTML with the Go HTML5 tokenizer.
 func (f *guestFS) service(name string, flags int) (base.File, error) {
 	if flags&(os.O_WRONLY|os.O_RDWR) != 0 {
@@ -94,16 +103,14 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 		return nil, err
 	}
 	defer src.Close()
-	var q struct {
-		Op, HTML, Format, Selector, Mode, Driver, SQL, Action string
-		ID                                                    int
-		Args                                                  []any
-		Attributes                                            []string
-	}
+	var q serviceRequest
 	dec := json.NewDecoder(io.LimitReader(src, 16<<20))
 	dec.UseNumber()
 	if err = dec.Decode(&q); err != nil {
 		return nil, os.ErrInvalid
+	}
+	if result := f.extension(q); result != nil {
+		return f.respond(name, flags, result)
 	}
 	var text string
 	switch q.Op {

@@ -46,6 +46,7 @@ func download(ctx context.Context, args []string, out, diag io.Writer) int {
 func testProject(ctx context.Context, args []string, in *os.File, out, diag io.Writer) int {
 	f := flag.NewFlagSet("gruby test", flag.ContinueOnError)
 	f.SetOutput(diag)
+	pure := f.Bool("purego", false, "use the portable extension profile with -c")
 	compile := f.Bool("c", false, "build a standalone test executable")
 	output := f.String("o", "ruby.test", "test executable (requires -c)")
 	if err := f.Parse(args); err != nil {
@@ -55,8 +56,8 @@ func testProject(ctx context.Context, args []string, in *os.File, out, diag io.W
 		return 2
 	}
 	if !*compile {
-		if hasOutput(f) {
-			fmt.Fprintln(diag, "-o requires -c")
+		if hasOutput(f) || *pure {
+			fmt.Fprintln(diag, "-o and -purego require -c")
 			return 2
 		}
 		*output = ""
@@ -64,12 +65,12 @@ func testProject(ctx context.Context, args []string, in *os.File, out, diag io.W
 		fmt.Fprintln(diag, "empty output")
 		return 2
 	}
-	return project(ctx, "test", f.Args(), *output, in, out, diag)
+	return project(ctx, "test", *pure, f.Args(), *output, in, out, diag)
 }
 
 // Stage only project inputs. Never package the entire working directory by
 // default: it can contain credentials, VCS data and previous build outputs.
-func project(ctx context.Context, mode string, args []string, output string, in *os.File, out, diag io.Writer) int {
+func project(ctx context.Context, mode string, pure bool, args []string, output string, in *os.File, out, diag io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(diag, err); return 1 }
 	base := "."
 	testing := mode == "test"
@@ -115,7 +116,7 @@ func project(ctx context.Context, mode string, args []string, output string, in 
 		return fail(err)
 	}
 	if output != "" {
-		return buildApp(ctx, false, []string{"-root", root, "-o", output, entry}, out, diag)
+		return buildApp(ctx, false, []string{fmt.Sprintf("-purego=%t", pure), "-root", root, "-o", output, entry}, out, diag)
 	}
 	opts := []string{"-root", root, "-e", boot.String(), "--"}
 	if !testing {
