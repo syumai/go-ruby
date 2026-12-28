@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 export GRUBY="$PWD/bin/gruby"
-revision=c86f9d0b4af962a1a09a5c1ccd3e610e93d151c0
+revision=a4d17958b74628ae69ec0aec36bef0d3bee019e1
 src=bin/examples-src
 if ! test -d "$src/.git"; then
     git init -q "$src"

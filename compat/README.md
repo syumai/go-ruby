@@ -90,7 +90,7 @@ fetches a [pinned examples revision](upstream.sh) into bin, prepares a fresh
 tree, and runs its selected upstream suites using this checkout's gruby.
 No sibling checkout or host Ruby is required. Test sources and dependencies
 are verified by the examples harness. See
-[the suite selection and adapters](https://github.com/syumai/go-ruby-examples/tree/c86f9d0b4af962a1a09a5c1ccd3e610e93d151c0/app).
+[the suite selection and adapters](https://github.com/syumai/go-ruby-examples/tree/a4d17958b74628ae69ec0aec36bef0d3bee019e1/app).
 
 The same job checks all 39 bcrypt 3.1.22 specs against the embedded C
 extension and 62 nio4r 2.7.5 specs. Selector waits use cooperative Fibers.

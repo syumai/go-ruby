@@ -59,7 +59,7 @@ with `make compat-tools`. These selected upstream files exercise the embedded
 tools, including Gemfile evaluation, dependency resolution and lockfiles.
 
 Separate jobs exercise 67 isolated library cases and 22 selected upstream
-suites. The [baseline report](https://github.com/syumai/go-ruby-examples/blob/c86f9d0b4af962a1a09a5c1ccd3e610e93d151c0/results/README.md)
+suites. The [baseline report](https://github.com/syumai/go-ruby-examples/blob/a4d17958b74628ae69ec0aec36bef0d3bee019e1/results/README.md)
 records 5,583 tests with 18 skips or omissions and no failures. Additional RSpec
 checks cover bcrypt and nio4r. See [coverage and regression checks](compat/README.md).
 
