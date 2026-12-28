@@ -272,7 +272,8 @@ func extractRubyFiles(dir string, src io.Reader) error {
 			return fmt.Errorf("invalid gem path %q", n)
 		}
 		prefix, _, _ := strings.Cut(n, "/")
-		if prefix != "lib" && prefix != "data" && prefix != "stdlib" && prefix != "core" && !notice.MatchString(n) {
+		javascript := strings.HasPrefix(n, "app/assets/javascripts/") && strings.HasSuffix(n, ".js")
+		if !javascript && prefix != "lib" && prefix != "data" && prefix != "stdlib" && prefix != "core" && !notice.MatchString(n) {
 			continue
 		}
 		switch filepath.Ext(n) {

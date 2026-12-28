@@ -122,7 +122,10 @@ gruby rack build -root app -I '/vendor/*/lib' -o server config.ru
 
 Each non-comment line in gems.txt lists the gem name, version and lowercase
 SHA-256 digest separated by spaces. Include transitive dependencies.
-The installer populates a new directory from RubyGems.org and checks
+The installer includes JavaScript modules under `app/assets/javascripts`
+so a build can stage selected files for local browser use. The
+[Rails example](https://github.com/syumai/go-ruby-examples/tree/main/rails)
+uses this for Turbo and Stimulus. The installer populates a new directory from RubyGems.org and checks
 each download or cache hit. `GRUBY_GEM_CACHE` overrides the default
 gruby/gems directory in the OS user cache. Use `GRUBY_OFFLINE=1`
 and `GOPROXY=off` after warming both caches.

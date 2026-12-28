@@ -63,7 +63,7 @@ func TestOfflineVerification(t *testing.T) {
 }
 
 func TestExtractRubyFiles(t *testing.T) {
-	for _, name := range []string{"lib/a.rb", "lib/a.so", "lib/../../escape.rb"} {
+	for _, name := range []string{"lib/a.rb", "lib/a.so", "app/assets/javascripts/demo.js", "app/assets/javascripts/private.yml", "lib/../../escape.rb"} {
 		var b bytes.Buffer
 		w := tar.NewWriter(&b)
 		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0644, Typeflag: tar.TypeReg}); err != nil {
@@ -79,7 +79,7 @@ func TestExtractRubyFiles(t *testing.T) {
 		}
 		if err == nil {
 			_, err = os.Stat(filepath.Join(dest, name))
-			if (err == nil) != (name == "lib/a.rb") {
+			if (err == nil) != (name == "lib/a.rb" || name == "app/assets/javascripts/demo.js") {
 				t.Fatal(name, err)
 			}
 		}
