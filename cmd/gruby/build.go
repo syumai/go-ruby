@@ -1,0 +1,192 @@
+package main
+
+import (
+	"archive/zip"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"strconv"
+	"strings"
+
+	ruby "github.com/syumai/go-ruby"
+)
+
+//go:embed serve.go
+var serverSource []byte
+
+//go:embed licenses.go
+var noticesSource []byte
+
+//go:embed program.go.tmpl
+var programSource string
+
+// Compile against the exact module that supplied the interpreter, including
+// application-specific builds that have no published module version.
+func sourceDir(ctx context.Context) (string, error) {
+	dir := os.Getenv("GRUBY_SOURCE")
+	if dir == "" {
+		_, file, _, ok := runtime.Caller(0)
+		if ok && filepath.IsAbs(file) {
+			dir = filepath.Dir(filepath.Dir(filepath.Dir(file)))
+		}
+		if _, err := os.Stat(filepath.Join(dir, "ruby.sha256")); dir == "" || err != nil {
+			info, ok := debug.ReadBuildInfo()
+			if !ok || info.Main.Path != runtimeModule || !moduleVersion.MatchString(info.Main.Version) {
+				return "", errors.New("set GRUBY_SOURCE to the matching go-ruby module or install a versioned gruby")
+			}
+			cmd := exec.CommandContext(ctx, "go", "mod", "download", "-json", runtimeModule+"@"+info.Main.Version)
+			cmd.Env = append(os.Environ(), "GOWORK=off")
+			data, err := cmd.Output()
+			if err != nil {
+				return "", fmt.Errorf("download go-ruby sources: %w", err)
+			}
+			var result struct{ Dir string }
+			if err = json.Unmarshal(data, &result); err != nil {
+				return "", err
+			}
+			dir = result.Dir
+		}
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	expected, err := fs.ReadFile(ruby.DistributionFiles(), "ruby.sha256")
+	if err != nil {
+		return "", err
+	}
+	actual, err := os.ReadFile(filepath.Join(dir, "ruby.sha256"))
+	if err != nil {
+		return "", err
+	}
+	if string(expected) != string(actual) {
+		return "", errors.New("go-ruby source interpreter does not match this gruby")
+	}
+	return dir, nil
+}
+
+func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writer) int {
+	f := flag.NewFlagSet("gruby build", flag.ContinueOnError)
+	f.SetOutput(diag)
+	root := f.String("root", "", "directory to embed in full (required)")
+	output := f.String("o", "app", "output executable, outside the guest root")
+	var defaults []string
+	if server {
+		for _, name := range []string{"I", "env"} {
+			f.Func(name, "default gruby serve option (repeatable)", func(s string) error { defaults = append(defaults, "-"+name, s); return nil })
+		}
+	}
+	if err := f.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if *root == "" || f.NArg() > 1 {
+		f.Usage()
+		return 2
+	}
+	entry := strings.TrimPrefix(f.Arg(0), "/")
+	if entry == "" {
+		entry = "main.rb"
+		if server {
+			entry = "config.ru"
+		}
+	}
+	fail := func(err error) int { fmt.Fprintln(diag, err); return 1 }
+	dst, err := filepath.Abs(*output)
+	if err != nil {
+		return fail(err)
+	}
+	src, err := filepath.Abs(*root)
+	if err != nil {
+		return fail(err)
+	}
+	if rel, err := filepath.Rel(src, dst); err == nil && filepath.IsLocal(rel) {
+		return fail(errors.New("output must be outside -root"))
+	}
+	dir, err := sourceDir(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	work, err := os.MkdirTemp("", "gruby-build-*")
+	if err != nil {
+		return fail(err)
+	}
+	defer os.RemoveAll(work)
+	if err := packApp(src, entry, filepath.Join(work, "app.zip")); err != nil {
+		return fail(err)
+	}
+	main := strings.NewReplacer("APP_ENTRY", strconv.Quote("/"+entry), "APP_SERVER", strconv.FormatBool(server), "APP_DEFAULTS", fmt.Sprintf("%#v", defaults)).Replace(programSource)
+	build := []string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", dst}
+	// Match flags.sh without requiring a shell on the build machine.
+	chunks, err := filepath.Glob(filepath.Join(dir, "internal/internal/wasm2go/p*/p*_pure.go"))
+	if err != nil {
+		return fail(err)
+	}
+	vm := os.Getenv("GRUBY_VM_PACKAGE")
+	if vm == "" {
+		vm = "p13"
+	}
+	for _, chunk := range chunks {
+		info, err := os.Stat(chunk)
+		if err != nil {
+			return fail(err)
+		}
+		pkg := filepath.Base(filepath.Dir(chunk))
+		if info.Size() > 1200000 && pkg != vm {
+			build = append(build, "-gcflags="+runtimeModule+"/internal/internal/wasm2go/"+pkg+"=-N -l")
+		}
+	}
+	for _, item := range []struct {
+		name string
+		data []byte
+	}{{"main.go", []byte(main)}, {"serve.go", serverSource}, {"licenses.go", noticesSource}} {
+		path := filepath.Join(work, item.name)
+		if err := os.WriteFile(path, item.data, 0600); err != nil {
+			return fail(err)
+		}
+		build = append(build, path)
+	}
+	cmd := exec.CommandContext(ctx, "go", build...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+	cmd.Stdout = out
+	cmd.Stderr = diag
+	if err := cmd.Run(); err != nil {
+		return fail(err)
+	}
+	fmt.Fprintln(out, "Built", *output)
+	return 0
+}
+
+func packApp(src, entry, name string) error {
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	st, err := fs.Stat(root.FS(), entry)
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("invalid entry %q", entry)
+	}
+	file, err := os.Create(name)
+	if err != nil {
+		return err
+	}
+	w := zip.NewWriter(file)
+	return errors.Join(w.AddFS(root.FS()), w.Close(), file.Close())
+}

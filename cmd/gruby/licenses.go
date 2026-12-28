@@ -21,6 +21,10 @@ import (
 const runtimeModule = "github.com/syumai/go-ruby"
 
 func licenses(args []string, out, diagnostics io.Writer) int {
+	return licensesFS(args, out, diagnostics, nil)
+}
+
+func licensesFS(args []string, out, diagnostics io.Writer, app fs.FS) int {
 	f := flag.NewFlagSet("licenses", flag.ContinueOnError)
 	f.SetOutput(diagnostics)
 	binary := f.String("binary", "", "inspect Go module metadata without running the executable")
@@ -63,6 +67,11 @@ func licenses(args []string, out, diagnostics io.Writer) int {
 	if err = r.runtime(info, own, *cache); err != nil {
 		return fail(err)
 	}
+	if app != nil {
+		if err := r.application(app); err != nil {
+			return fail(err)
+		}
+	}
 	if *root != "" {
 		dir, e := os.OpenRoot(*root)
 		if e != nil {
@@ -102,7 +111,12 @@ func (r *noticeReport) runtime(info *debug.BuildInfo, own bool, cache string) er
 		r.review("runtime texts come from this gruby. Verify the target uses the same reactor and notices.")
 	}
 	found := false
-	for _, m := range append([]*debug.Module{&info.Main}, info.Deps...) {
+	modules := info.Deps
+	// A generated main.go has no main module. Its linked modules are in Deps.
+	if info.Main.Path != "" || info.Path != "command-line-arguments" {
+		modules = append([]*debug.Module{&info.Main}, modules...)
+	}
+	for _, m := range modules {
 		fmt.Fprintf(r, "Module %q %q\n", m.Path, m.Version)
 		if m.Path == runtimeModule {
 			found = true

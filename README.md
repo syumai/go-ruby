@@ -98,6 +98,49 @@ bin/gruby -data-dir "$store" -e 'puts File.read("/data/message")'
 Use `bin/gruby -root ./app -I /lib -e 'load "/main.rb"'` to run a multi-file
 program.
 
+### Build a standalone binary
+
+Use Go 1.26+ and a gruby installed with `go install github.com/syumai/go-ruby/cmd/gruby@latest`
+or `make gruby` and a copy of bin/gruby on PATH. Like gperl, the builder
+generates a Go launcher and compiles it with the application embedded.
+It uses the matching go-ruby source module. Keep the module cache or
+development checkout available during builds. Set `GRUBY_SOURCE` to an
+absolute module directory if you moved it. Custom reactors require their
+corresponding generated module.
+
+Stage only files you intend to share. The entire root becomes part of the
+executable, including hidden files. Keep credentials and output files outside
+it. For a directory containing config.ru and a separate [pins file](https://github.com/syumai/go-ruby-examples/blob/main/rack/gems.txt),
+
+```sh
+mkdir -p app
+cp config.ru app/
+gruby gem install -dir app/vendor gems.txt
+gruby rack build -root app -I '/vendor/*/lib' -o server config.ru
+./server -addr 127.0.0.1:9292
+```
+
+Each non-comment line in gems.txt lists the gem name, version and lowercase
+SHA-256 digest separated by spaces. Include transitive dependencies.
+The installer populates a new directory from RubyGems.org and checks
+each download or cache hit. `GRUBY_GEM_CACHE` overrides the default
+gruby/gems directory in the OS user cache. Use `GRUBY_OFFLINE=1`
+and `GOPROXY=off` after warming both caches.
+
+For a [checksummed lockfile](https://github.com/syumai/go-ruby-examples/blob/main/rails-url-shortener/Makefile),
+supply `-bundler-sha256` and optionally `-platform` and `-exclude`.
+gruby installs Ruby source and data from the selected archives and creates
+a RubyGems repository. Native shared libraries are skipped. Build a matching
+interpreter for required static extensions first. This installer does not
+resolve arbitrary Gemfiles, Git or path dependencies.
+
+Use `gruby build -root app -o example main.rb` for a command-line program.
+Both binary types read their embedded files in memory and support a
+`licenses` subcommand. No external Ruby or gruby is needed at runtime.
+A built server accepts the serve flags below except -root. ADDR and DATA_DIR
+supply runtime defaults. Use `-env NAME` to pass a host variable at launch.
+Literal `-env NAME=value` build options are visible in the binary.
+
 ### Serve a Rack application
 
 ```sh

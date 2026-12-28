@@ -21,9 +21,16 @@ import (
 )
 
 func serve(ctx context.Context, args []string, out, diagnostics io.Writer) int {
+	return serveFS(ctx, args, out, diagnostics, nil)
+}
+
+func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, embedded fs.FS) int {
 	f := flag.NewFlagSet("gruby serve", flag.ContinueOnError)
 	f.SetOutput(diagnostics)
-	root := f.String("root", ".", "directory to copy into the guest")
+	var root string
+	if embedded == nil {
+		f.StringVar(&root, "root", ".", "directory to copy into the guest")
+	}
 	addr := f.String("addr", "127.0.0.1:9292", "HTTP listen address")
 	data := f.String("data-dir", "", "writable host directory mounted at /data")
 	var cfg ruby.Config
@@ -40,6 +47,12 @@ func serve(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 				return nil
 			}
 			s += "=" + v
+		}
+		for i, prev := range cfg.Env {
+			if strings.HasPrefix(prev, name+"=") {
+				cfg.Env[i] = s
+				return nil
+			}
 		}
 		cfg.Env = append(cfg.Env, s)
 		return nil
@@ -79,13 +92,19 @@ func serve(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 		entry = f.Arg(0)
 	}
 	fail := func(err error) int { fmt.Fprintln(diagnostics, err); return 1 }
-	dir, err := os.OpenRoot(*root)
-	if err != nil {
-		return fail(err)
+	cfg.FS = embedded
+	if embedded == nil {
+		dir, err := os.OpenRoot(root)
+		if err != nil {
+			return fail(err)
+		}
+		defer dir.Close()
+		cfg.FS = dir.FS()
 	}
-	defer dir.Close()
-	cfg.FS = dir.FS()
 	cfg.DataDir = *data
+	if *data != "" {
+		cfg.Env = append(cfg.Env, "GRUBY_DATA_DIR=/data")
+	}
 	for _, p := range paths {
 		if !strings.ContainsAny(p, "*?[") {
 			cfg.LoadPaths = append(cfg.LoadPaths, p)
