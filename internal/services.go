@@ -96,8 +96,6 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	defer src.Close()
 	var q struct {
 		Op, HTML, Format, Selector, Mode, Driver, SQL, Action string
-		Secret, Hash                                          string
-		Cost                                                  int
 		ID                                                    int
 		Args                                                  []any
 		Attributes                                            []string
@@ -113,8 +111,6 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 		return f.respond(name, flags, f.db.run(q.Driver, q.ID, q.Action, q.SQL, q.Args))
 	case "dom":
 		return f.respond(name, flags, domQuery(q.HTML, q.Format, q.Mode, q.Selector))
-	case "password":
-		return f.respond(name, flags, password(q.Action, q.Secret, q.Hash, q.Cost))
 	case "sanitize":
 		text = railsHTML(q.HTML, q.Attributes)
 	case "strip":

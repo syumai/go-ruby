@@ -29,17 +29,20 @@ module NIO
     def select(timeout = nil)
       raise IOError if closed?
       raise ArgumentError if timeout && timeout < 0
-      ready = @monitors.filter_map do |io, m|
-        raise IOError if io.closed?
-        r = [:r, :rw].include?(m.interests) && !io.closed_read? && (!io.eof? || (io.respond_to?(:writer_closed?) && io.writer_closed?))
-        w = [:w, :rw].include?(m.interests) && !io.closed_write?
-        m.readiness = r && w ? :rw : r ? :r : w ? :w : nil
-        m if m.readiness
-      end
-      if ready.empty? && !@wake
-        raise NotImplementedError, "cannot wait indefinitely in this VM" unless timeout
-        sleep(timeout) if timeout > 0
-        return nil
+      ready = nil
+      loop do
+        ready = ready_monitors
+        break unless ready.empty? && !@wake
+        if timeout
+          sleep(timeout) if timeout > 0
+          return nil
+        end
+        # A manually resumed fiber gives its caller control until the next poll.
+        if Fiber.blocking? || Fiber.scheduler
+          raise NotImplementedError, "indefinite wait requires a manually resumed fiber"
+        end
+        Fiber.yield
+        raise IOError if closed?
       end
       @wake = false
       return ready unless block_given?
@@ -49,6 +52,18 @@ module NIO
     def close
       @monitors.keys.each { |io| deregister(io) }
       @closed = true
+    end
+
+    private
+
+    def ready_monitors
+      @monitors.filter_map do |io, m|
+        raise IOError if io.closed?
+        r = [:r, :rw].include?(m.interests) && !io.closed_read? && (!io.eof? || (io.respond_to?(:writer_closed?) && io.writer_closed?))
+        w = [:w, :rw].include?(m.interests) && !io.closed_write?
+        m.readiness = r && w ? :rw : r ? :r : w ? :w : nil
+        m if m.readiness
+      end
     end
   end
 end

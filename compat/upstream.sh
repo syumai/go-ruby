@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 export GRUBY="$PWD/bin/gruby"
-revision=3b61651ff18ffec5ab5d7ed63efc82d4a9c94f1e
+revision=c86f9d0b4af962a1a09a5c1ccd3e610e93d151c0
 src=bin/examples-src
 if ! test -d "$src/.git"; then
     git init -q "$src"
@@ -23,7 +23,11 @@ status=0
     cd "$work"
     make FLAGS= prepare &&
     python3 prepare.py &&
-    python3 suites.py
+    python3 suites.py &&
+    make FLAGS= bcrypt-release-spec >results/bcrypt-rspec.txt 2>&1 &&
+    grep -Fx '39 examples, 0 failures' results/bcrypt-rspec.txt &&
+    make FLAGS= nio-spec >results/nio-rspec.txt 2>&1 &&
+    grep -Fx '62 examples, 0 failures' results/nio-rspec.txt
 ) || status=$?
 cp -R "$work/results/." bin/suites/
 test "$status" = 0

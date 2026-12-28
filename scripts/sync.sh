@@ -29,3 +29,10 @@ for file in internal/*.go; do
         mv "$file.tmp" "$file"
     fi
 done
+
+if test "${LOCAL_RUNTIME:-0}" != 1; then
+    cp "$sdk/extensions.lock" licenses/extensions.lock
+    cp "$sdk/DISTRIBUTION.md" licenses/REACTOR.md
+    rm -rf licenses/native
+    cp -R "$sdk/licenses/native" licenses/
+fi

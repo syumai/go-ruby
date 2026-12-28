@@ -35,12 +35,13 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
   simple descendant names. Nested queries reparse serialized markup. The parser
   uses Go HTML/XML libraries. It does not implement the mutable libxml2 DOM.
 * NIO::Selector supports IO.pipe and StringIO readiness, polling and bounded
-  waits in a single-threaded VM. ByteBuffer and Monitor adapt nio4r 2.7.5
+  waits in a single-threaded VM. With no timeout, a manually resumed
+  nonblocking Fiber yields until readiness or wakeup. ByteBuffer and Monitor adapt nio4r 2.7.5
   sources under the [MIT license](../internal/compat/nio/LICENSE.md). No libev,
   cross-thread wakeups or TCP/UDP sockets are available.
 * OpenSSL::Random.random_bytes, secure_compare, fixed_length_secure_compare,
   OpenSSL::KDF.hkdf and pbkdf2_hmac are supported alongside the digest, HMAC
   and AES APIs above. Network TLS belongs to the Go host.
-* Standard builds provide BCrypt::Password.create and password verification via
-  Go bcrypt with costs 4 through 14. A bundle built with the bcrypt recipe uses
-  the locked gem's Ruby files and its compiled bcrypt_ext instead.
+* Standard builds load the upstream bcrypt gem and its compiled bcrypt_ext.
+  The gem controls cost validation. Bound the work factor in your application
+  before accepting untrusted hashes. Racc also uses its compiled C parser.

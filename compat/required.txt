@@ -43,6 +43,7 @@ pg
 psych
 public_suffix
 rack-test
+racc
 rack
 rake
 rexml

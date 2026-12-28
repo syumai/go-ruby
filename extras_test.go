@@ -22,6 +22,9 @@ func TestHostExtensions(t *testing.T) {
  raise unless OpenSSL.fixed_length_secure_compare("abc","abc")
  raise unless OpenSSL::KDF.pbkdf2_hmac("password",salt:"salt",iterations:1,length:20,hash:"SHA1").unpack1("H*")=="0c60c80f961f0e71f3a9b524af6012062fe037a6"`,
 		`require "bcrypt"
+ raise unless $LOADED_FEATURES.include?("bcrypt_ext.so")
+ require "racc/parser"
+ raise unless Racc::Parser.racc_runtime_type == "c"
  hash=BCrypt::Password.create("ok", cost:4)
  raise unless BCrypt::Password.new(hash.to_s)=="ok" && !(hash=="bad")`,
 		`require "nio"

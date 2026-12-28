@@ -9,7 +9,10 @@ dst="$sdk/go-ruby"
 mkdir -p "$dst/internal"
 cd "$src"
 cp -f go.mod go.sum flags.sh Makefile memfs.patch config.go ruby.go run.go notices.go LICENSE LICENSE-RUBY LICENSE-BSDL LICENSE.wasm2go LICENSE.wasmify DISTRIBUTION.md "$dst/"
+# This generated directory can contain notices from a previous module pin.
+rm -rf "$dst/licenses"
 cp -R licenses "$dst/"
+rm -rf "$dst/licenses/native"
 cp internal/compat/nio/LICENSE.md "$dst/licenses/nio4r.md"
 cp "$sdk/extensions.lock" "$dst/licenses/extensions.lock"
 if test -d "$sdk/licenses"; then
@@ -23,6 +26,8 @@ for name in build build_test ext ext_test gems licenses licenses_test main_test 
   rm -f "$dst/cmd/gruby/$name.go"
 done
 cp -R rack cmd scripts "$dst/"
+# Remove obsolete fallback sources when refreshing an existing SDK build.
+rm -f "$dst/internal/password.go" "$dst/internal/compat/bcrypt.rb"
 cp -R internal/gruby internal/compat internal/*.go "$dst/internal/"
 cd "$dst"
 LOCAL_RUNTIME=1 make sync RUBY_WASM="$sdk"

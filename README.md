@@ -58,15 +58,15 @@ runs the [RubyGems and Bundler unit suites](compat/README.md#rubygems-and-bundle
 with `make compat-tools`. These selected upstream files exercise the embedded
 tools, including Gemfile evaluation, dependency resolution and lockfiles.
 
-Separate jobs exercise 66 isolated library cases and 21 selected upstream suites.
-The [baseline run](https://github.com/syumai/go-ruby/actions/runs/52319646358)
-recorded 5,432 tests with 15 skips and no failures. These results cover
-specific versions and APIs. See [coverage and regression checks](compat/README.md).
+Separate jobs exercise 67 isolated library cases and 22 selected upstream
+suites. The [baseline report](https://github.com/syumai/go-ruby-examples/blob/c86f9d0b4af962a1a09a5c1ccd3e610e93d151c0/results/README.md)
+records 5,583 tests with 18 skips or omissions and no failures. Additional RSpec
+checks cover bcrypt and nio4r. See [coverage and regression checks](compat/README.md).
 
 ## Highlights
 
 - **Pure Go**. Build with `CGO_ENABLED=0`. The standard library and static
-  extensions such as SQLite3 and MessagePack travel with the executable.
+  extensions for SQLite3, MessagePack, bcrypt and Racc travel with the executable.
 - **Stateful sessions**. Keep local variables, loaded gems and application
   state between calls. Give independent workloads separate VMs.
 - **Explicit host access**. Supply files, environment variables, storage
