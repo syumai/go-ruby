@@ -8,7 +8,7 @@ import (
 )
 
 // Module is one SDK extension. Index -1 returns the method table.
-// For protocol !3, Invoke borrows (linear memory, call frame) and returns
+// For protocols !3 and !4, Invoke borrows (linear memory, call frame) and returns
 // the number of bytes written at the frame's result offset. Older modules
 // receive (encoded input, output buffer). Neither slice may be retained.
 type Module interface {
@@ -74,10 +74,12 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 		invoke := "call"
 		var classes strings.Builder
 		version := entries[len(entries)-1]
-		if version == "!2" || version == "!3" {
+		if version == "!2" || version == "!3" || version == "!4" {
 			invoke = "invoke"
 			if version == "!3" {
 				invoke = "linear"
+			} else if version == "!4" {
+				invoke = "objects"
 			}
 			entries = entries[:len(entries)-1]
 			for i, e := range entries {
@@ -102,6 +104,14 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 		if len(entries) == 0 || len(entries) > 128 {
 			return nil, fmt.Errorf("%s: too many methods", name)
 		}
+		typed := map[string]bool{}
+		if invoke == "objects" {
+			for _, entry := range entries {
+				if owner, ok := strings.CutSuffix(entry, ".__gruby_allocate/0"); ok {
+					typed[owner] = true
+				}
+			}
+		}
 		var b strings.Builder
 		b.WriteString("require 'gruby_extension'\n")
 		b.WriteString(classes.String())
@@ -121,9 +131,13 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 				receiver = ""
 			}
 			parts := strings.Split(match[1], "::")
-			for _, part := range parts {
+			for depth, part := range parts {
 				if cls, ok := strings.CutPrefix(part, "+"); ok {
-					fmt.Fprintf(&b, "class %s\n", cls)
+					fmt.Fprintf(&b, "class %s", cls)
+					if typed[strings.Join(parts[:depth+1], "::")] {
+						b.WriteString(" < ::GrubyExtension::Data")
+					}
+					b.WriteByte('\n')
 				} else {
 					fmt.Fprintf(&b, "module %s\n", part)
 				}
@@ -147,7 +161,7 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 			}
 			b.WriteString(strings.Repeat("end\n", len(parts)))
 		}
-		(*s)[name] = instance{m, len(entries), invoke == "linear"}
+		(*s)[name] = instance{m, len(entries), invoke == "linear" || invoke == "objects"}
 		files[name+".rb"] = []byte(b.String())
 	}
 	return files, nil

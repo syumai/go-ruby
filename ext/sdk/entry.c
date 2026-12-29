@@ -59,7 +59,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
     }
     if (cap - used < 3)
       return -1;
-    memcpy(out + used, "!3", 3);
+    memcpy(out + used, "!4", 3);
     return used + 3;
   }
   if (!ready || index >= gruby_sdk_state.method_count ||
@@ -70,7 +70,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
   g_method m = gruby_sdk_state.methods[index];
   VALUE argv[65];
   int instance = m.both == 2, count = 0;
-  gruby_sdk_state.used = gruby_sdk_state.nrefs = 0;
+  gruby_sdk_state.saved = gruby_sdk_state.used = gruby_sdk_state.nrefs = 0;
   while (n > 0) {
     if (count >= 64 + instance)
       return -1;
@@ -104,18 +104,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
   default:
     return -1;
   }
-  if (!r) {
-    out[0] = 'n';
-    return 1;
-  }
-  for (int i = 0; i < count; ++i) {
-    if (r == argv[i] && r->type == 's') {
-      out[0] = 'a';
-      out[1] = i;
-      return 2;
-    }
-  }
-  return g_encode(r, out, cap, 0);
+  return g_result(r, out, cap);
 }
 __attribute__((visibility("default"))) int
 GRUBY_ENTRY(int i, unsigned char *in, int n, unsigned char *out, int cap) {
@@ -136,8 +125,8 @@ GRUBY_ENTRY(int i, unsigned char *in, int n, unsigned char *out, int cap) {
   size_t start = gruby_sdk_state.count;
   int result = dispatch(i, in + src, len, in + dst, size);
   // Clear borrowed Go pointers even on longjmp from a Ruby exception.
-  for (size_t j = start; j < gruby_sdk_state.count; j++)
-    gruby_sdk_state.values[j].ptr = NULL;
+  memset(gruby_sdk_state.values + start, 0,
+         (gruby_sdk_state.count - start) * sizeof(struct g_value));
   gruby_sdk_state.count = start;
   gruby_sdk_state.memory = gruby_sdk_state.frame = NULL;
   gruby_sdk_state.memory_size = 0;

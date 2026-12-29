@@ -1,6 +1,7 @@
 #ifndef GRUBY_H
 #define GRUBY_H
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #define HAVE_STDINT_H 1
 #include <limits.h>
@@ -20,6 +21,10 @@ typedef struct g_value {
   size_t capacity;
   char encoding;
   bool borrowed, frozen;
+  uint32_t ref;
+  const char *tag, *klass;
+  struct g_value **original;
+  size_t original_len;
 } *VALUE;
 typedef const char *ID;
 typedef VALUE (*g_func)(void);
@@ -31,7 +36,9 @@ typedef struct {
   int both;
 } g_method;
 typedef struct {
-  char strings[65536];
+  _Alignas(max_align_t) char strings[65536];
+  VALUE original[4096];
+  int saved;
   size_t offset;
   struct g_value values[4096];
   size_t count;

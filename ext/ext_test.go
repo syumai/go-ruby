@@ -97,7 +97,7 @@ func TestVersionedTable(t *testing.T) {
 		}
 	}
 	s.Close()
-	for _, table := range []string{"!2\x00", "Foo.dist/*\x00!4\x00", "Foo.dist/*\x00!Foo::Error<Error;exit\x00!2\x00", strings.Repeat("Foo.dist/*\x00", 129) + "!2\x00"} {
+	for _, table := range []string{"!2\x00", "Foo.dist/*\x00!5\x00", "Foo.dist/*\x00!Foo::Error<Error;exit\x00!2\x00", strings.Repeat("Foo.dist/*\x00", 129) + "!2\x00"} {
 		m.table = table
 		if _, err := s.Open(); err == nil {
 			t.Errorf("accepted invalid table %q", table)
@@ -152,5 +152,21 @@ func TestLinearFrame(t *testing.T) {
 	}
 	if mem[128] != 1 {
 		t.Fatal("invoked extension on malformed frame")
+	}
+}
+
+func TestObjectTable(t *testing.T) {
+	m := &fake{table: "Demo::+Box@read/0\x00Demo::+Box.__gruby_allocate/0\x00!4\x00"}
+	Register("box", func() Module { return m })
+	defer delete(factories, "box")
+	var set Set
+	files, err := set.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer set.Close()
+	src := string(files["box.rb"])
+	if strings.Count(src, "class Box < ::GrubyExtension::Data") != 2 || !strings.Contains(src, `::GrubyExtension.objects("box",0,[::GrubyExtension.receiver(self)])`) {
+		t.Fatal(src)
 	}
 }

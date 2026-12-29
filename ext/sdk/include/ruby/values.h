@@ -17,7 +17,7 @@ static inline int RTEST(VALUE v) { return v != Qnil && v != Qfalse; }
 #define rb_cEncoding rb_define_class("Encoding", rb_cObject)
 #define rb_mKernel Qnil
 #define rb_intern(s) (s)
-#define ID2SYM(s) rb_str_new_cstr(s)
+#define ID2SYM(s) g_symbol(s)
 #define rb_const_get(owner, id) g_namespace(owner, id, 0)
 
 static inline _Noreturn void rb_raise(VALUE klass, const char *fmt, ...) {
@@ -83,7 +83,7 @@ static inline VALUE rb_ary_new2(long capacity) {
   return a;
 }
 #define rb_ary_new() rb_ary_new2(0)
-static inline VALUE rb_ary_push(VALUE a, VALUE item) {
+static inline VALUE g_push(VALUE a, VALUE item) {
   if (a->len >= a->capacity) {
     size_t capacity = a->capacity ? 2 * a->capacity : 4;
     VALUE larger = rb_ary_new2(capacity);
@@ -100,6 +100,11 @@ static inline VALUE g_array(VALUE a) {
 }
 #define RARRAY_LEN(a) ((long)g_array(a)->len)
 #define RARRAY_PTR(a) (g_array(a)->items)
+static inline VALUE rb_ary_push(VALUE a, VALUE item) {
+  if (g_array(a)->frozen)
+    rb_raise(rb_define_class("FrozenError", rb_cObject), "frozen array");
+  return g_push(a, item);
+}
 static inline VALUE g_lookup(VALUE h, const char *key) {
   Check_Type(h, T_HASH);
   for (size_t i = 0; i < h->len; i += 2)
@@ -107,7 +112,7 @@ static inline VALUE g_lookup(VALUE h, const char *key) {
       return h->items[i + 1];
   return Qnil;
 }
-#define rb_hash_aref(h, k) g_lookup(h, StringValueCStr(k))
+#include "objects.h"
 
 // Fixed required and optional arguments, optionally followed by a keyword hash.
 static inline int rb_scan_args(int argc, VALUE *argv, const char *fmt, ...) {

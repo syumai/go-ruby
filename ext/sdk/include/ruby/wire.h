@@ -27,33 +27,48 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
   }
   VALUE v;
   switch (in[0]) {
+  case 'a':
+  case 'h':
   case 'A':
   case 'H': {
     uint32_t size;
     if (len < 4)
       g_fail();
     memcpy(&size, data, 4);
-    if (size > 4096 || (in[0] == 'H' && size % 2))
+    if (size > 4096 || ((in[0] & ~32) == 'H' && size % 2))
       g_fail();
     int left = len - 4;
     data += 4;
     v = rb_ary_new2(size);
-    v->type = in[0];
+    v->type = in[0] & ~32;
     for (uint32_t i = 0; i < size; i++)
-      rb_ary_push(v, g_decode(&data, &left, depth + 1));
-    if (left)
+      g_push(v, g_decode(&data, &left, depth + 1));
+    if (left || gruby_sdk_state.saved + size > 4096)
       g_fail();
+    v->frozen = !!(in[0] & 32);
+    v->original = gruby_sdk_state.original + gruby_sdk_state.saved;
+    v->original_len = size;
+    memcpy(v->original, v->items, size * sizeof(VALUE));
+    gruby_sdk_state.saved += size;
     break;
   }
+  case 'Y':
+    v = rb_str_new((char *)data, len);
+    v->type = T_SYMBOL;
+    break;
+  case 'D':
   case 'T':
   case 'S': {
-    if (len != 4 || g_word(data) >= g_word(gruby_sdk_state.frame + 28))
+    if ((in[0] == 'D' ? len <= 4 : len != 4) ||
+        g_word(data) >= g_word(gruby_sdk_state.frame + 28))
       g_fail();
     unsigned char *ref = gruby_sdk_state.frame + 32 + 12 * g_word(data);
     uint32_t offset = g_word(ref), size = g_word(ref + 4);
     if ((uint64_t)offset + size >= gruby_sdk_state.memory_size)
       g_fail();
-    v = g_value_new('s');
+    v = g_value_new(in[0] == 'D' ? T_DATA : T_STRING);
+    if (in[0] == 'D')
+      v->tag = (char *)data + 4;
     v->borrowed = true;
     v->frozen = g_word(ref + 8) != 0;
     v->ptr = (char *)gruby_memory_at(offset, size);
@@ -90,6 +105,8 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
   }
   if (gruby_sdk_state.nrefs >= 4096)
     g_fail();
+  if (v && v != Qtrue && v != Qfalse)
+    v->ref = gruby_sdk_state.nrefs + 1;
   gruby_sdk_state.refs[gruby_sdk_state.nrefs++] = v;
   return v;
 }
@@ -97,6 +114,14 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
 static int g_encode(VALUE v, unsigned char *out, int cap, int depth) {
   if (cap < 1 || depth > 16)
     g_fail();
+  if (v && v->ref) {
+    if (cap < 5)
+      g_fail();
+    out[0] = 'r';
+    uint32_t id = v->ref - 1;
+    memcpy(out + 1, &id, 4);
+    return 5;
+  }
   out[0] = TYPE(v);
   switch (out[0]) {
   case 'i':
@@ -109,6 +134,16 @@ static int g_encode(VALUE v, unsigned char *out, int cap, int depth) {
     else
       memcpy(out + 1, &v->number, 8);
     return 9;
+  case T_DATA: {
+    size_t k = strlen(v->klass) + 1, t = strlen(v->tag) + 1;
+    if (1 + k + t + v->len > (size_t)cap)
+      g_fail();
+    memcpy(out + 1, v->klass, k);
+    memcpy(out + 1 + k, v->tag, t);
+    memcpy(out + 1 + k + t, v->ptr, v->len);
+    return 1 + k + t + v->len;
+  }
+  case T_SYMBOL:
   case 's':
     if (v->len >= (size_t)cap)
       g_fail();
@@ -116,6 +151,7 @@ static int g_encode(VALUE v, unsigned char *out, int cap, int depth) {
       out[0] = 'u';
     memcpy(out + 1, v->ptr, v->len);
     return 1 + v->len;
+  case 'H':
   case 'A': {
     int used = 1;
     for (size_t i = 0; i < v->len; i++) {
@@ -135,4 +171,31 @@ static int g_encode(VALUE v, unsigned char *out, int cap, int depth) {
   default:
     g_fail();
   }
+}
+
+// Return changed slot lists in the guest result buffer. Nested references
+// use the guest's identity table, never a native VALUE pointer.
+static int g_result(VALUE result, unsigned char *out, int cap) {
+  int used = 0;
+  for (int i = 0; i < gruby_sdk_state.nrefs; i++) {
+    VALUE v = gruby_sdk_state.refs[i];
+    if (!v || !v->original)
+      continue;
+    if (v->len == v->original_len &&
+        !memcmp(v->items, v->original, v->len * sizeof(VALUE)))
+      continue;
+    rb_check_frozen(v);
+    if (cap - used < 10)
+      g_fail();
+    out[used] = 'M';
+    uint32_t id = i;
+    memcpy(out + used + 1, &id, 4);
+    VALUE list = g_value_new(T_ARRAY);
+    list->items = v->items;
+    list->len = v->len;
+    uint32_t length = g_encode(list, out + used + 9, cap - used - 9, 0);
+    memcpy(out + used + 5, &length, 4);
+    used += 9 + length;
+  }
+  return used + g_encode(result, out + used, cap - used, 0);
 }

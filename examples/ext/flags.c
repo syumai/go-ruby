@@ -8,17 +8,69 @@ static VALUE collect(VALUE self, VALUE input) {
     rb_ary_push(result, RARRAY_PTR(input)[i]);
   return result;
 }
-static VALUE memory_size(VALUE self) {
-  return ULONG2NUM(gruby_memory_size());
-}
+static VALUE memory_size(VALUE self) { return ULONG2NUM(gruby_memory_size()); }
 static VALUE invalid_span(VALUE self) {
   gruby_memory_at(gruby_memory_size() - 1, 2);
   return Qnil;
 }
+static void register_objects(VALUE);
 void Init_flags(void) {
   VALUE flags = rb_define_module("Flags");
+  register_objects(flags);
   rb_define_singleton_method(flags, "memory_size", memory_size, 0);
   rb_define_singleton_method(flags, "invalid_span", invalid_span, 0);
   rb_define_singleton_method(flags, "collect", collect, 1);
   rb_define_singleton_method(flags, "empty?", empty, 1);
+}
+
+typedef struct {
+  int64_t total;
+} counter;
+static const rb_data_type_t counter_type = {"flags/counter",
+                                            {0, RUBY_TYPED_DEFAULT_FREE, 0},
+                                            0,
+                                            0,
+                                            RUBY_TYPED_FREE_IMMEDIATELY};
+static VALUE allocate_counter(VALUE klass) {
+  counter *p;
+  return TypedData_Make_Struct(klass, counter, &counter_type, p);
+}
+static VALUE add(VALUE self, VALUE delta) {
+  counter *p;
+  rb_check_frozen(self);
+  TypedData_Get_Struct(self, counter, &counter_type, p);
+  p->total += NUM2INT(delta);
+  return LONG2NUM(p->total);
+}
+static VALUE edit(VALUE self, VALUE ary, VALUE hash, VALUE data) {
+  counter *p;
+  TypedData_Get_Struct(data, counter, &counter_type, p);
+  VALUE first = rb_ary_entry(ary, 0);
+  rb_ary_store(ary, 0, rb_hash_delete(hash, ID2SYM(rb_intern("from"))));
+  rb_ary_push(ary, data);
+  rb_hash_aset(hash, ID2SYM(rb_intern("saved")), first);
+  rb_hash_aset(hash, INT2NUM(7), LONG2NUM(p->total));
+  return ary;
+}
+static VALUE direct(VALUE self, VALUE ary, VALUE hash) {
+  if (RARRAY_LEN(ary))
+    RARRAY_PTR(ary)[0] = rb_hash_aref(hash, INT2NUM(7));
+  return hash;
+}
+static int copy_pair(VALUE key, VALUE value, VALUE result) {
+  rb_hash_aset(result, key, rb_ary_new_from_args(2, value, key));
+  return ST_CONTINUE;
+}
+static VALUE pairs(VALUE self, VALUE input) {
+  VALUE result = rb_hash_new();
+  rb_hash_foreach(input, copy_pair, result);
+  return result;
+}
+static void register_objects(VALUE flags) {
+  rb_define_singleton_method(flags, "pairs", pairs, 1);
+  VALUE klass = rb_define_class_under(flags, "Counter", rb_cObject);
+  rb_define_alloc_func(klass, allocate_counter);
+  rb_define_method(klass, "add", add, 1);
+  rb_define_singleton_method(flags, "edit", edit, 3);
+  rb_define_singleton_method(flags, "direct", direct, 2);
 }

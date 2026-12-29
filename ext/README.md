@@ -101,7 +101,39 @@ For trusted SDK code, `gruby_memory_size()` gives the current byte length,
 Never retain these pointers or offsets, use them from another thread or
 write into CRuby object headers. Bounds checks cannot isolate native code.
 Rebuild older extensions with `gruby ext build` to enable direct access.
-Older packages keep their original copying protocol.
+Older packages keep the protocol they were compiled against.
+
+### Arrays and hashes
+
+The [collection API](sdk/include/ruby/objects.h) supports array indexing,
+store, push, pop, shift, unshift and clear. Hash operations include lookup,
+assignment, delete, clear and iteration. Symbol, string and numeric keys
+are distinct. Lookup uses primitive equality or object identity. Custom
+Ruby `hash` and `eql?` callbacks and cyclic inputs are unsupported.
+
+The SDK presents a call-local array of native `VALUE` handles. Writes
+through `RARRAY_PTR` and the collection APIs are committed on successful
+return. The SDK writes changed slots to the Wasm result buffer using
+indices into a rooted object table. CRuby updates the original arrays and
+hashes with its own write barriers. Ruby aliases see the changes and
+frozen containers reject writes. Reacquire the pointer after any resize.
+
+### TypedData
+
+Register an allocator with `rb_define_alloc_func`. Use
+`TypedData_Make_Struct` for a zero-initialized, pointer-free struct and
+`TypedData_Get_Struct` to access it. The allocator initializes scratch
+storage. On return CRuby creates a TypedData object in the guest and owns
+the bytes from then on. On subsequent calls the pointer addresses those
+bytes directly in linear memory. Check `rb_check_frozen(self)` before
+writing. The SDK checks the extension, type name and struct size. Choose
+a distinct type name for each layout.
+
+The guest GC frees the payload. Never store native pointers, Ruby
+`VALUE` handles or external resources in it. Custom mark, compact and
+free callbacks are rejected. Use a null free callback or
+`RUBY_TYPED_DEFAULT_FREE`. See [Flags::Counter](../examples/ext/flags.c)
+and its [Ruby tests](../examples/ext/both.rb).
 
 ## Wasm prelink
 
@@ -122,17 +154,17 @@ of `rb_scan_args` handles required and optional arguments and a trailing
 keyword hash.
 
 The SDK marshals signed or unsigned 64-bit integers, doubles, booleans,
-nil and arrays. Hash inputs use string keys. Repeated references within an
-input preserve identity. Object receivers expose snapshots of instance
-variables for simple attribute reads. Only borrowed string buffers support in-place
-mutation. Strings are treated as UTF-8 or bytes.
+nil, strings, symbols, arrays, hashes and SDK TypedData. Repeated input
+references preserve identity. Ordinary object receivers expose snapshots
+of instance variables for simple attribute reads. Strings are treated as
+UTF-8 or bytes.
 
 Allow up to 64 KiB each for argument metadata and encoded output. Borrowed
 input bytes do not count toward this limit. Calls support 16 levels of nesting,
 4,096 array and hash slots across a call and 128 methods per module.
 The SDK also uses fixed storage for intermediate values and strings.
-See [demo.c](../examples/ext/demo.c). GC hooks, arbitrary `rb_funcall`
-callbacks and native TypedData objects are outside the SDK.
+See [demo.c](../examples/ext/demo.c). Arbitrary `rb_funcall` callbacks and
+custom GC hooks are outside the SDK.
 
 The package copies the source directory's `LICENSE`. Include all required
 library notices in the package's `LICENSE` before building the app.

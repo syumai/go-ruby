@@ -10,6 +10,11 @@ The demo also checks that `Demo.swap_ends!` mutates a Ruby string directly
 inside Wasm, including a 128 KiB buffer. A shared copy retains its original
 bytes and attempting to mutate a frozen string raises `FrozenError`.
 
+The standalone tests in [both.rb](both.rb) use [flags.c](flags.c) to
+mutate arrays and hashes, distinguish symbol and string keys, and keep a
+TypedData counter alive across garbage collection. Run the same checks
+in both modes by rebuilding `checks` with `GRUBYNATIVE=load`.
+
 ## Build
 
 ```sh
