@@ -1,3 +1,4 @@
+require '/.gruby-bundle.rb' if File.file?('/.gruby-bundle.rb')
 require 'rubygems'
 require 'rack'
 require 'rack/builder'

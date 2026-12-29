@@ -9,13 +9,23 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
   static int ready;
   static size_t start, values;
   gruby_sdk_state.error[0] = 0;
+  volatile int entered = 0;
   if (setjmp(gruby_sdk_state.trap)) {
     size_t len = strlen(gruby_sdk_state.error);
     if (index < 0 || !len || len >= (size_t)cap)
       return -1;
-    out[0] = 'e';
-    memcpy(out + 1, gruby_sdk_state.error, len);
-    return len + 1;
+    // CRuby retains mutations made before rb_raise. Only serialize changes
+    // after dispatch began. Guard against a second trap while encoding.
+    if (entered == 2)
+      return -1;
+    int used = 0;
+    if (entered) {
+      entered = 2;
+      used = g_changes(out, cap - (int)len - 1, 1);
+    }
+    out[used] = 'e';
+    memcpy(out + used + 1, gruby_sdk_state.error, len);
+    return used + len + 1;
   }
   if (index < 0) {
     if (!ready) {
@@ -59,7 +69,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
     }
     if (cap - used < 3)
       return -1;
-    memcpy(out + used, "!4", 3);
+    memcpy(out + used, "!5", 3);
     return used + 3;
   }
   if (!ready || index >= gruby_sdk_state.method_count ||
@@ -81,6 +91,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
   VALUE self = instance ? argv[0] : m.owner;
   VALUE *a = argv + instance;
   VALUE r;
+  entered = 1;
   switch (m.arity) {
   case -1:
     r = ((VALUE (*)(int, VALUE *, VALUE))m.fn)(count - instance, a, self);

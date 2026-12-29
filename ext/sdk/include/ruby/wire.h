@@ -67,8 +67,17 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
     if ((uint64_t)offset + size >= gruby_sdk_state.memory_size)
       g_fail();
     v = g_value_new(in[0] == 'D' ? T_DATA : T_STRING);
-    if (in[0] == 'D')
+    if (in[0] == 'D') {
       v->tag = (char *)data + 4;
+      unsigned char *start = memchr(data + 4, 0, len - 4);
+      if (start) {
+        start++;
+        int left = len - (start - data);
+        v->roots = g_decode(&start, &left, depth + 1);
+        if (left || TYPE(v->roots) != T_ARRAY)
+          g_fail();
+      }
+    }
     v->borrowed = true;
     v->frozen = g_word(ref + 8) != 0;
     v->ptr = (char *)gruby_memory_at(offset, size);
@@ -151,6 +160,7 @@ static int g_encode(VALUE v, unsigned char *out, int cap, int depth) {
       out[0] = 'u';
     memcpy(out + 1, v->ptr, v->len);
     return 1 + v->len;
+  case 'C':
   case 'H':
   case 'A': {
     int used = 1;
@@ -175,11 +185,11 @@ static int g_encode(VALUE v, unsigned char *out, int cap, int depth) {
 
 // Return changed slot lists in the guest result buffer. Nested references
 // use the guest's identity table, never a native VALUE pointer.
-static int g_result(VALUE result, unsigned char *out, int cap) {
+static int g_changes(unsigned char *out, int cap, int raising) {
   int used = 0;
   for (int i = 0; i < gruby_sdk_state.nrefs; i++) {
     VALUE v = gruby_sdk_state.refs[i];
-    if (!v || !v->original)
+    if (!v || !v->original || (raising && v->frozen))
       continue;
     if (v->len == v->original_len &&
         !memcmp(v->items, v->original, v->len * sizeof(VALUE)))
@@ -197,5 +207,10 @@ static int g_result(VALUE result, unsigned char *out, int cap) {
     memcpy(out + used + 5, &length, 4);
     used += 9 + length;
   }
+  return used;
+}
+
+static int g_result(VALUE result, unsigned char *out, int cap) {
+  int used = g_changes(out, cap, 0);
   return used + g_encode(result, out + used, cap - used, 0);
 }

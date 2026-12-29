@@ -1,4 +1,6 @@
 #include <ruby.h>
+// Deliberately exported by both example objects to test symbol isolation.
+volatile int gruby_shared_test_symbol = 2;
 
 static VALUE reverse(VALUE self, VALUE text) {
   long len = RSTRING_LEN(text);
@@ -9,7 +11,7 @@ static VALUE reverse(VALUE self, VALUE text) {
     buf[i] = RSTRING_PTR(text)[len - 1 - i];
   return rb_str_new(buf, len);
 }
-static VALUE twice(VALUE self, VALUE n) { return LONG2NUM(NUM2INT(n) * 2LL); }
+static VALUE twice(VALUE self, VALUE n) { return LONG2NUM(NUM2INT(n) * (long long)gruby_shared_test_symbol); }
 // CRuby owns the buffer. Its address is valid only during this call.
 static VALUE swap_ends(VALUE self, VALUE text) {
   rb_str_modify(text);

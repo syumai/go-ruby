@@ -158,4 +158,4 @@ inputs(sources).each do |archive|
   end
 end
 abort "no native extensions selected" if gems.empty?
-File.write("#{DEST}/gruby-extension.json", JSON.pretty_generate(ABI: 1, Mode: "gem-sdk", Target: SDK_TARGET, Gems: gems))
+File.write("#{DEST}/gruby-extension.json", JSON.pretty_generate(ABI: 1, Mode: "gem-sdk", Target: SDK_TARGET, SDK: SDK_DIGEST, Libc: SDK_LIBC, Ruby: RUBY_DESCRIPTION, Compiler: File.basename(Shellwords.split(ENV["CC"] || CFG["CC"]).first), Gems: gems))

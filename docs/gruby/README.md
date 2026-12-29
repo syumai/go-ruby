@@ -27,7 +27,7 @@ flowchart TD
 | コマンド | 入力と依存 | 寿命 |
 |---|---|---|
 | `gruby app.rb`、`run -e` | [直接実行](../../internal/gruby/run.go)。ホストでスクリプトを読み、明示した `-root` と `-I` を使う | 1セッション。REPLは同じ binding に繰り返し評価 |
-| `run app.rb` | [project](../../internal/gruby/project.go) がエントリ、隣の lib、ライセンス、gems.txt の依存を準備 | 1回の実行後に終了処理 |
+| `run app.rb` | [project](../../internal/gruby/project.go) がエントリ、隣の lib、ライセンス、gems.txt または Gemfile.lock の依存を準備 | 1回の実行後に終了処理 |
 | `test`、`test -c` | 同じ準備に test と選択したテストを追加 | 選択したファイルを同一VMで順に load。テストフレームワークの at_exit も実行 |
 | `rack run`、`rack build` | config.ru と隣の app.rb も対象。明示した `-root` ではファイル選択と依存配置を呼び出し側が担当 | HTTPサーバーの寿命とワーカーの寿命を分離 |
 | `build` 系 | [buildApp](../../internal/gruby/build.go) がアプリをZIP化し、[生成main](../../internal/gruby/program.go.tmpl) をGoでビルド | 起動時にZIPを開きVMのFSにコピー |
@@ -46,7 +46,7 @@ flowchart TD
 
 [拡張パッケージ](../../ext/README.md)はホストのOSとCPUに依存する。Gemの extconf.rb とコンパイラはホストで動く。実行時のCRubyはWasmに残る。link はcgo、load は埋め込んだ共有ライブラリを一時展開しpuregoでロードする。どちらもCコードにはホスト権限がある。`-prelink` は別途Wasmを再リンクする経路。
 
-[SDK](../../ext/sdk) は呼び出しごとに線形メモリを借りる。文字列とTypedDataのバイト列は直接アクセスする。配列とHashの要素には一時ハンドルを使い、変更をゲストのCRuby APIで反映する。gperlのXSと同様、Cの静的変数がVM間で独立する保証はない。ネイティブ呼び出しはモジュール単位で直列化される。
+[SDK](../../ext/sdk) は呼び出しごとに線形メモリを借りる。文字列とTypedDataのバイト列は直接アクセスする。配列とHashの要素には一時ハンドルを使い、変更をゲストのCRuby APIで反映する。gperlのXSと同様、Cの静的変数がVM間で独立する保証はない。link はモジュール単位で直列化する。load はVMごとに別の共有ライブラリを開く。外部の依存ライブラリやホスト資源は共有され得る。
 
 ## HTTP の寿命
 

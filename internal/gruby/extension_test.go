@@ -129,3 +129,32 @@ func TestRejectHostInterpreterPackage(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerKey(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GRUBY_NOCACHE", "")
+	if err := os.Mkdir(filepath.Join(dir, "runtime"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), reuseRunner{}, true)
+	address := func() string { return runnerPath(ctx, dir, "0") }
+	a := address()
+	if a == "" || address() != a {
+		t.Fatal("unstable key")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "app.zip"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b := address()
+	if a == b {
+		t.Fatal("ignored application")
+	}
+	t.Setenv("GRUBY_VM_PACKAGE", "changed")
+	if address() == b {
+		t.Fatal("ignored VM package")
+	}
+	t.Setenv("GRUBY_NOCACHE", "1")
+	if address() != "" {
+		t.Fatal("cache enabled")
+	}
+}

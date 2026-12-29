@@ -31,6 +31,11 @@ jobs:
         with:
           python-version: '3.12'
       - run: make ${{ matrix.target }}
+      - name: Record startup, memory, artifact size and native bridge timings
+        if: matrix.target == 'compat'
+        run: |
+          mkdir -p bin/compat
+          python3 bench/compat.py > bin/compat/performance.json
       - if: always()
         uses: actions/upload-artifact@v4
         with:

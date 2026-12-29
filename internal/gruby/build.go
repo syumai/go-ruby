@@ -76,6 +76,8 @@ func sourceDir(ctx context.Context) (string, error) {
 	return dir, nil
 }
 
+type listInputs struct{}
+
 func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writer) int {
 	return buildFS(ctx, nil, server, args, out, diag)
 }
@@ -83,6 +85,7 @@ func buildFS(ctx context.Context, tree fs.FS, server bool, args []string, out, d
 	f := flag.NewFlagSet("gruby build", flag.ContinueOnError)
 	f.SetOutput(diag)
 	extensions := extensionFlags(f)
+	list := f.Bool("list", false, "print guest file sizes and paths without building")
 	root := f.String("root", "", "directory to embed in full")
 	output := f.String("o", "app", "output executable, outside the guest root")
 	var defaults []string
@@ -106,6 +109,9 @@ func buildFS(ctx context.Context, tree fs.FS, server bool, args []string, out, d
 			return 0
 		}
 		return 2
+	}
+	if *list {
+		ctx = context.WithValue(ctx, listInputs{}, true)
 	}
 	if tree == nil && *root == "" && !server && f.NArg() == 1 {
 		if !hasOutput(f) {
@@ -155,7 +161,7 @@ func buildFS(ctx context.Context, tree fs.FS, server bool, args []string, out, d
 		if err != nil {
 			return fail(err)
 		}
-		if rel, err := filepath.Rel(src, dst); err == nil && filepath.IsLocal(rel) {
+		if rel, err := filepath.Rel(src, dst); !*list && err == nil && filepath.IsLocal(rel) {
 			return fail(errors.New("output must be outside -root"))
 		}
 		r, err := os.OpenRoot(src)
@@ -164,6 +170,33 @@ func buildFS(ctx context.Context, tree fs.FS, server bool, args []string, out, d
 		}
 		defer r.Close()
 		tree = r.FS()
+	}
+	if ctx.Value(listInputs{}) == true {
+		if _, err := fs.Stat(tree, entry); err != nil {
+			return fail(err)
+		}
+		err := fs.WalkDir(applicationFS{tree}, ".", func(n string, d fs.DirEntry, e error) error {
+			if e != nil || d.IsDir() {
+				return e
+			}
+			info, e := d.Info()
+			if e != nil {
+				return e
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("invalid input %q", n)
+			}
+			base := strings.ToLower(d.Name())
+			if strings.HasPrefix(base, ".env") || strings.HasPrefix(n, ".git/") || strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") || base == "master.key" || info.Mode()&0111 != 0 || info.Size() > 32<<20 {
+				fmt.Fprintf(diag, "review before packaging %q\n", n)
+			}
+			_, e = fmt.Fprintf(out, "%d\t%q\n", info.Size(), n)
+			return e
+		})
+		if err != nil {
+			return fail(err)
+		}
+		return 0
 	}
 	dir, err := sourceDir(ctx)
 	if err != nil {
@@ -235,6 +268,10 @@ func buildFS(ctx context.Context, tree fs.FS, server bool, args []string, out, d
 		}
 		build = append(build, path)
 	}
+	cache := runnerPath(ctx, work, cgo)
+	if cache != "" && copyRunner(cache, dst) {
+		return 0
+	}
 	cmd := exec.CommandContext(ctx, "go", build...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "CGO_ENABLED="+cgo, "GOWORK=off")
@@ -242,6 +279,9 @@ func buildFS(ctx context.Context, tree fs.FS, server bool, args []string, out, d
 	cmd.Stderr = diag
 	if err := cmd.Run(); err != nil {
 		return fail(err)
+	}
+	if cache != "" {
+		copyRunner(dst, cache)
 	}
 	fmt.Fprintln(out, "Built", *output)
 	return 0

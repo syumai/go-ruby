@@ -7,18 +7,19 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
+
 	"unsafe"
 )
 
 //go:embed module.so
 var image []byte
 
-type instance struct{}
+type instance struct {
+	handle uintptr
+	entry  func(int32, *byte, int32, *byte, int32) int32
+}
 
-var mu sync.Mutex
-var entry func(int32, *byte, int32, *byte, int32) int32
-var load = sync.OnceFunc(func() {
+func Open() ext.Module {
 	dir, err := os.MkdirTemp("", "gruby-extension-*")
 	if err != nil {
 		panic(err)
@@ -32,15 +33,25 @@ var load = sync.OnceFunc(func() {
 	if err != nil {
 		panic(err)
 	}
-	purego.RegisterLibFunc(&entry, handle, "GRUBY_ENTRY")
-})
-
-func Open() ext.Module  { load(); return instance{} }
-func (instance) Close() {}
-func (instance) Invoke(i int32, in, out []byte) int32 {
-	mu.Lock()
-	defer mu.Unlock()
-	n := entry(i, unsafe.SliceData(in), int32(len(in)), unsafe.SliceData(out), int32(len(out)))
+	m := &instance{handle: handle}
+	defer func() {
+		if r := recover(); r != nil {
+			m.Close()
+			panic(r)
+		}
+	}()
+	purego.RegisterLibFunc(&m.entry, handle, "GRUBY_ENTRY")
+	return m
+}
+func (m *instance) Close() {
+	if m.handle != 0 {
+		purego.Dlclose(m.handle)
+		m.handle = 0
+		m.entry = nil
+	}
+}
+func (m *instance) Invoke(i int32, in, out []byte) int32 {
+	n := m.entry(i, unsafe.SliceData(in), int32(len(in)), unsafe.SliceData(out), int32(len(out)))
 	runtime.KeepAlive(in)
 	runtime.KeepAlive(out)
 	return n

@@ -62,3 +62,34 @@ end
 GC.start
 raise unless ary.last.equal?(counter)
 puts "ok"
+raise unless Flags.lookup({[1, {a: 2, b: 3}] => 7}, [1, {b: 3, a: 2}]) == 7
+obj = Flags::Counter.new
+obj.remember(["kept"])
+3.times { GC.start }
+raise unless obj.recall == ["kept"] && obj.recall.equal?(obj.recall)
+obj.remember(nil)
+GC.start
+raise unless obj.recall.nil?
+raise unless Flags.callback("abc") == "cba"
+bad = "bad".dup
+def bad.reverse
+  raise ArgumentError, "callback"
+end
+begin
+  Flags.callback(bad)
+  raise "lost exception"
+rescue ArgumentError => e
+  raise unless e.message == "callback"
+end
+raise unless Flags.callback([1,2]) == [2,1]
+obj.remember(obj)
+GC.start
+raise unless obj.recall.equal?(obj)
+obj.remember(nil)
+array, map = [], {}
+begin
+  Flags.change_then_raise(array, map)
+  raise "lost exception"
+rescue ArgumentError
+  raise unless array == [1] && map == {2 => 3}
+end

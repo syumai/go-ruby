@@ -2,7 +2,9 @@
 package ext
 
 import (
+	"crypto/sha256"
 	"embed"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -27,4 +29,24 @@ func WriteSDK(dir string) error {
 		}
 		return os.WriteFile(dst, b, 0644)
 	})
+}
+
+// SDKDigest identifies the exact headers and entry adapter used by native code.
+func SDKDigest() string {
+	h := sha256.New()
+	err := fs.WalkDir(sdk, "sdk", func(n string, d fs.DirEntry, e error) error {
+		if e != nil || d.IsDir() {
+			return e
+		}
+		b, e := sdk.ReadFile(n)
+		if e != nil {
+			return e
+		}
+		fmt.Fprintf(h, "%q %x\n", n, sha256.Sum256(b))
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
 }

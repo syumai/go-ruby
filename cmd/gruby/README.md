@@ -12,7 +12,7 @@ available for building standalone executables.
 
 `gruby run file.rb` and `gruby build file.rb` stage the entry file and the
 lib directory beside it. A sibling gems.txt triggers verified installation
-into a temporary vendor tree. List the full dependency set, one
+into an in-memory project filesystem. List the full dependency set, one
 `name version sha256` per line. Warm the cache with `gruby mod download`.
 Download verifies archive bytes without extracting them. For lockfiles
 it accepts the same `-platform`, `-exclude` and `-bundler-sha256` options
@@ -35,6 +35,9 @@ separately. See [settings and defaults](../../docs/packaging.md#serve-a-rack-app
 files or directories to select a subset. Include your test framework in
 gems.txt. Minitest autorun hooks run on shutdown with a single worker.
 A raised exception or a failing exit status fails the command.
+Use `gruby test -isolate` to run each file in a fresh VM. All files run
+in discovery order and the first failure status is returned. This option
+cannot be combined with -c.
 
 `gruby test -c` builds ruby.test. Use `-o` to choose the filename.
 The binary carries the selected files, fixtures under test and dependencies.
@@ -61,3 +64,7 @@ gruby> x = 6
 gruby> x * 7
 => 42
 ```
+
+See [frozen projects](../../docs/packaging.md#frozen-projects) for guest
+Bundler, local Git repositories, dependency updates, file listings,
+the executable cache and OCI archives.

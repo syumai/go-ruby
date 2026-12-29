@@ -1,6 +1,8 @@
 #include <ruby.h>
+// Deliberately exported by both example objects to test symbol isolation.
+volatile int gruby_shared_test_symbol = 1;
 static VALUE empty(VALUE self, VALUE value) {
-  return NIL_P(value) ? Qtrue : Qfalse;
+  return gruby_shared_test_symbol == 1 && NIL_P(value) ? Qtrue : Qfalse;
 }
 static VALUE collect(VALUE self, VALUE input) {
   VALUE result = rb_ary_new();
@@ -66,11 +68,31 @@ static VALUE pairs(VALUE self, VALUE input) {
   rb_hash_foreach(input, copy_pair, result);
   return result;
 }
+static VALUE remember(VALUE self, VALUE item) {
+  gruby_ref_set(self, 0, item);
+  return item;
+}
+static VALUE recall(VALUE self) { return gruby_ref_get(self, 0); }
+static VALUE lookup(VALUE self, VALUE h, VALUE k) { return rb_hash_aref(h,k); }
+static VALUE change_then_raise(VALUE self, VALUE array, VALUE hash) {
+  rb_ary_push(array, INT2NUM(1));
+  rb_hash_aset(hash, INT2NUM(2), INT2NUM(3));
+  rb_raise(rb_eArgError, "changed");
+  return Qnil;
+}
+static VALUE callback(VALUE self, VALUE target) {
+  return gruby_return_call(target, rb_intern("reverse"), 0, NULL);
+}
 static void register_objects(VALUE flags) {
+  rb_define_singleton_method(flags, "change_then_raise", change_then_raise, 2);
+  rb_define_singleton_method(flags, "callback", callback, 1);
+  rb_define_singleton_method(flags, "lookup", lookup, 2);
   rb_define_singleton_method(flags, "pairs", pairs, 1);
   VALUE klass = rb_define_class_under(flags, "Counter", rb_cObject);
   rb_define_alloc_func(klass, allocate_counter);
   rb_define_method(klass, "add", add, 1);
+  rb_define_method(klass, "remember", remember, 1);
+  rb_define_method(klass, "recall", recall, 0);
   rb_define_singleton_method(flags, "edit", edit, 3);
   rb_define_singleton_method(flags, "direct", direct, 2);
 }

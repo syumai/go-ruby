@@ -25,6 +25,7 @@ var adapters embed.FS
 type extensionInfo struct {
 	ABI                int
 	Name, Mode, Target string
+	SDK, Libc          string `json:",omitempty"`
 }
 
 var featureName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -140,7 +141,7 @@ func compileExtension(ctx context.Context, sources []string, dst string, include
 	if err := os.Mkdir(dst, 0700); err != nil {
 		return err
 	}
-	info := extensionInfo{ABI: 1, Name: name, Mode: mode}
+	info := extensionInfo{ABI: 1, Name: name, Mode: mode, SDK: ext.SDKDigest(), Libc: hostLibc()}
 	info.Target = runtime.GOOS + "/" + runtime.GOARCH
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return fmt.Errorf("unsupported native extension target %s", info.Target)
@@ -252,6 +253,12 @@ func attachExtensions(ctx context.Context, dir string, paths []string, log io.Wr
 		var info extensionInfo
 		if json.Unmarshal(data, &info) != nil || info.ABI != 1 {
 			return "", fmt.Errorf("invalid gruby extension %s", src)
+		}
+		if info.SDK != "" && info.SDK != ext.SDKDigest() {
+			return "", fmt.Errorf("%s was built against different SDK headers, rebuild it with gruby ext build", src)
+		}
+		if info.Libc != "" && info.Libc != hostLibc() {
+			return "", fmt.Errorf("%s requires %s", src, info.Libc)
 		}
 		if info.Mode == "cruby-native" {
 			return "", fmt.Errorf("%s bundles a host CRuby extension. Rebuild it with gruby ext build for the Wasm interpreter", src)
@@ -410,7 +417,7 @@ func runExtended(ctx context.Context, server bool, args []string, in *os.File, o
 		args = args[:1]
 	}
 	return temporaryApp(ctx, runtimeArgs, in, out, diag, func(exe string) int {
-		return buildApp(ctx, server, append(append(build, "-o", exe), args...), io.Discard, diag)
+		return buildApp(context.WithValue(ctx, reuseRunner{}, true), server, append(append(build, "-o", exe), args...), io.Discard, diag)
 	})
 }
 

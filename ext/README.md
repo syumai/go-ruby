@@ -76,8 +76,10 @@ Only the selected form enters the executable.
 | `link` (default) | Link native extension objects into the Go executable with cgo |
 | `load` | Extract embedded libraries to a private temporary directory and load them via purego |
 
-Both modes execute trusted C in the host process. C globals are shared
-between sessions. Calls are serialized per module. Build and deploy on
+Both modes execute trusted C in the host process. Link mode shares C globals
+and serializes calls per module. Load mode opens a private copy of each
+module per VM and closes the handle on release. External dependencies
+and host resources may still be shared. Build and deploy on
 the same OS and architecture. Loading requires an executable temporary
 filesystem. Native code can read and write the guest's linear memory.
 Only use extensions you trust with the whole process.
@@ -171,3 +173,25 @@ library notices in the package's `LICENSE` before building the app.
 Run `./app licenses -strict` to inspect the included manifest and notices.
 A missing license triggers review. The check cannot determine whether
 the supplied text covers all third-party code.
+
+### Managed references and method returns
+
+SDK protocol 5 adds guest-managed reference slots to allocated TypedData.
+Use `gruby_ref_set(self, index, object)` and `gruby_ref_get(self, index)`
+on an existing instance. Keep integer slot indices in the struct. The
+guest owns and traces the array, including self-references. Values returned
+from a slot are opaque handles valid for the current call. Return them to
+Ruby to recover the original object. Set a slot to Qnil to release it.
+The usual 4,096-value and frame limits still apply.
+
+`return gruby_return_call(receiver, rb_intern("reverse"), 0, NULL);`
+asks the wrapper to dispatch a public Ruby method once native code has
+returned and released memory. The Ruby result or exception goes to the
+caller. Nested calls are limited to 16. A native stack frame cannot
+resume after guest execution. See [the methods](../examples/ext/flags.c)
+and [integration assertions](../examples/ext/both.rb).
+
+New native packages identify the exact SDK header digest and detected
+libc family. Gem manifests also record build Ruby and compiler information.
+Rebuild on mismatch. Older packages can lack these fields. This check
+does not verify shared library versions or establish trust.

@@ -37,3 +37,20 @@ Other workloads use Ruby core operations. See the
 [HTTP benchmarks](https://github.com/syumai/go-ruby-examples/blob/main/results/http.txt)
 for application measurements.
 New measurements stay in bench/.work.
+
+## Compatibility and native bridge measurements
+
+After `make gruby`, run `python3 bench/compat.py` on Linux or macOS.
+It uses a fresh download cache, then records three offline runs, a
+standalone build and three process launches. The expanded gem cache and
+Go build cache may already be warm. RSS covers the measured child process.
+The compatibility workflow archives the JSON report with its revision.
+
+[SDK workloads](sdk.rb) time repeated calls inside the guest in link and
+load mode. The 1 MiB case swaps two bytes in a borrowed string. The array
+case copies 128 elements and the hash case looks up one of 64 keys.
+
+`python3 bench/recycle.py /absolute/path/to/server` needs a Rack binary
+returning 200 at GET /. Each run sends 201 sequential requests on one
+connection and retires the VM every 20 calls. It also verifies admission
+control during an incomplete upload and termination with SIGTERM.

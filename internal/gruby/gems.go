@@ -43,7 +43,7 @@ func gemCommand(ctx context.Context, args []string, out, diag io.Writer, downloa
 	offline := f.Bool("offline", os.Getenv("GRUBY_OFFLINE") == "1", "only use cached downloads")
 	platform := f.String("platform", "ruby", "additional lockfile platform for Ruby files")
 	skip := f.String("exclude", "", "comma-separated gem names to omit")
-	bundler := f.String("bundler-sha256", "", "SHA-256 of the lockfile's Bundler gem")
+	bundler := f.String("bundler-sha256", os.Getenv("GRUBY_BUNDLER_SHA256"), "SHA-256 of the lockfile's Bundler gem")
 	if err := f.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -53,6 +53,9 @@ func gemCommand(ctx context.Context, args []string, out, diag io.Writer, downloa
 	file := f.Arg(0)
 	if downloadOnly && f.NArg() == 0 {
 		file = "gems.txt"
+		if _, e := os.Stat(file); os.IsNotExist(e) {
+			file = "Gemfile.lock"
+		}
 	} else if f.NArg() != 1 {
 		f.Usage()
 		return 2
@@ -132,7 +135,7 @@ func readGem(data []byte, dest, key string, locked bool, write func(string, io.R
 			return err
 		}
 		if h.Name == "metadata.gz" {
-			err = writeGemFile(filepath.Join(dest, "..", "metadata", key), z)
+			err = write(filepath.Join(dest, "..", "metadata", key), z)
 		} else {
 			found = true
 			err = selectRubyFiles(filepath.Join(dest, key), z, write)
@@ -209,24 +212,8 @@ func writeGemFile(name string, src io.Reader) error {
 
 func writeSpecs(ctx context.Context, tmp string, pins []mod.Pin) error {
 	meta := filepath.Join(tmp, "metadata")
-	r, err := ruby.Run(ctx, `
- require "rubygems"
- require "json"
- puts JSON.generate(Dir["/*"].select { |f| File.file?(f) }.to_h do |file|
-   spec = Gem::Specification.from_yaml(File.read(file))
-   raise "gem name mismatch: #{file}" unless file == "/#{spec.full_name}"
-   spec.extensions = []
-   [spec.full_name, spec.to_ruby_for_cache]
- end)
- `, ruby.Config{FS: os.DirFS(meta)})
+	specs, err := specifications(ctx, os.DirFS(meta))
 	if err != nil {
-		return err
-	}
-	if r.Status != 0 || r.Exception != "" {
-		return errors.New(r.Exception + r.Stderr)
-	}
-	var specs map[string]string
-	if err = json.Unmarshal([]byte(r.Stdout), &specs); err != nil {
 		return err
 	}
 	for _, pin := range pins {
@@ -239,4 +226,28 @@ func writeSpecs(ctx context.Context, tmp string, pins []mod.Pin) error {
 		}
 	}
 	return os.RemoveAll(meta)
+}
+
+func specifications(ctx context.Context, source fs.FS) (map[string]string, error) {
+	r, err := ruby.Run(ctx, `
+ require "rubygems"
+ require "json"
+ puts JSON.generate(Dir["/*"].select { |f| File.file?(f) }.to_h do |file|
+   spec = Gem::Specification.from_yaml(File.read(file))
+   raise "gem name mismatch: #{file}" unless file == "/#{spec.full_name}"
+   spec.extensions = []
+   [spec.full_name, spec.to_ruby_for_cache]
+ end)
+ `, ruby.Config{FS: source})
+	if err != nil {
+		return nil, err
+	}
+	if r.Status != 0 || r.Exception != "" {
+		return nil, errors.New(r.Exception + r.Stderr)
+	}
+	var specs map[string]string
+	if err = json.Unmarshal([]byte(r.Stdout), &specs); err != nil {
+		return nil, err
+	}
+	return specs, nil
 }

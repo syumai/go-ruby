@@ -25,6 +25,7 @@ typedef struct g_value {
   const char *tag, *klass;
   struct g_value **original;
   size_t original_len;
+  struct g_value *roots;
 } *VALUE;
 typedef const char *ID;
 typedef VALUE (*g_func)(void);

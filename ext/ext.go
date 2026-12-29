@@ -8,7 +8,7 @@ import (
 )
 
 // Module is one SDK extension. Index -1 returns the method table.
-// For protocols !3 and !4, Invoke borrows (linear memory, call frame) and returns
+// For protocols !3 through !5, Invoke borrows (linear memory, call frame) and returns
 // the number of bytes written at the frame's result offset. Older modules
 // receive (encoded input, output buffer). Neither slice may be retained.
 type Module interface {
@@ -74,11 +74,11 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 		invoke := "call"
 		var classes strings.Builder
 		version := entries[len(entries)-1]
-		if version == "!2" || version == "!3" || version == "!4" {
+		if version == "!2" || version == "!3" || version == "!4" || version == "!5" {
 			invoke = "invoke"
 			if version == "!3" {
 				invoke = "linear"
-			} else if version == "!4" {
+			} else if version == "!4" || version == "!5" {
 				invoke = "objects"
 			}
 			entries = entries[:len(entries)-1]
@@ -151,7 +151,11 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 			if html {
 				b.WriteString(" a = a.to_s unless ::String === a\n return ::CGI.escapeHTML(a) unless a.encoding.ascii_compatible?\n result = ")
 			}
-			fmt.Fprintf(&b, " ::GrubyExtension.%s(%q,%d,[%s])\n", invoke, name, i, args)
+			call := invoke
+			if version == "!5" {
+				call = "managed"
+			}
+			fmt.Fprintf(&b, " ::GrubyExtension.%s(%q,%d,[%s])\n", call, name, i, args)
 			if html {
 				b.WriteString(" result.equal?(a) ? a : result.force_encoding(a.encoding)\n")
 			}

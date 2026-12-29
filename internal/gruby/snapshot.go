@@ -150,7 +150,7 @@ func expandedGem(dir, key string, data []byte) (snapshot, error) {
 func (s snapshot) dependencies(ctx context.Context, base string) error {
 	data, err := os.ReadFile(filepath.Join(base, "gems.txt"))
 	if os.IsNotExist(err) {
-		return nil
+		return s.locked(ctx, base)
 	}
 	if err != nil {
 		return err

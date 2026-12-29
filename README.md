@@ -131,7 +131,8 @@ for separate tenants.
 
 The adapter buffers requests up to 8 MiB and stops collecting response
 chunks before exceeding 16 MiB. It supports enumerable response bodies
-and repeated headers. Hijacking, WebSockets and streaming are unsupported.
+and repeated headers. Use `-stream 1` for synchronous chunked output without
+the buffered response limit. Hijacking and WebSockets are unsupported.
 See [worker settings](docs/packaging.md#serve-a-rack-application).
 
 See the [runtime limits](docs/runtime.md) for filesystem, socket, native
@@ -170,10 +171,13 @@ gruby test -c -o checks
 | `gruby` | Start a REPL on a terminal or read piped input |
 | `gruby run script.rb [args...]` | Stage a script, lib and pinned gems and run it |
 | `gruby build [-ext DIR ...] [-o out] script.rb` | Build a standalone executable |
-| `gruby test [files or directories]` | Run tests, defaulting to `test/**/*_test.rb` |
+| `gruby test [-isolate] [files or directories]` | Run tests, defaulting to `test/**/*_test.rb` |
 | `gruby test -c [-ext DIR ...] [-o checks]` | Embed the test suite in an executable |
 | `gruby rack run config.ru` | Serve a Rack app on 127.0.0.1:9292 |
 | `gruby rack build [-ext DIR ...] -o server config.ru` | Build a standalone HTTP server |
+| `gruby build -list script.rb` | Preview guest file sizes and paths |
+| `gruby mod lock [-update rack] candidates.txt` | Resolve pinned candidates in guest Bundler |
+| `gruby oci -o image.tar server-linux` | Package a static Linux executable |
 | `gruby mod download [gems.txt]` | Populate and verify the gem cache |
 | `gruby gem install -dir vendor gems.txt` | Install verified gem files |
 | `gruby ext sdk DIR` | Export the bundled C header and entry adapter |

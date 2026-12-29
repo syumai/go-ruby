@@ -90,3 +90,39 @@ func TestDownloadOnly(t *testing.T) {
 		t.Fatal(log.String())
 	}
 }
+
+func TestListInputs(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for name, src := range map[string]string{"main.rb": "42", ".env": "secret", "old-server": "binary"} {
+		if err := os.WriteFile(name, []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, diag bytes.Buffer
+	if code := Run(t.Context(), []string{"build", "-list", "main.rb"}, os.Stdin, &out, &diag); code != 0 {
+		t.Fatal(diag.String())
+	}
+	if !strings.Contains(out.String(), "2\t\"main.rb\"") || strings.Contains(out.String(), ".env") || strings.Contains(out.String(), "old-server") {
+		t.Fatal(out.String())
+	}
+	if _, e := os.Stat("main"); !os.IsNotExist(e) {
+		t.Fatal("unexpected executable")
+	}
+	out.Reset()
+	if code := Run(t.Context(), []string{"build", "-list", "-root", ".", "main.rb"}, os.Stdin, &out, &diag); code != 0 || !strings.Contains(diag.String(), ".env") {
+		t.Fatal(diag.String())
+	}
+}
+
+func TestIsolatedExit(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for name, src := range map[string]string{"a.rb": "A=1; at_exit { exit 7 }", "b.rb": "puts :isolated unless defined?(A)"} {
+		if err := os.WriteFile(name, []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, diag bytes.Buffer
+	if code := Run(t.Context(), []string{"test", "-isolate", "a.rb", "b.rb"}, os.Stdin, &out, &diag); code != 7 || out.String() != "isolated\n" {
+		t.Fatal(code, out.String(), diag.String())
+	}
+}

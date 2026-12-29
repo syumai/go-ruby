@@ -57,7 +57,7 @@ func (opts gemBuildOptions) native(ctx context.Context, dest string, sources []s
 	if err = ext.WriteSDK(sdk); err != nil {
 		return err
 	}
-	script := "SDK_TARGET=" + strconv.Quote(runtime.GOOS+"/"+runtime.GOARCH) + "\nDEFAULT_PINS=" + strconv.Quote(nativePins) + "\n" + nativePackage
+	script := "SDK_DIGEST=" + strconv.Quote(ext.SDKDigest()) + "\nSDK_LIBC=" + strconv.Quote(hostLibc()) + "\nSDK_TARGET=" + strconv.Quote(runtime.GOOS+"/"+runtime.GOARCH) + "\nDEFAULT_PINS=" + strconv.Quote(nativePins) + "\n" + nativePackage
 	args := []string{sdk, dest, opts.lock, opts.pins, strconv.FormatBool(opts.resolve), cache}
 	return hostRuby(ctx, log, script, append(args, sources...)...)
 }

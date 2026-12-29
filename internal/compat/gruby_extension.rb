@@ -15,7 +15,8 @@ module GrubyExtension
 
   # Keep copies and identity references local to a single invocation.
   class Encoder
-    def initialize(strings = nil, roots = nil, owner = nil)
+    def initialize(strings = nil, roots = nil, owner = nil, managed = false)
+      @managed = managed
       @roots, @owner = roots, owner
       @strings = strings
       @refs = {}.compare_by_identity
@@ -60,7 +61,12 @@ module GrubyExtension
                       type = tag.delete_prefix(@owner + "\0")
                       raise TypeError, "foreign TypedData" if type == tag
                       @strings << value
-                      ["D", [@strings.length - 1].pack("V") + type]
+                      body = [@strings.length - 1].pack("V") + type
+                      if @managed
+                        slots = value.instance_variable_get(:@__gruby_refs)
+                        body << "\0" << encode_slots(slots) if slots
+                      end
+                      ["D", body]
                     else
                       raise TypeError, "unsupported extension argument" if depth.zero?
                       ["o", ""]
@@ -71,6 +77,22 @@ module GrubyExtension
       @refs[value] = @next
       @next += 1
       record(tag, data)
+    end
+
+    # Slot contents are identity handles only. Never walk an object graph
+    # reachable from a slot, which may contain the TypedData itself.
+    def encode_slots(slots)
+      raise TypeError unless Array === slots
+      raise ArgumentError, "too many references" if @next + slots.length >= 4096
+      body = [slots.length].pack("V")
+      slots.each do |item|
+        @roots << item
+        @next += 1
+        body << record(item.nil? ? "n" : "o", "")
+      end
+      @roots << slots
+      @next += 1
+      record(slots.frozen? ? "a" : "A", body)
     end
 
     def record(tag, data)
@@ -87,9 +109,13 @@ module GrubyExtension
     obj.instance_variables.to_h { |key| [key.to_s.delete_prefix("@"), obj.instance_variable_get(key)] }
   end
 
-  def self.objects(name, index, args)
+  def self.managed(name, index, args)
+    objects(name, index, args, true)
+  end
+
+  def self.objects(name, index, args, managed = false)
     buffers, roots = [], []
-    encoder = Encoder.new(buffers, roots, name)
+    encoder = Encoder.new(buffers, roots, name, managed)
     input = args.map { |arg| encoder.encode(arg) }.join
     result = __native_call(name, index, input, buffers)
     pos = 0
@@ -98,7 +124,20 @@ module GrubyExtension
       __replace(roots.fetch(id), decode(result.byteslice(pos+9, len), args, roots, name))
       pos += 9 + len
     end
-    decode(result.byteslice(pos..), args, roots, name)
+    payload = result.byteslice(pos..)
+    if managed && payload.start_with?("C")
+      payload.setbyte(0, "A".ord)
+      target, method, *values = decode(payload, args, roots, name)
+      depth = Thread.current[:gruby_call_depth].to_i
+      raise SystemStackError, "gruby callback nesting" if depth >= 16
+      begin
+        Thread.current[:gruby_call_depth] = depth + 1
+        return target.public_send(method, *values)
+      ensure
+        Thread.current[:gruby_call_depth] = depth
+      end
+    end
+    decode(payload, args, roots, name)
   end
 
   def self.linear(name, index, args)
@@ -145,7 +184,9 @@ module GrubyExtension
     when "Y" then result.byteslice(1..).force_encoding(Encoding::UTF_8).to_sym
     when "D"
       klass, type, data = result.byteslice(1..).split("\0", 3)
-      __wrap(Object.const_get(klass.delete("+")), owner + "\0" + type, data)
+      object = __wrap(Object.const_get(klass.delete("+")), owner + "\0" + type, data)
+      object.instance_variable_set(:@__gruby_refs, [])
+      object
     when "A", "H"
       array = []
       pos = 1

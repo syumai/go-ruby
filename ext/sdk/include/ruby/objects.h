@@ -77,7 +77,7 @@ static inline VALUE g_symbol(const char *s) {
   v->type = T_SYMBOL;
   return v;
 }
-static inline int g_key_equal(VALUE a, VALUE b) {
+static inline int g_equal_depth(VALUE a, VALUE b, int depth) {
   if (a == b)
     return 1;
   if (TYPE(a) != TYPE(b))
@@ -86,6 +86,26 @@ static inline int g_key_equal(VALUE a, VALUE b) {
     return a->len == b->len && !memcmp(a->ptr, b->ptr, a->len);
   if (RB_INTEGER_TYPE_P(a))
     return a->number == b->number;
+  if (TYPE(a) == T_ARRAY || TYPE(a) == T_HASH) {
+    if (a->len != b->len || depth >= 16)
+      return 0;
+    if (TYPE(a) == T_ARRAY) {
+      for (size_t i = 0; i < a->len; i++)
+        if (!g_equal_depth(a->items[i], b->items[i], depth + 1))
+          return 0;
+    } else {
+      for (size_t i = 0; i < a->len; i += 2) {
+        size_t j = 0;
+        while (j < b->len &&
+               !g_equal_depth(a->items[i], b->items[j], depth + 1))
+          j += 2;
+        if (j == b->len || !g_equal_depth(a->items[i + 1], b->items[j + 1],
+                                          depth + 1))
+          return 0;
+      }
+    }
+    return 1;
+  }
   if (TYPE(a) == 'd')
     return a->real == b->real;
   return 0;
@@ -98,7 +118,7 @@ static inline VALUE rb_hash_new(void) {
 static inline size_t g_position(VALUE h, VALUE key) {
   Check_Type(h, T_HASH);
   for (size_t i = 0; i < h->len; i += 2)
-    if (g_key_equal(h->items[i], key))
+    if (g_equal_depth(h->items[i], key, 0))
       return i;
   return h->len;
 }
@@ -210,4 +230,32 @@ static inline void *g_get_data(VALUE v, const rb_data_type_t *t, size_t size) {
 #define TypedData_Get_Struct(v, type, t, var)                                  \
   ((var) = (type *)g_get_data(v, t, sizeof(type)))
 #define RTYPEDDATA_DATA(v) ((void *)(v)->ptr)
+// Ruby owns the array and marks its elements. Slot numbers may be stored
+// in the payload. VALUE pointers expire when this invocation returns.
+static inline VALUE gruby_ref_get(VALUE obj, long index) {
+  Check_Type(obj, T_DATA);
+  if (!obj->roots || index < 0)
+    g_fail();
+  return rb_ary_entry(obj->roots, index);
+}
+static inline void gruby_ref_set(VALUE obj, long index, VALUE item) {
+  Check_Type(obj, T_DATA);
+  rb_check_frozen(obj);
+  if (!obj->roots || index < 0 || index >= 4096)
+    g_fail();
+  rb_ary_store(obj->roots, index, item);
+}
+
+// Return this value as the final operation of a method. Ruby dispatches
+// after native code has returned and all borrowed pointers have expired.
+static inline VALUE gruby_return_call(VALUE receiver, ID method, int n,
+                                      const VALUE *args) {
+  if (n < 0 || n > 64)
+    g_fail();
+  VALUE call = rb_ary_new_from_args(2, receiver, g_symbol(method));
+  for (int i = 0; i < n; i++)
+    rb_ary_push(call, args[i]);
+  call->type = 'C';
+  return call;
+}
 #endif

@@ -29,11 +29,16 @@ func Run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 			return evaluate(ctx, args, in, out, diagnostics)
 		case "test":
 			return testProject(ctx, args[1:], in, out, diagnostics)
+		case "oci":
+			return oci(ctx, args[1:], out, diagnostics)
 		case "mod":
+			if len(args) >= 2 && args[1] == "lock" {
+				return resolve(ctx, args[2:], out, diagnostics)
+			}
 			if len(args) >= 2 && args[1] == "download" {
 				return download(ctx, args[2:], out, diagnostics)
 			}
-			fmt.Fprintln(diagnostics, "Usage: gruby mod download [gems.txt]")
+			fmt.Fprintln(diagnostics, "Usage: gruby mod download [gems.txt] | gruby mod lock candidates.txt")
 			return 2
 		case "rack":
 			if len(args) >= 2 && args[1] == "run" {
@@ -102,9 +107,10 @@ func evaluateFS(ctx context.Context, tree fs.FS, args []string, in *os.File, out
 		fmt.Fprintln(diagnostics, "Usage: gruby [run] [-i] [-e code | script.rb | -] [args...]")
 		fmt.Fprintln(diagnostics, "       gruby run -ext DIR [-ext DIR ...] script.rb [args...]")
 		fmt.Fprintln(diagnostics, "       gruby build [-ext DIR ...] [-o executable] script.rb")
-		fmt.Fprintln(diagnostics, "       gruby test [-ext DIR ...] [-c [-o executable]] [files or directories]")
+		fmt.Fprintln(diagnostics, "       gruby test [-isolate] [-ext DIR ...] [-c [-o executable]] [files or directories]")
+		fmt.Fprintln(diagnostics, "       gruby oci [-o image.tar] [-tag name:tag] linux-binary")
 		fmt.Fprintln(diagnostics, "       gruby rack run|build [-ext DIR ...] [options] [config.ru]")
-		fmt.Fprintln(diagnostics, "       gruby mod download [gems.txt]")
+		fmt.Fprintln(diagnostics, "       gruby mod download [gems.txt] | gruby mod lock [-update names] candidates.txt")
 		fmt.Fprintln(diagnostics, "       gruby gem install [-dir vendor] pins.txt")
 		fmt.Fprintln(diagnostics, "       gruby [rack] build [-ext DIR ...] -root app -o executable [entry]")
 		fmt.Fprintln(diagnostics, "       gruby serve [-root directory] [-addr host:port] [-I path] [-env NAME=value] [config.ru]")

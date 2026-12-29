@@ -25,6 +25,7 @@ func testProject(ctx context.Context, args []string, in *os.File, out, diag io.W
 	f := flag.NewFlagSet("gruby test", flag.ContinueOnError)
 	f.SetOutput(diag)
 	extensions := extensionFlags(f)
+	isolated := f.Bool("isolate", false, "run each test file in a fresh interpreter")
 	compile := f.Bool("c", false, "build a standalone test executable")
 	output := f.String("o", "ruby.test", "test executable (requires -c)")
 	if err := f.Parse(args); err != nil {
@@ -42,6 +43,38 @@ func testProject(ctx context.Context, args []string, in *os.File, out, diag io.W
 	} else if *output == "" {
 		fmt.Fprintln(diag, "empty output")
 		return 2
+	}
+	if *isolated {
+		if *compile {
+			fmt.Fprintln(diag, "-isolate cannot be combined with -c")
+			return 2
+		}
+		src, err := os.OpenRoot(".")
+		if err != nil {
+			fmt.Fprintln(diag, err)
+			return 1
+		}
+		files, err := stage(src.FS(), snapshot{}, true, f.Args())
+		src.Close()
+		if err != nil {
+			fmt.Fprintln(diag, err)
+			return 1
+		}
+		status := 0
+		for _, file := range files {
+			if ctx.Err() != nil {
+				return 1
+			}
+			fmt.Fprintln(diag, "==>", file)
+			var opts []string
+			for _, p := range *extensions {
+				opts = append(opts, "-ext", p)
+			}
+			if code := testProject(ctx, append(opts, "--", file), in, out, diag); code != 0 && status == 0 {
+				status = code
+			}
+		}
+		return status
 	}
 	if len(*extensions) > 0 && !*compile {
 		return temporaryApp(ctx, nil, in, out, diag, func(exe string) int {
@@ -83,7 +116,10 @@ func project(ctx context.Context, mode string, args []string, output string, in 
 		return fail(err)
 	}
 	var boot strings.Builder
-	boot.WriteString("$LOAD_PATH.unshift('/lib', '/test', *Dir['/vendor/*/lib'], *Dir['/vendor/concurrent-ruby-*/lib/concurrent-ruby'])\n")
+	boot.WriteString(projectSetup(testing))
+	if _, ok := root[".gruby-bundle.rb"]; ok {
+		boot.WriteString("require '/.gruby-bundle.rb'\n")
+	}
 	if testing {
 		boot.WriteString("ENV['MT_CPU'] = '0'\n")
 	}

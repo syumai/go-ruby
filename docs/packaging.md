@@ -134,3 +134,76 @@ user cache under `gruby/expanded-v1`. Keep this cache trusted. Its checksum
 detects accidental corruption. The original archive is verified on every
 run, including offline runs. Delete the derived directory to regenerate it.
 Explicit `gem install` still produces a standalone directory.
+
+## Frozen projects
+
+Project commands prefer a sibling `gems.txt`. If it is absent, a Gemfile
+and a Gemfile.lock with CHECKSUMS activate guest Bundler. Set
+`GRUBY_BUNDLER_SHA256` to the verified SHA-256 of the .gem for BUNDLED WITH.
+Both files are copied byte for byte. RubyGems metadata and
+`bundler/setup` run inside the guest. The original project stays unchanged.
+
+```sh
+gruby mod download
+gruby run main.rb
+gruby build -list main.rb
+gruby build -o app main.rb
+./app
+```
+
+For a new Ruby-platform bundle, put all candidates (including exactly one
+Bundler version) in a separate pins file in the gems.txt format. The
+guest resolves the supplied set locally. The host can fetch missing archives
+from RubyGems.org unless GRUBY_OFFLINE=1. Redirect to a separate file
+and review before replacing an existing lock.
+
+```sh
+gruby mod lock candidates.txt > proposed.lock
+gruby mod lock -update rack candidates.txt > updated.lock
+```
+
+Automatic staging supports RubyGems.org, PATH entries under
+`vendor/path/NAME` and Git commits from trusted local repositories.
+For Git, set `GRUBY_GIT_SOURCES` to a JSON map of exact URLs to repository
+paths. gruby reads the locked commit with git archive. The working tree
+and network are unused. PATH and Git staging includes a top-level
+gemspec, notices and lib. Use run or build directly for these sources.
+The download command handles archive pins only. For pinned submodules under lib, add an explicit mapping for each parent URL followed by # and its gitlink path. Alternate
+registries, additional app files, platform-specific gems and custom group
+selection may require explicit staging with -root. Supply C extensions
+separately. [The integration test](../scripts/test-lock.sh) exercises
+the supported layouts.
+
+## Preview files and package Linux executables
+
+`gruby build -list script.rb` and `gruby rack build -list config.ru` print
+guest file sizes and paths without producing an executable. The listing
+includes project dependencies and excludes the Go runtime and native
+objects. Review warnings about key files, executables and large files.
+These filename checks cannot detect all secrets. An explicit -root
+includes hidden files.
+
+```sh
+GOOS=linux GOARCH=arm64 gruby rack build -o server-linux config.ru
+gruby oci -tag local-rack:demo -o image.tar server-linux
+docker load -i image.tar
+docker run --rm --pull=never -p 127.0.0.1:9292:9292 local-rack:demo
+```
+
+The archive contains a static Linux arm64 or amd64 executable and a tmp
+directory. It runs as UID and GID 65532 with ADDR set to 0.0.0.0:9292.
+No shell, host libraries or CA bundle is included. Use an appropriate
+base image for dynamically linked binaries. Native extensions may need
+a target C compiler and matching system libraries. The Linux arm64 Rack
+example was verified with Docker on an arm64 host.
+
+## Native runner cache
+
+`gruby run -ext` and `gruby rack run -ext` cache binaries under
+`gruby/runners` in the private user cache. The key covers the staged
+application, Go files, generated adapters, extension objects, module
+pins, target and selected compiler settings. Raw C or .gem arguments
+still require preparing the extension before lookup. Prefer a prebuilt
+extension directory. Keep this directory trusted and delete it after
+changing system libraries or to remove old embedded application data.
+Set GRUBY_NOCACHE=1 to bypass this executable cache.

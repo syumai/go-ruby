@@ -28,6 +28,7 @@ jobs:
           gruby test -c -o checks
           ./hello Ruby
           ./checks
+      - run: sh scripts/test-lock.sh
       - name: Exercise native extensions
         run: sh scripts/test-extensions.sh
       - name: Verify native gems with the Wasm interpreter
