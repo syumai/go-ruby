@@ -70,7 +70,9 @@ precedence over environment variables, then build defaults.
 | `-shutdown-timeout` | `GRUBY_SHUTDOWN_TIMEOUT` | 10 | Seconds to drain HTTP on interrupt or SIGTERM before closing connections |
 
 Streaming holds a worker during writes. An exception after the first write
-aborts the connection. Both modes buffer up to 8 MiB of input and accept
+aborts the connection. After a streaming client disconnects, the next
+write fails in Ruby and the VM has up to 250 ms to unwind through
+body.close before interruption. Both modes buffer up to 8 MiB of input and accept
 up to 1 MiB of serialized response headers. Native code may take longer to return.
 
 For development, `gruby serve -watch 1s -root app config.ru` hashes regular

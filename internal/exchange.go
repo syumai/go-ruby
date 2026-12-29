@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"syscall"
 
 	"github.com/syumai/rubywasm2go/base"
 )
@@ -28,7 +29,13 @@ func (o *outputFile) Write(b []byte) (int, error) {
 	if o.x.out == nil {
 		return 0, os.ErrClosed
 	}
-	return o.x.out.Write(b)
+	n, err := o.x.out.Write(b)
+	// Broken pipe triggers WASI SIGPIPE and bypasses Ruby ensure blocks.
+	// Report a file I/O failure so the application can close its body.
+	if err != nil {
+		return 0, syscall.EIO
+	}
+	return n, nil
 }
 
 func (f *guestFS) exchangeFile(name string, flags int) (base.File, error) {

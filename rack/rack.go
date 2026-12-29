@@ -9,14 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/syumai/go-ruby/internal"
 	"io"
 	"net"
 	"net/http"
 	"path"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	ruby "github.com/syumai/go-ruby"
+	"github.com/syumai/go-ruby/internal"
 )
 
 //go:embed bridge.rb
@@ -76,7 +78,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	input, _ := json.Marshal(env)
 	response := &responseWriter{w: w, head: req.Method == "HEAD", stream: h.stream}
-	ctx := internal.WithExchange(req.Context(), body, response)
+	ctx := req.Context()
+	if h.stream {
+		response.client = ctx
+		var release func()
+		ctx, release = response.withCleanup(ctx)
+		defer release()
+	}
+	ctx = internal.WithExchange(ctx, body, response)
 	r, err := h.eval(ctx, fmt.Sprintf("GoRack.call('%s',%t)", base64.StdEncoding.EncodeToString(input), h.stream))
 	if errors.Is(err, ruby.ErrClosed) {
 		http.Error(w, "Rack server closed", 503)
@@ -97,7 +106,32 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
+// Once streaming has started, first let Ruby unwind a failed write through
+// its ensure block. Interrupt the VM if it does not yield within the grace
+// period. Queued requests and non-streaming work still cancel immediately.
+func (r *responseWriter) withCleanup(parent context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
+	stop := context.AfterFunc(parent, func() {
+		if r.sending.Load() {
+			timer := time.NewTimer(250 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
+		}
+		cancel()
+	})
+	if parent.Err() != nil {
+		cancel()
+	}
+	return ctx, func() { stop(); cancel() }
+}
+
 type responseWriter struct {
+	client                          context.Context
+	sending                         atomic.Bool
 	w                               http.ResponseWriter
 	head, stream, committed, failed bool
 	status                          int
@@ -151,7 +185,11 @@ func (r *responseWriter) Write(p []byte) (n int, err error) {
 		}
 		r.body.Write(p)
 	} else {
+		if r.client != nil && r.client.Err() != nil {
+			return 0, io.ErrClosedPipe
+		}
 		if !r.committed {
+			r.sending.Store(true)
 			r.commit()
 		}
 		if _, err = r.w.Write(p); err != nil {
@@ -159,6 +197,9 @@ func (r *responseWriter) Write(p []byte) (n int, err error) {
 		}
 		if f, ok := r.w.(http.Flusher); ok {
 			f.Flush()
+		}
+		if r.client != nil && r.client.Err() != nil {
+			return 0, io.ErrClosedPipe
 		}
 	}
 	return total, nil
