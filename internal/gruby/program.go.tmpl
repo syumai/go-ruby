@@ -10,13 +10,14 @@ import (
 	ruby "github.com/syumai/go-ruby"
 	"os"
 	"os/signal"
+	"syscall"
 )
 
 //go:embed app.zip
 var payload []byte
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	status := runApp(ctx, os.Args[1:])
 	stop()
 	os.Exit(status)

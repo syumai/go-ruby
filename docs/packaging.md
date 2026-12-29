@@ -64,6 +64,18 @@ precedence over environment variables, then build defaults.
 | `-workers` | `GRUBY_WORKERS` | 1 | Persistent VMs to boot before listening |
 | `-max-requests` | `GRUBY_MAX_REQUESTS` | 0 | Retire after this many calls per VM. Zero disables scheduled replacement |
 | `-max-memory` | `GRUBY_MAX_MEMORY` | 0 | Linear memory bytes per VM. Zero uses the 256 MiB reactor ceiling |
+| `-max-inflight` | `GRUBY_MAX_INFLIGHT` | 0 | Limit requests per pool from upload to final write. Excess receives 503 |
+| `-prewarm` | `GRUBY_PREWARM` | 0 | Use 1 to boot replacements immediately after retirement |
+| `-stream` | `GRUBY_STREAM` | 0 | Use 1 to flush chunks synchronously, bypassing the 16 MiB buffered response limit |
+| `-shutdown-timeout` | `GRUBY_SHUTDOWN_TIMEOUT` | 10 | Seconds to drain HTTP on interrupt or SIGTERM before closing connections |
+
+Streaming holds a worker during writes. An exception after the first write
+aborts the connection. Both modes buffer up to 8 MiB of input and accept
+up to 1 MiB of serialized response headers. Native code may take longer to return.
+
+For development, `gruby serve -watch 1s -root app config.ru` hashes regular
+files periodically and boots a replacement pool on changes. A failed boot
+keeps the existing pool. Allow memory for both generations during reload.
 
 Each worker reruns config.ru. Make startup safe to repeat, keep shared
 state outside Ruby and allow time for a cold start on the next request
@@ -91,7 +103,7 @@ scripts against the target Ruby configuration. Update extensions.lock in
 the SDK to change the input set. Run `make relink` in ruby-wasm, then
 follow the [runtime refresh steps](development.md#refresh-the-standard-interpreter).
 For a single application, use the [isolated build](development.md#build-an-application-specific-gruby).
-The sync step applies memfs.patch to
+The sync step applies memfs.patch and memfs-cow.patch to
 enable guest symbolic links in the generated WASI filesystem.
 
 ## Exporting bundled licenses
@@ -116,3 +128,9 @@ Runtime texts always come from the invoking gruby. A different executable
 requires manual verification, as do local replacements and missing notices.
 `-strict` prints the report and exits nonzero for unresolved items.
 Check [distribution requirements](../DISTRIBUTION.md) separately.
+
+Project commands cache selected Ruby files from gems.txt in the private
+user cache under `gruby/expanded-v1`. Keep this cache trusted. Its checksum
+detects accidental corruption. The original archive is verified on every
+run, including offline runs. Delete the derived directory to regenerate it.
+Explicit `gem install` still produces a standalone directory.

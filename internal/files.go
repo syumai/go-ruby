@@ -77,7 +77,7 @@ func (r *Reactor) Mount(source fs.FS) error {
 		return err
 	}
 	for name, data := range libs {
-		if err := mem.WriteFile(name, data, 0644); err != nil {
+		if err := mem.ShareFile(name, data, 0644); err != nil {
 			return err
 		}
 	}
@@ -117,6 +117,6 @@ func (r *Reactor) Mount(source fs.FS) error {
 		if err != nil {
 			return err
 		}
-		return mem.WriteFile(name, data, 0644)
+		return mem.ShareFile(name, data, 0644)
 	})
 }

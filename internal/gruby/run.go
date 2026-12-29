@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -39,8 +40,8 @@ func Run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 				if hasExtensions(args[2:]) {
 					return runExtended(ctx, true, args[2:], in, out, diagnostics)
 				}
-				return serveFS(ctx, args[2:], out, diagnostics, nil, func(entry string) (string, error) {
-					return rackProject(ctx, entry, diagnostics)
+				return serveFS(ctx, args[2:], out, diagnostics, nil, func(entry string) (fs.FS, error) {
+					return rackProject(ctx, entry)
 				})
 			}
 			if len(args) >= 2 && args[1] == "build" {
@@ -83,6 +84,9 @@ func Run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 }
 
 func evaluate(ctx context.Context, args []string, in *os.File, out, diagnostics io.Writer) int {
+	return evaluateFS(ctx, nil, args, in, out, diagnostics)
+}
+func evaluateFS(ctx context.Context, tree fs.FS, args []string, in *os.File, out, diagnostics io.Writer) int {
 	flags := flag.NewFlagSet("gruby", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
 	root := flags.String("root", "", "copy a directory into the guest filesystem")
@@ -147,7 +151,7 @@ func evaluate(ctx context.Context, args []string, in *os.File, out, diagnostics 
 			code = string(data)
 		}
 	}
-	cfg := ruby.Config{MaxMemoryBytes: *memory, DataDir: *dataDir, Args: args, LoadPaths: paths}
+	cfg := ruby.Config{FS: tree, MaxMemoryBytes: *memory, DataDir: *dataDir, Args: args, LoadPaths: paths}
 	if *root != "" {
 		dir, err := os.OpenRoot(*root)
 		if err != nil {

@@ -1,13 +1,15 @@
-// Package rack serves a buffered Rack 3 application on net/http.
+// Package rack serves a Rack 3 application on net/http.
 package rack
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/syumai/go-ruby/internal"
 	"io"
 	"net"
 	"net/http"
@@ -38,6 +40,15 @@ func boot(ctx context.Context, cfg ruby.Config, entry string) (*ruby.Session, er
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if h.slots != nil {
+		select {
+		case h.slots <- struct{}{}:
+			defer func() { <-h.slots }()
+		default:
+			http.Error(w, "Rack capacity exceeded", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 8<<20))
 	if err != nil {
 		http.Error(w, "invalid or oversized request", 413)
@@ -64,35 +75,91 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		env["CONTENT_LENGTH"] = fmt.Sprint(len(body))
 	}
 	input, _ := json.Marshal(env)
-	r, err := h.eval(req.Context(), "GoRack.call('"+base64.StdEncoding.EncodeToString(input)+"','"+base64.StdEncoding.EncodeToString(body)+"')")
+	response := &responseWriter{w: w, head: req.Method == "HEAD", stream: h.stream}
+	ctx := internal.WithExchange(req.Context(), body, response)
+	r, err := h.eval(ctx, fmt.Sprintf("GoRack.call('%s',%t)", base64.StdEncoding.EncodeToString(input), h.stream))
 	if errors.Is(err, ruby.ErrClosed) {
-		http.Error(w, "Rack server closed", http.StatusServiceUnavailable)
+		http.Error(w, "Rack server closed", 503)
 		return
 	}
-	if err != nil || r.Exception != "" || r.Exited {
+	if err != nil || r.Exception != "" || r.Exited || response.failed || response.status == 0 {
+		if response.committed {
+			panic(http.ErrAbortHandler)
+		}
 		http.Error(w, "Rack evaluation failed", 500)
 		return
 	}
-	// Ruby inspect quotes the ASCII frame. Neither base64 field can
-	// contain a quote, a backslash or the separator.
-	var res struct {
-		Status  int
-		Headers [][2]string
+	if !response.committed {
+		response.commit()
+		if !response.head {
+			w.Write(response.body.Bytes())
+		}
 	}
-	encoded, left := strings.CutPrefix(r.Value, `"`)
-	encoded, right := strings.CutSuffix(encoded, `"`)
-	header, payload, split := strings.Cut(encoded, ":")
-	raw, headerErr := base64.StdEncoding.DecodeString(header)
-	data, bodyErr := base64.StdEncoding.DecodeString(payload)
-	if !left || !right || !split || headerErr != nil || bodyErr != nil || json.Unmarshal(raw, &res) != nil || res.Status < 200 || res.Status > 599 {
-		http.Error(w, "invalid Rack response", 502)
-		return
+}
+
+type responseWriter struct {
+	w                               http.ResponseWriter
+	head, stream, committed, failed bool
+	status                          int
+	headers                         [][2]string
+	meta, body                      bytes.Buffer
+}
+
+func (r *responseWriter) commit() {
+	for _, pair := range r.headers {
+		r.w.Header().Add(pair[0], pair[1])
 	}
-	for _, pair := range res.Headers {
-		w.Header().Add(pair[0], pair[1])
+	r.w.WriteHeader(r.status)
+	r.committed = true
+}
+func (r *responseWriter) Write(p []byte) (n int, err error) {
+	if r.failed {
+		return 0, io.ErrClosedPipe
 	}
-	w.WriteHeader(res.Status)
-	if req.Method != "HEAD" && res.Status != 204 && res.Status != 304 {
-		w.Write(data)
+	defer func() {
+		if err != nil {
+			r.failed = true
+		}
+	}()
+	total := len(p)
+	if r.status == 0 {
+		line, rest, found := bytes.Cut(p, []byte{'\n'})
+		if r.meta.Len()+len(line) > 1<<20 {
+			return 0, errors.New("oversized Rack headers")
+		}
+		r.meta.Write(line)
+		if !found {
+			return total, nil
+		}
+		var res struct {
+			Status  int
+			Headers [][2]string
+		}
+		if json.Unmarshal(r.meta.Bytes(), &res) != nil || res.Status < 200 || res.Status > 599 {
+			return 0, errors.New("invalid Rack headers")
+		}
+		r.status, r.headers = res.Status, res.Headers
+		r.head = r.head || r.status == 204 || r.status == 304
+		p = rest
 	}
+	if len(p) == 0 || r.head {
+		return total, nil
+	}
+	if !r.stream {
+		if len(p) > 16<<20-r.body.Len() {
+			return 0, errors.New("oversized Rack response")
+		}
+		r.body.Write(p)
+	} else {
+		if !r.committed {
+			r.commit()
+		}
+		if _, err = r.w.Write(p); err != nil {
+			return 0, err
+		}
+		if f, ok := r.w.(http.Flusher); ok {
+			f.Flush()
+		}
+	}
+	return total, nil
 }

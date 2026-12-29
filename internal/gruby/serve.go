@@ -22,7 +22,7 @@ import (
 )
 
 // Shared by the CLI and generated servers. Explicit flags follow defaults.
-var rackLimits = []string{"workers", "max-requests", "max-memory"}
+var rackLimits = []string{"workers", "max-requests", "max-memory", "max-inflight", "stream", "prewarm", "shutdown-timeout"}
 
 func rackEnv() []string {
 	var args []string
@@ -41,13 +41,19 @@ func serve(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 	return serveFS(ctx, args, out, diagnostics, nil, nil)
 }
 
-func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, embedded fs.FS, prepare func(string) (string, error)) int {
+func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, embedded fs.FS, prepare func(string) (fs.FS, error)) int {
 	f := flag.NewFlagSet("gruby serve", flag.ContinueOnError)
 	f.SetOutput(diagnostics)
 	var root string
+	var watch time.Duration
 	if embedded == nil {
+		f.DurationVar(&watch, "watch", 0, "reload an explicit -root on change (e.g. 1s)")
 		f.StringVar(&root, "root", "", "directory to copy into the guest")
 	}
+	maxInflight := f.Int("max-inflight", 0, "maximum requests including uploads and response writes (0 unlimited)")
+	stream := f.Int("stream", 0, "stream Rack chunks (1) or buffer responses (0)")
+	prewarm := f.Int("prewarm", 0, "start replacements immediately (1) or on demand (0)")
+	timeout := f.Int("shutdown-timeout", 10, "seconds to drain requests on shutdown")
 	workers := f.Int("workers", 1, "independent Rack interpreters")
 	maxRequests := f.Int("max-requests", 0, "calls per interpreter before recycling (0 keeps workers warm)")
 	addr := f.String("addr", "127.0.0.1:9292", "HTTP listen address")
@@ -106,7 +112,7 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 		}
 		return 2
 	}
-	if f.NArg() > 1 || *workers < 1 || *maxRequests < 0 {
+	if watch < 0 || watch > 0 && root == "" || f.NArg() > 1 || *workers < 1 || *maxRequests < 0 || *maxInflight < 0 || *stream < 0 || *stream > 1 || *prewarm < 0 || *prewarm > 1 || *timeout < 0 || *timeout > 86400 {
 		f.Usage()
 		return 2
 	}
@@ -122,19 +128,19 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 			if err != nil {
 				return fail(err)
 			}
-			defer os.RemoveAll(dir)
-			root, entry = dir, filepath.Base(entry)
+			cfg.FS, entry = dir, filepath.Base(entry)
 			paths = append(paths, projectPaths...)
+		} else {
+			if root == "" {
+				root = "."
+			}
+			dir, err := os.OpenRoot(root)
+			if err != nil {
+				return fail(err)
+			}
+			defer dir.Close()
+			cfg.FS = dir.FS()
 		}
-		if root == "" {
-			root = "."
-		}
-		dir, err := os.OpenRoot(root)
-		if err != nil {
-			return fail(err)
-		}
-		defer dir.Close()
-		cfg.FS = dir.FS()
 	}
 	cfg.DataDir = *data
 	if *data != "" {
@@ -153,18 +159,46 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 			cfg.LoadPaths = append(cfg.LoadPaths, "/"+m)
 		}
 	}
-	h, err := rack.NewPool(ctx, cfg, entry, rack.Options{Workers: *workers, MaxRequests: *maxRequests})
-	if err != nil {
-		return fail(err)
+	opts := rack.Options{Workers: *workers, MaxRequests: *maxRequests, MaxInflight: *maxInflight, Stream: *stream == 1, Prewarm: *prewarm == 1}
+	var handler http.Handler
+	if watch > 0 {
+		h, closePool, err := rack.Watch(ctx, cfg, entry, opts, watch, func(err error) { fmt.Fprintln(diagnostics, "reload:", err) })
+		if err != nil {
+			return fail(err)
+		}
+		defer closePool()
+		handler = h
+	} else {
+		h, err := rack.NewPool(ctx, cfg, entry, opts)
+		handler = h
+		if err != nil {
+			return fail(err)
+		}
+		defer func() {
+			end, cancel := context.WithTimeout(context.Background(), time.Duration(*timeout)*time.Second)
+			defer cancel()
+			h.Close(end)
+		}()
 	}
-	defer h.Close(context.Background())
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return fail(err)
 	}
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
-	stop := context.AfterFunc(ctx, func() { srv.Close() })
-	defer stop()
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	drained := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(drained)
+		end, cancel := context.WithTimeout(context.Background(), time.Duration(*timeout)*time.Second)
+		defer cancel()
+		if srv.Shutdown(end) != nil {
+			srv.Close()
+		}
+	})
+	defer func() {
+		if !stop() {
+			<-drained
+		}
+	}()
 	fmt.Fprintln(out, listener.Addr())
 	if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fail(err)

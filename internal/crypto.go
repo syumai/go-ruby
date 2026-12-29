@@ -24,6 +24,7 @@ import (
 // Ruby passes raw bytes via base64 JSON. The response is binary.
 type guestFS struct {
 	base.FS
+	x         *exchange
 	linked    ext.Set
 	transport *base.MemFS
 	db        dbState
@@ -38,6 +39,8 @@ func (f *guestFS) Close() error {
 }
 func (f *guestFS) OpenFile(name string, flags int, perm os.FileMode) (base.File, error) {
 	switch name {
+	case ".rack-in", ".rack-out":
+		return f.exchangeFile(name, flags)
 	case ".service-out":
 		return f.service(name, flags)
 	case ".crypto-in", ".service-in":

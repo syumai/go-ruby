@@ -74,16 +74,12 @@ func project(ctx context.Context, mode string, args []string, output string, in 
 		return fail(err)
 	}
 	defer src.Close()
-	root, err := os.MkdirTemp("", "gruby-project-*")
-	if err != nil {
-		return fail(err)
-	}
-	defer os.RemoveAll(root)
+	root := snapshot{}
 	files, err := stage(src.FS(), root, testing, args)
 	if err != nil {
 		return fail(err)
 	}
-	if err := installProject(ctx, base, root, diag); err != nil {
+	if err := root.dependencies(ctx, base); err != nil {
 		return fail(err)
 	}
 	var boot strings.Builder
@@ -95,24 +91,28 @@ func project(ctx context.Context, mode string, args []string, output string, in 
 		fmt.Fprintf(&boot, "$0 = ['%x'].pack('H*').force_encoding('UTF-8')\nload $0\n", "/"+file)
 	}
 	const entry = ".gruby.rb"
-	if err := os.WriteFile(filepath.Join(root, entry), []byte(boot.String()), 0600); err != nil {
+	if err := root.add(entry, []byte(boot.String())); err != nil {
+		return fail(err)
+	}
+	tree, err := root.filesystem()
+	if err != nil {
 		return fail(err)
 	}
 	if output != "" {
-		opts := []string{"-root", root, "-o", output}
+		opts := []string{"-o", output}
 		for _, path := range extensions {
 			opts = append(opts, "-ext", path)
 		}
-		return buildApp(ctx, false, append(opts, entry), out, diag)
+		return buildFS(ctx, tree, false, append(opts, entry), out, diag)
 	}
-	opts := []string{"-root", root, "-e", boot.String(), "--"}
+	opts := []string{"-e", boot.String(), "--"}
 	if !testing {
 		opts = append(opts, args[1:]...)
 	}
-	return evaluate(ctx, opts, in, out, diag)
+	return evaluateFS(ctx, tree, opts, in, out, diag)
 }
 
-func stage(src fs.FS, root string, testing bool, args []string) ([]string, error) {
+func stage(src fs.FS, root snapshot, testing bool, args []string) ([]string, error) {
 	copyFile := func(name string) error {
 		if !fs.ValidPath(name) || name == ".gruby.rb" {
 			return fmt.Errorf("invalid project file %q", name)
@@ -121,11 +121,7 @@ func stage(src fs.FS, root string, testing bool, args []string) ([]string, error
 		if err != nil {
 			return err
 		}
-		dest := filepath.Join(root, filepath.FromSlash(name))
-		if err = os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-			return err
-		}
-		return os.WriteFile(dest, b, 0600)
+		return root.add(name, b)
 	}
 	for _, name := range []string{"LICENSE", "LICENSE.txt", "LICENSE.md", "NOTICE", "COPYING"} {
 		if _, err := fs.Stat(src, name); os.IsNotExist(err) {
@@ -142,11 +138,18 @@ func stage(src fs.FS, root string, testing bool, args []string) ([]string, error
 		if _, err := fs.Stat(src, dir); os.IsNotExist(err) {
 			continue
 		}
-		tree, err := fs.Sub(src, dir)
-		if err != nil {
-			return nil, err
-		}
-		if err = os.CopyFS(filepath.Join(root, dir), tree); err != nil {
+		if err := fs.WalkDir(src, dir, func(name string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return fmt.Errorf("invalid project input %s", name)
+			}
+			return copyFile(name)
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -177,7 +180,7 @@ func stage(src fs.FS, root string, testing bool, args []string) ([]string, error
 			if !d.Type().IsRegular() || seen[name] || name != start && !strings.HasSuffix(name, "_test.rb") {
 				return nil
 			}
-			if !strings.HasPrefix(name, "test/") {
+			if _, copied := root[name]; !copied {
 				if err := copyFile(name); err != nil {
 					return err
 				}
@@ -196,43 +199,26 @@ func stage(src fs.FS, root string, testing bool, args []string) ([]string, error
 	return files, nil
 }
 
-func installProject(ctx context.Context, base, root string, diag io.Writer) error {
-	pins := filepath.Join(base, "gems.txt")
-	if _, err := os.Stat(pins); os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	if installGems(ctx, []string{"-dir", filepath.Join(root, "vendor"), pins}, io.Discard, diag) != 0 {
-		return fmt.Errorf("cannot install %s", pins)
-	}
-	return nil
-}
-
-func rackProject(ctx context.Context, entry string, diag io.Writer) (string, error) {
+func rackProject(ctx context.Context, entry string) (fs.FS, error) {
 	base := filepath.Dir(entry)
 	src, err := os.OpenRoot(base)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer src.Close()
-	dir, err := os.MkdirTemp("", "gruby-rack-*")
-	if err != nil {
-		return "", err
+	s := snapshot{}
+	if _, err := stage(src.FS(), s, false, []string{entry}); err != nil {
+		return nil, err
 	}
-	if _, err = stage(src.FS(), dir, false, []string{entry}); err == nil && filepath.Base(entry) != "app.rb" {
+	if filepath.Base(entry) != "app.rb" {
 		if app, e := src.ReadFile("app.rb"); e == nil {
-			err = os.WriteFile(filepath.Join(dir, "app.rb"), app, 0600)
+			s["app.rb"] = app
 		} else if !os.IsNotExist(e) {
-			err = e
+			return nil, e
 		}
 	}
-	if err == nil {
-		err = installProject(ctx, base, dir, diag)
+	if err := s.dependencies(ctx, base); err != nil {
+		return nil, err
 	}
-	if err != nil {
-		os.RemoveAll(dir)
-		return "", err
-	}
-	return dir, nil
+	return s.filesystem()
 }

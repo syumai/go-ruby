@@ -43,6 +43,11 @@ func (r *Reactor) call(ctx context.Context, fn func() (string, error)) (result s
 		}
 	}()
 	if guest, ok := r.files.(*guestFS); ok {
+		if x, ok := ctx.Value(exchangeKey{}).(*exchange); ok {
+			borrowed := *x
+			guest.x = &borrowed
+			defer func() { guest.x = nil; borrowed.in = nil; borrowed.out = nil }()
+		}
 		guest.db.ctx = ctx
 		defer func() { guest.db.ctx = nil }()
 	}

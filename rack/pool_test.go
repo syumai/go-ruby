@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"testing/fstest"
@@ -130,4 +131,61 @@ func BenchmarkRackEcho(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestPrewarmAdmission(t *testing.T) {
+	h, err := NewPool(t.Context(), fixture(), "config.ru", Options{Workers: 1, MaxRequests: 1, Prewarm: true, MaxInflight: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close(t.Context())
+	h.slots <- struct{}{}
+	check(t, h, "/", 503, "")
+	<-h.slots
+	check(t, h, "/", 200, "1")
+	select {
+	case w := <-h.idle:
+		h.idle <- w
+		if w.session == nil || w.calls != 0 {
+			t.Fatal("no replacement")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("replacement timed out")
+	}
+	check(t, h, "/", 200, "1")
+}
+
+func TestStream(t *testing.T) {
+	cfg := fixture()
+	cfg.FS.(fstest.MapFS)["config.ru"].Data = []byte(`
+class Parts
+ def each
+  yield "first"
+  raise 'after write' if @bad
+  yield "last"
+ end
+ def initialize(bad); @bad=bad; end
+ def close; $closed=true; end
+end
+->(env){[200,{},env["PATH_INFO"]=="/closed" ? [$closed.to_s] : Parts.new(env["PATH_INFO"]=="/fail")]}
+`)
+	h, e := NewPool(t.Context(), cfg, "config.ru", Options{Workers: 1, Stream: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer h.Close(t.Context())
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest("GET", "/", nil))
+	if !res.Flushed || res.Body.String() != "firstlast" {
+		t.Fatal(res)
+	}
+	func() {
+		defer func() {
+			if recover() != http.ErrAbortHandler {
+				t.Fatal("expected aborted connection")
+			}
+		}()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/fail", nil))
+	}()
+	check(t, h, "/closed", 200, "true")
 }

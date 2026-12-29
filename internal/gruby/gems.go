@@ -111,6 +111,9 @@ func gemCommand(ctx context.Context, args []string, out, diag io.Writer, downloa
 var notice = regexp.MustCompile(`(?i)^(mit-license|license|licence|notice|copyright|copying|legal|bsdl|ofl)([.-][a-z0-9.-]+)?$`)
 
 func unpackGem(data []byte, dest, key string, locked bool) error {
+	return readGem(data, dest, key, locked, writeGemFile)
+}
+func readGem(data []byte, dest, key string, locked bool, write func(string, io.Reader) error) error {
 	outer := tar.NewReader(bytes.NewReader(data))
 	found := false
 	for {
@@ -132,7 +135,7 @@ func unpackGem(data []byte, dest, key string, locked bool) error {
 			err = writeGemFile(filepath.Join(dest, "..", "metadata", key), z)
 		} else {
 			found = true
-			err = extractRubyFiles(filepath.Join(dest, key), z)
+			err = selectRubyFiles(filepath.Join(dest, key), z, write)
 		}
 		z.Close()
 		if err != nil {
@@ -146,6 +149,9 @@ func unpackGem(data []byte, dest, key string, locked bool) error {
 }
 
 func extractRubyFiles(dir string, src io.Reader) error {
+	return selectRubyFiles(dir, src, writeGemFile)
+}
+func selectRubyFiles(dir string, src io.Reader, write func(string, io.Reader) error) error {
 	files := tar.NewReader(io.LimitReader(src, 512<<20))
 	for {
 		h, err := files.Next()
@@ -169,7 +175,7 @@ func extractRubyFiles(dir string, src io.Reader) error {
 				return err
 			}
 			if start := bytes.Index(readme, []byte("== LICENSE:\n")); start >= 0 {
-				if err := writeGemFile(filepath.Join(dir, "LICENSE"), bytes.NewReader(readme[start:])); err != nil {
+				if err := write(filepath.Join(dir, "LICENSE"), bytes.NewReader(readme[start:])); err != nil {
 					return err
 				}
 			}
@@ -184,7 +190,7 @@ func extractRubyFiles(dir string, src io.Reader) error {
 		case ".so", ".dll", ".bundle", ".dylib":
 			continue
 		}
-		if err = writeGemFile(filepath.Join(dir, n), files); err != nil {
+		if err = write(filepath.Join(dir, n), files); err != nil {
 			return err
 		}
 	}

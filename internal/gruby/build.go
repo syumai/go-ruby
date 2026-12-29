@@ -77,6 +77,9 @@ func sourceDir(ctx context.Context) (string, error) {
 }
 
 func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writer) int {
+	return buildFS(ctx, nil, server, args, out, diag)
+}
+func buildFS(ctx context.Context, tree fs.FS, server bool, args []string, out, diag io.Writer) int {
 	f := flag.NewFlagSet("gruby build", flag.ContinueOnError)
 	f.SetOutput(diag)
 	extensions := extensionFlags(f)
@@ -87,7 +90,7 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		for _, name := range rackLimits {
 			f.Func(name, "default Rack worker setting", func(value string) error {
 				n, err := strconv.Atoi(value)
-				if err != nil || n < 0 || name == "workers" && n == 0 || name == "max-memory" && n > 256<<20 {
+				if err != nil || n < 0 || name == "workers" && n == 0 || name == "max-memory" && n > 256<<20 || (name == "prewarm" || name == "stream") && n > 1 || name == "shutdown-timeout" && n > 86400 {
 					return fmt.Errorf("invalid %s", name)
 				}
 				defaults = append(defaults, "-"+name, value)
@@ -104,7 +107,7 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		}
 		return 2
 	}
-	if *root == "" && !server && f.NArg() == 1 {
+	if tree == nil && *root == "" && !server && f.NArg() == 1 {
 		if !hasOutput(f) {
 			*output = strings.TrimSuffix(filepath.Base(f.Arg(0)), ".rb")
 		}
@@ -114,7 +117,7 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		}
 		return project(ctx, "build", f.Args(), *output, nil, out, diag, *extensions...)
 	}
-	if (*root == "" && !server) || f.NArg() > 1 {
+	if (tree == nil && *root == "" && !server) || f.NArg() > 1 {
 		f.Usage()
 		return 2
 	}
@@ -131,12 +134,11 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		if file == "" {
 			file = "config.ru"
 		}
-		dir, err := rackProject(ctx, file, diag)
+		dir, err := rackProject(ctx, file)
 		if err != nil {
 			return fail(err)
 		}
-		defer os.RemoveAll(dir)
-		*root, entry = dir, filepath.Base(file)
+		tree, entry = dir, filepath.Base(file)
 		for _, path := range projectPaths {
 			defaults = append(defaults, "-I", path)
 		}
@@ -148,12 +150,20 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 	if err != nil {
 		return fail(err)
 	}
-	src, err := filepath.Abs(*root)
-	if err != nil {
-		return fail(err)
-	}
-	if rel, err := filepath.Rel(src, dst); err == nil && filepath.IsLocal(rel) {
-		return fail(errors.New("output must be outside -root"))
+	if tree == nil {
+		src, err := filepath.Abs(*root)
+		if err != nil {
+			return fail(err)
+		}
+		if rel, err := filepath.Rel(src, dst); err == nil && filepath.IsLocal(rel) {
+			return fail(errors.New("output must be outside -root"))
+		}
+		r, err := os.OpenRoot(src)
+		if err != nil {
+			return fail(err)
+		}
+		defer r.Close()
+		tree = r.FS()
 	}
 	dir, err := sourceDir(ctx)
 	if err != nil {
@@ -176,7 +186,7 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 		}
 		dir = staged
 	}
-	if err := packApp(src, entry, filepath.Join(work, "app.zip")); err != nil {
+	if err := packFS(tree, entry, filepath.Join(work, "app.zip")); err != nil {
 		return fail(err)
 	}
 	main := strings.NewReplacer("APP_ENTRY", strconv.Quote("/"+entry), "APP_SERVER", strconv.FormatBool(server), "APP_DEFAULTS", fmt.Sprintf("%#v", defaults)).Replace(programSource)
@@ -243,14 +253,17 @@ func packApp(src, entry, name string) error {
 		return err
 	}
 	defer root.Close()
-	st, err := fs.Stat(root.FS(), entry)
+	return packFS(root.FS(), entry, name)
+}
+func packFS(tree fs.FS, entry, name string) error {
+	st, err := fs.Stat(tree, entry)
 	if err != nil {
 		return err
 	}
 	if !st.Mode().IsRegular() {
 		return fmt.Errorf("invalid entry %q", entry)
 	}
-	files := applicationFS{root.FS()}
+	files := applicationFS{tree}
 	file, err := os.Create(name)
 	if err != nil {
 		return err

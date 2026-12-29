@@ -14,6 +14,13 @@ type Options struct {
 	Workers int
 	// MaxRequests retires a worker after this many calls. Zero keeps it warm.
 	MaxRequests int
+	// Prewarm starts the replacement immediately after retirement.
+	Prewarm bool
+	// Stream sends response chunks synchronously while holding the worker.
+	Stream bool
+	// MaxInflight limits requests including reads, queueing and response writes.
+	// Excess requests receive HTTP 503. Zero disables admission control.
+	MaxInflight int
 }
 
 type worker struct {
@@ -29,6 +36,10 @@ type Handler struct {
 	closeErr  error
 	start     func(context.Context) (*ruby.Session, error)
 	limit     int
+	stream    bool
+	slots     chan struct{}
+	warm      context.Context
+	stop      context.CancelFunc
 }
 
 // New preserves a single application's state between calls.
@@ -39,14 +50,17 @@ func New(ctx context.Context, cfg ruby.Config, entry string) (*Handler, error) {
 // NewPool boots every worker before returning. Keep cfg.FS and other inputs
 // available until Close. Replacements use the same configuration.
 func NewPool(ctx context.Context, cfg ruby.Config, entry string, opts Options) (*Handler, error) {
-	if opts.Workers < 1 || opts.MaxRequests < 0 {
-		return nil, fmt.Errorf("Rack requires workers >= 1 and max-requests >= 0")
+	if opts.Workers < 1 || opts.MaxRequests < 0 || opts.MaxInflight < 0 {
+		return nil, fmt.Errorf("Rack requires workers >= 1 and nonnegative request limits")
 	}
 	if opts.Workers > 1 && cfg.Stdin != nil {
 		return nil, errors.New("Rack workers cannot share stdin")
 	}
-	h := &Handler{idle: make(chan worker, opts.Workers), done: make(chan struct{}), limit: opts.MaxRequests,
+	h := &Handler{stream: opts.Stream, idle: make(chan worker, opts.Workers), done: make(chan struct{}), limit: opts.MaxRequests,
 		start: func(ctx context.Context) (*ruby.Session, error) { return boot(ctx, cfg, entry) }}
+	if opts.MaxInflight > 0 {
+		h.slots = make(chan struct{}, opts.MaxInflight)
+	}
 	for i := 0; i < opts.Workers; i++ {
 		s, err := h.start(ctx)
 		if err != nil {
@@ -57,6 +71,9 @@ func NewPool(ctx context.Context, cfg ruby.Config, entry string, opts Options) (
 			return nil, fmt.Errorf("Rack worker %d: %w", i+1, err)
 		}
 		h.idle <- worker{session: s}
+	}
+	if opts.Prewarm {
+		h.warm, h.stop = context.WithCancel(context.Background())
 	}
 	return h, nil
 }
@@ -70,7 +87,14 @@ func (h *Handler) eval(ctx context.Context, code string) (ruby.Result, error) {
 		return ruby.Result{}, ruby.ErrClosed
 	case w = <-h.idle:
 	}
-	defer func() { h.idle <- w }()
+	defer func() {
+		if w.session == nil && h.warm != nil && h.warm.Err() == nil {
+			// Keep the slot checked out until boot finishes so Close drains it too.
+			go func() { s, _ := h.start(h.warm); h.idle <- worker{session: s} }()
+			return
+		}
+		h.idle <- w
+	}()
 	select {
 	case <-h.done:
 		return ruby.Result{}, ruby.ErrClosed
@@ -99,6 +123,9 @@ func (h *Handler) eval(ctx context.Context, code string) (ruby.Result, error) {
 func (h *Handler) Close(ctx context.Context) error {
 	h.closeOnce.Do(func() {
 		close(h.done)
+		if h.stop != nil {
+			h.stop()
+		}
 		for range cap(h.idle) {
 			w := <-h.idle
 			if w.session != nil {
