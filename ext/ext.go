@@ -32,7 +32,9 @@ type instance struct {
 // Set owns the modules for a single reactor.
 type Set map[string]instance
 
-var method = regexp.MustCompile(`^(\+?[A-Z][A-Za-z0-9_]*(?:::\+?[A-Z][A-Za-z0-9_]*)*)([.#@])([A-Za-z_][A-Za-z0-9_]*[!?]?)/([0-4])$`)
+var method = regexp.MustCompile(`^(\+?[A-Z][A-Za-z0-9_]*(?:::\+?[A-Z][A-Za-z0-9_]*)*)([.#@])([A-Za-z_][A-Za-z0-9_]*[!?]?)/([0-4*])$`)
+
+var subclass = regexp.MustCompile(`^!([A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*)<([A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*)$`)
 
 func trap(err *error) {
 	if r := recover(); r != nil {
@@ -64,11 +66,36 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 			return nil, fmt.Errorf("%s: invalid method table", name)
 		}
 		entries := strings.Split(string(buf[:n-1]), "\x00")
-		if len(entries) > 128 {
+		invoke := "call"
+		var classes strings.Builder
+		if entries[len(entries)-1] == "!2" {
+			invoke = "invoke"
+			entries = entries[:len(entries)-1]
+			for i, e := range entries {
+				if !strings.HasPrefix(e, "!") {
+					continue
+				}
+				for _, decl := range entries[i:] {
+					m := subclass.FindStringSubmatch(strings.ReplaceAll(decl, "+", ""))
+					if m == nil {
+						return nil, fmt.Errorf("invalid extension class %q", decl)
+					}
+					owner, _, _ := strings.Cut(m[1], "::")
+					if !strings.Contains(m[1], "::") {
+						return nil, fmt.Errorf("invalid extension class %q", decl)
+					}
+					fmt.Fprintf(&classes, "module %s; end unless defined?(%s)\nclass %s < %s; end\n", owner, owner, m[1], m[2])
+				}
+				entries = entries[:i]
+				break
+			}
+		}
+		if len(entries) == 0 || len(entries) > 128 {
 			return nil, fmt.Errorf("%s: too many methods", name)
 		}
 		var b strings.Builder
 		b.WriteString("require 'gruby_extension'\n")
+		b.WriteString(classes.String())
 		for i, e := range entries {
 			match := method.FindStringSubmatch(e)
 			key, _, _ := strings.Cut(strings.Replace(e, "#", ".", 1), "/")
@@ -76,7 +103,10 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 				return nil, fmt.Errorf("%s: invalid or duplicate method %q", name, e)
 			}
 			seen[key] = true
-			args := strings.Join([]string{"a", "b", "c", "d"}[:match[4][0]-'0'], ",")
+			args := "*args"
+			if match[4] != "*" {
+				args = strings.Join([]string{"a", "b", "c", "d"}[:match[4][0]-'0'], ",")
+			}
 			receiver := "self."
 			if match[2] != "." {
 				receiver = ""
@@ -91,14 +121,14 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 			}
 			fmt.Fprintf(&b, "def %s%s(%s)\n", receiver, match[3], args)
 			if match[2] == "@" {
-				args = strings.TrimSuffix("self,"+args, ",")
+				args = strings.TrimSuffix("::GrubyExtension.receiver(self),"+args, ",")
 			}
 			// ERB converts in Ruby before passing ASCII-compatible bytes into C.
 			html := match[1] == "+ERB::Escape" && match[3] == "html_escape" && args == "a"
 			if html {
 				b.WriteString(" a = a.to_s unless ::String === a\n return ::CGI.escapeHTML(a) unless a.encoding.ascii_compatible?\n result = ")
 			}
-			fmt.Fprintf(&b, " ::GrubyExtension.call(%q,%d,[%s])\n", name, i, args)
+			fmt.Fprintf(&b, " ::GrubyExtension.%s(%q,%d,[%s])\n", invoke, name, i, args)
 			if html {
 				b.WriteString(" result.equal?(a) ? a : result.force_encoding(a.encoding)\n")
 			}

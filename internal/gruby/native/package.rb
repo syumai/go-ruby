@@ -14,7 +14,7 @@ CFG = RbConfig::CONFIG
 SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
-SDK_GEMS = %w[bcrypt erb websocket-driver fast_blank]
+SDK_GEMS = DEFAULTS.keys
 KNOWN = %w[
   bcrypt bigdecimal bootsnap date debug erb json msgpack prism puma racc rbs
   sqlite3 stringio strscan websocket-driver nokogiri pg mysql2 nio4r openssl

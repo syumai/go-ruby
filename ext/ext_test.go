@@ -66,7 +66,7 @@ func TestNestedOwnersAndInstanceMethods(t *testing.T) {
 	}
 	defer s.Close()
 	body := string(files["nested.rb"])
-	for _, part := range []string{"module BCrypt\nclass Engine\ndef self.salt(a,b)", "class String\ndef blank?()", `call("nested",1,[self])`} {
+	for _, part := range []string{"module BCrypt\nclass Engine\ndef self.salt(a,b)", "class String\ndef blank?()", `call("nested",1,[::GrubyExtension.receiver(self)])`} {
 		if !strings.Contains(body, part) {
 			t.Fatalf("missing %q in %s", part, body)
 		}
@@ -77,5 +77,30 @@ func TestNestedOwnersAndInstanceMethods(t *testing.T) {
 		if _, err := invalid.Open(); err == nil {
 			t.Fatal(bad)
 		}
+	}
+}
+
+func TestVersionedTable(t *testing.T) {
+	m := &fake{table: "Foo.dist/*\x00!Foo::+Error<+RuntimeError\x00!2\x00"}
+	Register("versioned", func() Module { return m })
+	defer delete(factories, "versioned")
+	var s Set
+	files, err := s.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(files["versioned.rb"])
+	for _, want := range []string{"def self.dist(*args)", "class Foo::Error < RuntimeError", `::GrubyExtension.invoke("versioned",0,[*args])`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in %s", want, body)
+		}
+	}
+	s.Close()
+	for _, table := range []string{"!2\x00", "Foo.dist/*\x00!3\x00", "Foo.dist/*\x00!Foo::Error<Error;exit\x00!2\x00", strings.Repeat("Foo.dist/*\x00", 129) + "!2\x00"} {
+		m.table = table
+		if _, err := s.Open(); err == nil {
+			t.Errorf("accepted invalid table %q", table)
+		}
+		s.Close()
 	}
 }

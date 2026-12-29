@@ -131,11 +131,19 @@ func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]stri
 				return nil, err
 			}
 			modules = append(modules, tmp)
+			// A foo.rb loader may itself require foo.so. Register the native
+			// feature before evaluating the original loader, without hooking Kernel.
+			body := fmt.Sprintf("require %q\n", f.Entry)
+			if _, err := os.Stat(filepath.Join(target, f.Feature+".rb")); err == nil {
+				body += fmt.Sprintf("$LOADED_FEATURES << %q\nrequire_relative %q\n", f.Feature+".so", strings.Repeat("../", 1+strings.Count(f.Feature, "/"))+id+"/lib/"+f.Feature+".rb")
+			} else if !os.IsNotExist(err) {
+				return nil, err
+			}
 			wrapper := filepath.Join(dir, "internal/compat/gruby_gems/features", f.Feature+".rb")
 			if err := os.MkdirAll(filepath.Dir(wrapper), 0700); err != nil {
 				return nil, err
 			}
-			if err := os.WriteFile(wrapper, []byte(fmt.Sprintf("require %q\n", f.Entry)), 0600); err != nil {
+			if err := os.WriteFile(wrapper, []byte(body), 0600); err != nil {
 				return nil, err
 			}
 		}

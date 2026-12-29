@@ -25,9 +25,15 @@ Run both applications.
 ```
 
 From the repository root, `sh scripts/test-gem-extensions.sh` checks
-bcrypt, erb, fast_blank and websocket-driver after `make gruby`. It removes
+all ten [pinned SDK gems](sdk/Gemfile.lock) after `make gruby`. It removes
 Ruby from the test process's PATH. The app build also uses a nonexistent
 GRUBY_RUBY to catch any dependency on a build interpreter.
+
+The script uses Python 3 to [extract selected upstream tests](upstream/extract.py)
+from checksum-verified gem archives. In each mode it runs 75 Test::Unit
+cases from fast-stemmer, levenshtein and rdiscount and 16 Minitest cases
+from murmurhash3. RDiscount marks its oversized input case as omitted
+when the guest cannot allocate a string larger than 2 GiB.
 
 ## Wasm extensions
 

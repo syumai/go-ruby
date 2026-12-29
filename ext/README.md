@@ -55,8 +55,9 @@ gruby build -ext gems.grubyext -o app main.rb
 ./app licenses -strict
 ```
 
-The native lockfile selection covers bcrypt, erb, fast_blank and
-websocket-driver. Other entries are not packaged. Check the selected
+The native lockfile selection covers bcrypt, erb, escape_utils,
+fast-stemmer, fast_blank, jaro_winkler, levenshtein, murmurhash3,
+rdiscount and websocket-driver. Other entries are not packaged. Check the selected
 versions in gruby-extension.json. Use gems.txt for Ruby dependencies.
 Supply checksums, pass `-pins extensions.lock` or request `-resolve`.
 Explicit `name@version` inputs use RubyGems digests or [bundled pins](../internal/gruby/native/defaults.lock).
@@ -93,13 +94,22 @@ CRuby extensions.
 
 ## API and distribution
 
-The header supports nested modules and classes, singleton methods,
-module functions and instance methods on supported primitive receivers
-with fixed arity 0–4. Values are strings, signed 64-bit integers,
-booleans and nil. Never retain argument pointers. Strings are bytes.
-The SDK's Unicode codepoint helpers expect UTF-8. The wire format allows
-64 KiB each for encoded input and output, and up to 128 methods per package.
-See [demo.c](../examples/ext/demo.c). GC hooks, arbitrary rb_funcall
+The SDK registers nested modules and classes, singleton methods, module
+functions and instance methods. Methods can take 0–4 fixed arguments or
+use CRuby's `-1` convention with up to 64 arguments. The supported subset
+of `rb_scan_args` handles required and optional arguments and a trailing
+keyword hash.
+
+Calls copy strings, signed or unsigned 64-bit integers, doubles, booleans,
+nil and arrays. Hash inputs use string keys. Repeated references within an
+input preserve identity. Object receivers expose snapshots of instance
+variables for simple attribute reads. Changes do not propagate back to
+Ruby. Never retain argument pointers. Strings travel as UTF-8 or bytes.
+
+Allow up to 64 KiB each for encoded input and output, 16 levels of nesting,
+4,096 array and hash slots across a call and 128 methods per module.
+The SDK also uses fixed storage for intermediate values and strings.
+See [demo.c](../examples/ext/demo.c). GC hooks, arbitrary `rb_funcall`
 callbacks and native TypedData objects are outside the SDK.
 
 The package copies the source directory's `LICENSE`. Include all required

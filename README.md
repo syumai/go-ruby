@@ -204,8 +204,9 @@ gruby build -ext gems.grubyext -o linked main.rb
 GRUBYNATIVE=load gruby build -ext gems.grubyext -o shared main.rb
 ```
 
-`gruby ext build -lock Gemfile.lock -o gems.grubyext` selects the tested
-SDK gems bcrypt, erb, fast_blank and websocket-driver. For gems that need
+`gruby ext build -lock Gemfile.lock -o gems.grubyext` selects the
+[ten tested SDK gems](compat/gemext/sdk/Gemfile.lock), including bcrypt, erb,
+jaro_winkler and rdiscount. For gems that need
 the full CRuby C API, see the [Wasm prelink workflow](ext#wasm-prelink).
 Both native modes grant the extension host privileges.
 See the [SDK guide](ext), [runtime boundaries](docs/runtime.md#extension-isolation)
