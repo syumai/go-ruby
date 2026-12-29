@@ -389,7 +389,7 @@ func runExtended(ctx context.Context, server bool, args []string, in *os.File, o
 	paths := extensionFlags(f)
 	var runtimeArgs []string
 	if server {
-		for _, name := range []string{"addr", "data-dir", "env", "I", "db"} {
+		for _, name := range append([]string{"addr", "data-dir", "env", "I", "db"}, rackLimits...) {
 			f.Func(name, "Rack option", func(v string) error { runtimeArgs = append(runtimeArgs, "-"+name, v); return nil })
 		}
 	}

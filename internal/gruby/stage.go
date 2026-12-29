@@ -14,7 +14,7 @@ func copyRuntime(src, dst string) error {
 				return err
 			}
 			if d.IsDir() {
-				if name == "internal/gruby" || (root == "." && name != ".") {
+				if name == "internal/gruby" || name == "internal/mod" || (root == "." && name != ".") {
 					return fs.SkipDir
 				}
 				return nil

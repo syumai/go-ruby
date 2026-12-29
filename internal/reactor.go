@@ -56,11 +56,17 @@ func (r *Reactor) call(ctx context.Context, fn func() (string, error)) (result s
 	return fn()
 }
 
-func (r *Reactor) Open(ctx context.Context, cfg Config) error {
+func (r *Reactor) Open(ctx context.Context, cfg Config, maxBytes uint64) error {
 	cfg.FS = r.files
 	r.wasi = base.NewWASI(cfg)
 	r.m = &Module{g: wasm2go.NewWithWASI(r.wasi)}
-	wasm2go.SetMaxMemory(r.m.g, 256<<20)
+	if maxBytes == 0 {
+		maxBytes = 256 << 20
+	}
+	if maxBytes > 256<<20 || maxBytes < uint64(len(wasm2go.Memory(r.m.g))) {
+		return fmt.Errorf("linear memory limit %d outside reactor range %d..%d", maxBytes, len(wasm2go.Memory(r.m.g)), 256<<20)
+	}
+	wasm2go.SetMaxMemory(r.m.g, maxBytes)
 	_, err := r.call(ctx, func() (string, error) {
 		wasm2go.Initialize(r.m.g)
 		wasm2go.WasmInit(r.m.g)

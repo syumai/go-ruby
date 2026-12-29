@@ -139,3 +139,15 @@ end
 		t.Fatal(r, err)
 	}
 }
+
+func TestMemoryLimit(t *testing.T) {
+	for _, n := range []uint64{1, (256 << 20) + 1} {
+		if _, err := ruby.NewSession(t.Context(), ruby.Config{MaxMemoryBytes: n}); err == nil || !strings.Contains(err.Error(), "linear memory limit") {
+			t.Fatal(n, err)
+		}
+	}
+	r, err := ruby.Run(t.Context(), "puts 42", ruby.Config{MaxMemoryBytes: 64 << 20})
+	if err != nil || r.Stdout != "42\n" {
+		t.Fatal(r, err)
+	}
+}

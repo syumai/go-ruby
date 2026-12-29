@@ -5,78 +5,40 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
-	"time"
 
 	ruby "github.com/syumai/go-ruby"
+	"github.com/syumai/go-ruby/internal/mod"
 )
 
-var pinLine = regexp.MustCompile(`^([A-Za-z0-9_][A-Za-z0-9_.-]*) +([0-9][A-Za-z0-9_.-]*) +([a-f0-9]{64})$`)
-var lockLine = regexp.MustCompile(`^  ([A-Za-z0-9_][A-Za-z0-9_.-]*) \(([0-9][A-Za-z0-9_.-]*)\) sha256=([a-f0-9]{64})$`)
-
-type gemPin struct{ key, digest string }
-
-func gemPins(data, platform, skip, bundler string) ([]gemPin, bool, error) {
-	locked := strings.Contains(data, "\nCHECKSUMS\n")
-	if locked {
-		_, data, _ = strings.Cut(data, "\nCHECKSUMS\n")
-		section, _, _ := strings.Cut(data, "\n\n")
-		_, version, ok := strings.Cut(data, "BUNDLED WITH\n")
-		if !ok || !pinLine.MatchString("bundler "+strings.TrimSpace(version)+" "+bundler) {
-			return nil, true, errors.New("need BUNDLED WITH and -bundler-sha256 for a checksummed lockfile")
-		}
-		data = section + "\n  bundler (" + strings.TrimSpace(version) + ") sha256=" + bundler
-	}
-	ignored := map[string]bool{}
-	for _, s := range strings.Split(skip, ",") {
-		ignored[s] = true
-	}
-	var pins []gemPin
-	seen := map[string]bool{}
-	for _, line := range strings.Split(data, "\n") {
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		m := pinLine.FindStringSubmatch(line)
-		if locked {
-			m = lockLine.FindStringSubmatch(line)
-		}
-		if m == nil {
-			return nil, locked, fmt.Errorf("invalid or missing checksum for %q", line)
-		}
-		name, v := m[1], m[2]
-		if ignored[name] || locked && strings.Contains(v, "-") && !strings.HasSuffix(v, "-"+platform) {
-			continue
-		}
-		key := name + "-" + v
-		if seen[key] {
-			return nil, locked, fmt.Errorf("duplicate gem %s", key)
-		}
-		seen[key] = true
-		pins = append(pins, gemPin{key, m[3]})
-	}
-	if len(pins) == 0 {
-		return nil, locked, errors.New("no pinned gems")
-	}
-	return pins, locked, nil
+func installGems(ctx context.Context, args []string, out, diag io.Writer) int {
+	return gemCommand(ctx, args, out, diag, false)
 }
 
-func installGems(ctx context.Context, args []string, out, diag io.Writer) int {
-	f := flag.NewFlagSet("gruby gem install", flag.ContinueOnError)
+func download(ctx context.Context, args []string, out, diag io.Writer) int {
+	return gemCommand(ctx, args, out, diag, true)
+}
+
+func gemCommand(ctx context.Context, args []string, out, diag io.Writer, downloadOnly bool) int {
+	command := "gruby gem install"
+	if downloadOnly {
+		command = "gruby mod download"
+	}
+	f := flag.NewFlagSet(command, flag.ContinueOnError)
 	f.SetOutput(diag)
-	dir := f.String("dir", "vendor", "new installation directory")
+	dir := "vendor"
+	if !downloadOnly {
+		f.StringVar(&dir, "dir", "vendor", "new installation directory")
+	}
 	cache := f.String("cache", os.Getenv("GRUBY_GEM_CACHE"), "verified .gem download cache")
 	offline := f.Bool("offline", os.Getenv("GRUBY_OFFLINE") == "1", "only use cached downloads")
 	platform := f.String("platform", "ruby", "additional lockfile platform for Ruby files")
@@ -88,7 +50,10 @@ func installGems(ctx context.Context, args []string, out, diag io.Writer) int {
 		}
 		return 2
 	}
-	if f.NArg() != 1 {
+	file := f.Arg(0)
+	if downloadOnly && f.NArg() == 0 {
+		file = "gems.txt"
+	} else if f.NArg() != 1 {
 		f.Usage()
 		return 2
 	}
@@ -100,19 +65,23 @@ func installGems(ctx context.Context, args []string, out, diag io.Writer) int {
 		}
 		*cache = filepath.Join(home, "gruby", "gems")
 	}
-	data, err := os.ReadFile(f.Arg(0))
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return fail(err)
 	}
-	pins, locked, err := gemPins(strings.ReplaceAll(string(data), "\r\n", "\n"), *platform, *skip, *bundler)
+	pins, locked, err := mod.Parse(strings.ReplaceAll(string(data), "\r\n", "\n"), *platform, *skip, *bundler)
 	if err != nil {
 		return fail(err)
 	}
-	parent := filepath.Dir(*dir)
+	if downloadOnly {
+		if err = mod.Fetch(ctx, pins, *cache, *offline, nil); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(out, "Verified and cached", file)
+		return 0
+	}
+	parent := filepath.Dir(dir)
 	if err = os.MkdirAll(parent, 0755); err != nil {
-		return fail(err)
-	}
-	if err = os.MkdirAll(*cache, 0755); err != nil {
 		return fail(err)
 	}
 	tmp, err := os.MkdirTemp(parent, ".install-*")
@@ -124,97 +93,19 @@ func installGems(ctx context.Context, args []string, out, diag io.Writer) int {
 	if locked {
 		dest = filepath.Join(tmp, "gems")
 	}
-	client := &http.Client{Timeout: 90 * time.Second}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var group sync.WaitGroup
-	sem := make(chan struct{}, 6)
-	var once sync.Once
-	var failure error
-	for _, pin := range pins {
-		if ctx.Err() != nil {
-			break
-		}
-		sem <- struct{}{}
-		group.Go(func() {
-			defer func() { <-sem }()
-			data, e := fetchGem(ctx, client, pin, *cache, *offline)
-			if e == nil {
-				e = unpackGem(data, dest, pin.key, locked)
-			}
-			if e != nil {
-				once.Do(func() { failure = fmt.Errorf("%s: %w", pin.key, e); cancel() })
-			}
-		})
-	}
-	group.Wait()
-	if failure != nil {
-		return fail(failure)
-	}
-	if ctx.Err() != nil {
-		return fail(ctx.Err())
+	if err = mod.Fetch(ctx, pins, *cache, *offline, func(key string, data []byte) error { return unpackGem(data, dest, key, locked) }); err != nil {
+		return fail(err)
 	}
 	if locked {
 		if err = writeSpecs(ctx, tmp, pins); err != nil {
 			return fail(err)
 		}
 	}
-	if err = os.Rename(tmp, *dir); err != nil {
+	if err = os.Rename(tmp, dir); err != nil {
 		return fail(err)
 	}
-	fmt.Fprintf(out, "Installed %d verified gems in %s\n", len(pins), *dir)
+	fmt.Fprintf(out, "Installed %d verified gems in %s\n", len(pins), dir)
 	return 0
-}
-
-func fetchGem(ctx context.Context, client *http.Client, pin gemPin, cache string, offline bool) ([]byte, error) {
-	file := pin.key + ".gem"
-	dst := filepath.Join(cache, file)
-	data, err := os.ReadFile(dst)
-	download := errors.Is(err, os.ErrNotExist)
-	if download {
-		if offline {
-			return nil, fmt.Errorf("offline cache miss: %s", file)
-		}
-		req, err := http.NewRequestWithContext(ctx, "GET", "https://rubygems.org/downloads/"+file, nil)
-		if err != nil {
-			return nil, err
-		}
-		res, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer res.Body.Close()
-		if res.StatusCode != 200 {
-			return nil, errors.New(res.Status)
-		}
-		data, err = io.ReadAll(io.LimitReader(res.Body, 128<<20))
-		if err != nil {
-			return nil, err
-		}
-	} else if err != nil {
-		return nil, err
-	}
-	if fmt.Sprintf("%x", sha256.Sum256(data)) != pin.digest {
-		return nil, fmt.Errorf("SHA-256 mismatch for %s", dst)
-	}
-	if download {
-		temp, err := os.CreateTemp(cache, ".gem-*")
-		if err != nil {
-			return nil, err
-		}
-		defer os.Remove(temp.Name())
-		_, err = temp.Write(data)
-		if e := temp.Close(); err == nil {
-			err = e
-		}
-		if err != nil {
-			return nil, err
-		}
-		if err = os.Rename(temp.Name(), dst); err != nil {
-			return nil, err
-		}
-	}
-	return data, nil
 }
 
 var notice = regexp.MustCompile(`(?i)^(mit-license|license|licence|notice|copyright|copying|legal|bsdl|ofl)([.-][a-z0-9.-]+)?$`)
@@ -310,7 +201,7 @@ func writeGemFile(name string, src io.Reader) error {
 	return errors.Join(err, dst.Close())
 }
 
-func writeSpecs(ctx context.Context, tmp string, pins []gemPin) error {
+func writeSpecs(ctx context.Context, tmp string, pins []mod.Pin) error {
 	meta := filepath.Join(tmp, "metadata")
 	r, err := ruby.Run(ctx, `
  require "rubygems"
@@ -333,11 +224,11 @@ func writeSpecs(ctx context.Context, tmp string, pins []gemPin) error {
 		return err
 	}
 	for _, pin := range pins {
-		spec := specs[pin.key]
+		spec := specs[pin.Key]
 		if spec == "" {
-			return fmt.Errorf("missing gemspec %s", pin.key)
+			return fmt.Errorf("missing gemspec %s", pin.Key)
 		}
-		if err = writeGemFile(filepath.Join(tmp, "specifications", pin.key+".gemspec"), strings.NewReader(spec)); err != nil {
+		if err = writeGemFile(filepath.Join(tmp, "specifications", pin.Key+".gemspec"), strings.NewReader(spec)); err != nil {
 			return err
 		}
 	}

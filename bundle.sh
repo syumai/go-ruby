@@ -28,7 +28,7 @@ done
 cp -R ext rack cmd scripts "$dst/"
 # Remove obsolete fallback sources when refreshing an existing SDK build.
 rm -f "$dst/internal/password.go" "$dst/internal/compat/bcrypt.rb"
-cp -R internal/gruby internal/compat internal/*.go "$dst/internal/"
+cp -R internal/gruby internal/mod internal/compat internal/*.go "$dst/internal/"
 cd "$dst"
 LOCAL_RUNTIME=1 make sync RUBY_WASM="$sdk"
 make gruby

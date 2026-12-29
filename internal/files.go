@@ -18,7 +18,9 @@ var archive []byte
 //go:embed compat
 var compat embed.FS
 
-var library = sync.OnceValues(func() (map[string][]byte, error) {
+var library = sync.OnceValues(loadLibrary)
+
+func loadLibrary() (map[string][]byte, error) {
 	z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
 		return nil, err
@@ -58,7 +60,7 @@ var library = sync.OnceValues(func() (map[string][]byte, error) {
 		return nil, err
 	}
 	return libs, nil
-})
+}
 
 func (r *Reactor) Mount(source fs.FS) error {
 	libs, err := library()

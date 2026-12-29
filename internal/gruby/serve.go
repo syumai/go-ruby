@@ -21,6 +21,20 @@ import (
 	"github.com/syumai/go-ruby/rack"
 )
 
+// Shared by the CLI and generated servers. Explicit flags follow defaults.
+var rackLimits = []string{"workers", "max-requests", "max-memory"}
+
+func rackEnv() []string {
+	var args []string
+	for _, key := range rackLimits {
+		name := "GRUBY_" + strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
+		if v := os.Getenv(name); v != "" {
+			args = append(args, "-"+key, v)
+		}
+	}
+	return args
+}
+
 var projectPaths = []string{"/lib", "/vendor/*/lib", "/vendor/concurrent-ruby-*/lib/concurrent-ruby"}
 
 func serve(ctx context.Context, args []string, out, diagnostics io.Writer) int {
@@ -34,9 +48,12 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 	if embedded == nil {
 		f.StringVar(&root, "root", "", "directory to copy into the guest")
 	}
+	workers := f.Int("workers", 1, "independent Rack interpreters")
+	maxRequests := f.Int("max-requests", 0, "calls per interpreter before recycling (0 keeps workers warm)")
 	addr := f.String("addr", "127.0.0.1:9292", "HTTP listen address")
 	data := f.String("data-dir", "", "writable host directory mounted at /data")
 	var cfg ruby.Config
+	f.Uint64Var(&cfg.MaxMemoryBytes, "max-memory", 0, "linear memory limit per worker in bytes (0 uses reactor ceiling)")
 	var paths []string
 	f.Func("I", "guest load path or directory glob (repeatable)", func(s string) error { paths = append(paths, s); return nil })
 	f.Func("env", "guest NAME=value or host variable NAME (repeatable)", func(s string) error {
@@ -80,13 +97,16 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 		return nil
 	})
 	f.Usage = func() { fmt.Fprintln(diagnostics, "Usage: gruby serve [flags] [config.ru]"); f.PrintDefaults() }
+	if embedded == nil {
+		args = append(rackEnv(), args...)
+	}
 	if err := f.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
 		}
 		return 2
 	}
-	if f.NArg() > 1 {
+	if f.NArg() > 1 || *workers < 1 || *maxRequests < 0 {
 		f.Usage()
 		return 2
 	}
@@ -133,7 +153,7 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 			cfg.LoadPaths = append(cfg.LoadPaths, "/"+m)
 		}
 	}
-	h, err := rack.New(ctx, cfg, entry)
+	h, err := rack.NewPool(ctx, cfg, entry, rack.Options{Workers: *workers, MaxRequests: *maxRequests})
 	if err != nil {
 		return fail(err)
 	}

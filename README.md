@@ -73,7 +73,7 @@ checks cover bcrypt and nio4r. See [coverage and regression checks](compat/READM
   and database pools through [Config](config.go). Cancel an evaluation
   using a Go context.
 - **Rack on net/http**. Run a Rack application as a Go handler or build
-  a standalone server. Try [Rails with Hotwire](https://github.com/syumai/go-ruby-examples/tree/main/rails).
+  a standalone server with independent workers. Try [Rails with Hotwire](https://github.com/syumai/go-ruby-examples/tree/main/rails).
 - **Go-style tooling**. The [gruby command](cmd/gruby) runs scripts,
   downloads pinned gems and builds application and test binaries.
 - **C extensions**. Build [reusable extensions](ext) with the bundled SDK.
@@ -122,18 +122,26 @@ application, the Ruby sources of Rack 3 and its gems. Put their lib directories
 on Config.LoadPaths. The [examples](https://github.com/syumai/go-ruby-examples)
 include independent Rails, Rack, Roda and Sinatra applications and upstream tests.
 
-The handler serializes requests in one persistent VM and shares application
-state. Instantiate separate handlers for separate tenants. A canceled evaluation
-invalidates the VM and the caller must replace the handler. The adapter buffers
-request and response bodies (8 MiB and 16 MiB respectively), supports enumerable
-response bodies and repeated headers, and does not support hijacking, WebSockets
-or streaming. The response size check happens after enumeration.
+The default handler keeps one persistent VM. Use
+[rack.NewPool](rack/pool.go) or `gruby rack run -workers 2 config.ru` to
+boot independent interpreters. Each worker has separate Ruby state and
+runs application initialization. An interrupted evaluation retires the
+affected worker. Its next request boots a fresh VM. Use separate handlers
+for separate tenants.
 
+The adapter buffers requests up to 8 MiB and stops collecting response
+chunks before exceeding 16 MiB. It supports enumerable response bodies
+and repeated headers. Hijacking, WebSockets and streaming are unsupported.
+See [worker settings](docs/packaging.md#serve-a-rack-application).
 
 See the [runtime limits](docs/runtime.md) for filesystem, socket, native
 thread, database and extension support.
 
 ## The gruby command
+
+See the [architecture guide](docs/gruby/README.md) and
+[comparison with gperl](docs/gruby/work.md) in Japanese for execution
+paths, measurements and remaining work.
 
 The command layout and standalone build workflow follow
 [goccy/go-perl](https://github.com/goccy/go-perl) and its

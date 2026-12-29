@@ -32,7 +32,7 @@ func runApp(ctx context.Context, args []string) int {
 		return licensesFS(args[1:], os.Stdout, os.Stderr, app)
 	}
 	if APP_SERVER {
-		defaults := APP_DEFAULTS
+		defaults := append(APP_DEFAULTS, rackEnv()...)
 		if addr := os.Getenv("ADDR"); addr != "" {
 			defaults = append(defaults, "-addr", addr)
 		}

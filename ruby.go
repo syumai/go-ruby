@@ -43,7 +43,7 @@ func NewSession(ctx context.Context, cfg Config) (*Session, error) {
 			return nil, fmt.Errorf("mount /data: %w", err)
 		}
 	}
-	err := s.vm.Open(ctx, internal.Config{Stdin: cfg.Stdin, Stdout: &s.out, Stderr: &s.err, Env: cfg.Env})
+	err := s.vm.Open(ctx, internal.Config{Stdin: cfg.Stdin, Stdout: &s.out, Stderr: &s.err, Env: cfg.Env}, cfg.MaxMemoryBytes)
 	if err != nil {
 		s.vm.Release()
 		return nil, fmt.Errorf("%w: %s", err, s.err.String())

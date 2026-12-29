@@ -3,9 +3,6 @@ package gruby
 import (
 	"archive/tar"
 	"bytes"
-	"context"
-	"crypto/sha256"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,34 +28,6 @@ func TestBuildPortable(t *testing.T) {
 	cmd.Env = []string{"PATH="}
 	if data, err := cmd.CombinedOutput(); err != nil || string(data) != "portable\n" {
 		t.Fatal(err, string(data))
-	}
-}
-
-func TestPinSelection(t *testing.T) {
-	digest := strings.Repeat("a", 64)
-	data := fmt.Sprintf("GEM\n\nCHECKSUMS\n  a (1.0) sha256=%s\n  b (2.0) sha256=%s\n  c (3.0-arm64-darwin) sha256=%s\n\nBUNDLED WITH\n   4.0.9\n", digest, digest, digest)
-	pins, locked, err := gemPins(data, "arm64-darwin", "b", digest)
-	if err != nil || !locked || len(pins) != 3 || pins[1].key != "c-3.0-arm64-darwin" || pins[2].key != "bundler-4.0.9" {
-		t.Fatal(pins, err)
-	}
-	if _, _, err := gemPins("a 1.0", "", "", ""); err == nil {
-		t.Fatal("accepted unpinned version")
-	}
-}
-
-func TestOfflineVerification(t *testing.T) {
-	dir := t.TempDir()
-	pin := gemPin{"a-1", fmt.Sprintf("%x", sha256.Sum256([]byte("valid")))}
-	for _, value := range []string{"", "invalid", "valid"} {
-		if value != "" {
-			if err := os.WriteFile(filepath.Join(dir, "a-1.gem"), []byte(value), 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		_, err := fetchGem(context.Background(), nil, pin, dir, true)
-		if (err == nil) != (value == "valid") {
-			t.Fatal(value, err)
-		}
 	}
 }
 

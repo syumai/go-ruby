@@ -21,28 +21,6 @@ func hasOutput(f *flag.FlagSet) bool {
 	return set
 }
 
-func download(ctx context.Context, args []string, out, diag io.Writer) int {
-	if len(args) > 1 {
-		fmt.Fprintln(diag, "Usage: gruby mod download [gems.txt]")
-		return 2
-	}
-	pins := "gems.txt"
-	if len(args) == 1 {
-		pins = args[0]
-	}
-	tmp, err := os.MkdirTemp("", "gruby-download-*")
-	if err != nil {
-		fmt.Fprintln(diag, err)
-		return 1
-	}
-	defer os.RemoveAll(tmp)
-	status := installGems(ctx, []string{"-dir", filepath.Join(tmp, "vendor"), pins}, io.Discard, diag)
-	if status == 0 {
-		fmt.Fprintln(out, "Verified and cached", pins)
-	}
-	return status
-}
-
 func testProject(ctx context.Context, args []string, in *os.File, out, diag io.Writer) int {
 	f := flag.NewFlagSet("gruby test", flag.ContinueOnError)
 	f.SetOutput(diag)

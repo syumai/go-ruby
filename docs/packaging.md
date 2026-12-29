@@ -55,6 +55,21 @@ so the host shell leaves them intact. The default address is 127.0.0.1:9292.
 Use `-addr 127.0.0.1:0` to pick a free port. The first stdout line gives
 the bound address. Use Ctrl-C to stop.
 
+Set worker defaults at build time or pass them to `gruby rack run`,
+`gruby serve` or the resulting server. Command-line arguments take
+precedence over environment variables, then build defaults.
+
+| Flag | Environment | Default | Effect |
+| --- | --- | --- | --- |
+| `-workers` | `GRUBY_WORKERS` | 1 | Persistent VMs to boot before listening |
+| `-max-requests` | `GRUBY_MAX_REQUESTS` | 0 | Retire after this many calls per VM. Zero disables scheduled replacement |
+| `-max-memory` | `GRUBY_MAX_MEMORY` | 0 | Linear memory bytes per VM. Zero uses the 256 MiB reactor ceiling |
+
+Each worker reruns config.ru. Make startup safe to repeat, keep shared
+state outside Ruby and allow time for a cold start on the next request
+after retirement. The memory ceiling excludes host allocations.
+For Go callers, keep the source filesystem available for replacement VMs.
+
 Repeat `-env NAME=value` to set guest variables or `-env NAME` to copy a
 specific host variable when set. Use `-data-dir` for writable storage.
 For trusted code only, `-db pg=PG_DSN` and `-db mysql2=MYSQL_DSN` grant

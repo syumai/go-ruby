@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -28,6 +29,7 @@ func TestServe(t *testing.T) {
 		}
 	}
 	t.Setenv("NAME", "hello")
+	t.Setenv("GRUBY_WORKERS", "0")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	r, w := io.Pipe()
@@ -35,7 +37,7 @@ func TestServe(t *testing.T) {
 	var diag bytes.Buffer
 	done := make(chan int, 1)
 	go func() {
-		status := serve(ctx, []string{"-root", root, "-I", "/vendor/*/lib", "-env", "NAME", "-addr", "127.0.0.1:0", "/site/config.ru"}, w, &diag)
+		status := serve(ctx, []string{"-workers", "1", "-root", root, "-I", "/vendor/*/lib", "-env", "NAME", "-addr", "127.0.0.1:0", "/site/config.ru"}, w, &diag)
 		w.Close()
 		done <- status
 	}()
@@ -56,5 +58,22 @@ func TestServe(t *testing.T) {
 	cancel()
 	if code := <-done; code != 0 {
 		t.Fatal(code, diag.String())
+	}
+}
+
+func TestRackLimits(t *testing.T) {
+	t.Setenv("GRUBY_WORKERS", "3")
+	t.Setenv("GRUBY_MAX_MEMORY", "67108864")
+	t.Setenv("GRUBY_MAX_REQUESTS", "2")
+	if got := strings.Join(rackEnv(), " "); got != "-workers 3 -max-requests 2 -max-memory 67108864" {
+		t.Fatal(got)
+	}
+	for _, args := range [][]string{{"-workers", "0"}, {"-max-requests", "-1"}, {"-max-memory", "-2"}} {
+		if serve(t.Context(), args, io.Discard, io.Discard) != 2 {
+			t.Fatal(args)
+		}
+		if buildApp(t.Context(), true, args, io.Discard, io.Discard) != 2 {
+			t.Fatal(args)
+		}
 	}
 }

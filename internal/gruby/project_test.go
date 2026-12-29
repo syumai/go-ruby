@@ -2,6 +2,8 @@ package gruby
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,5 +65,28 @@ func TestCompiledTests(t *testing.T) {
 	data, err := cmd.CombinedOutput()
 	if err == nil || cmd.ProcessState.ExitCode() != 5 || strings.TrimSpace(string(data)) != "standalone" {
 		t.Fatal(err, string(data))
+	}
+}
+
+func TestDownloadOnly(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("GRUBY_OFFLINE", "1")
+	t.Setenv("GRUBY_GEM_CACHE", ".")
+	// The cache command verifies bytes, without opening or extracting a tar.
+	data := []byte("test archive")
+	for name, content := range map[string][]byte{"gems.txt": []byte(fmt.Sprintf("demo 1 %x\n", sha256.Sum256(data))), "demo-1.gem": data} {
+		if err := os.WriteFile(name, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var log bytes.Buffer
+	if download(t.Context(), nil, &log, &log) != 0 {
+		t.Fatal(log.String())
+	}
+	if err := os.WriteFile("demo-1.gem", []byte("tampered"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if download(t.Context(), nil, &log, &log) == 0 || !strings.Contains(log.String(), "SHA-256 mismatch") {
+		t.Fatal(log.String())
 	}
 }

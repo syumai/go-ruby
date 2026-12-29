@@ -84,6 +84,16 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 	output := f.String("o", "app", "output executable, outside the guest root")
 	var defaults []string
 	if server {
+		for _, name := range rackLimits {
+			f.Func(name, "default Rack worker setting", func(value string) error {
+				n, err := strconv.Atoi(value)
+				if err != nil || n < 0 || name == "workers" && n == 0 || name == "max-memory" && n > 256<<20 {
+					return fmt.Errorf("invalid %s", name)
+				}
+				defaults = append(defaults, "-"+name, value)
+				return nil
+			})
+		}
 		for _, name := range []string{"I", "env"} {
 			f.Func(name, "default gruby serve option (repeatable)", func(s string) error { defaults = append(defaults, "-"+name, s); return nil })
 		}

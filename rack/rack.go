@@ -20,10 +20,7 @@ import (
 //go:embed bridge.rb
 var bridge string
 
-// Handler shares one serialized VM across requests.
-type Handler struct{ s *ruby.Session }
-
-func New(ctx context.Context, cfg ruby.Config, entry string) (*Handler, error) {
+func boot(ctx context.Context, cfg ruby.Config, entry string) (*ruby.Session, error) {
 	s, err := ruby.NewSession(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -37,10 +34,8 @@ func New(ctx context.Context, cfg ruby.Config, entry string) (*Handler, error) {
 		}
 		return nil, err
 	}
-	return &Handler{s}, nil
+	return s, nil
 }
-
-func (h *Handler) Close(ctx context.Context) error { _, err := h.s.Close(ctx); return err }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 8<<20))
@@ -57,7 +52,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		host, port = name, p
 	}
 	ip, _, _ := net.SplitHostPort(req.RemoteAddr)
-	env := map[string]string{"REQUEST_METHOD": req.Method, "SCRIPT_NAME": "", "PATH_INFO": req.URL.EscapedPath(), "QUERY_STRING": req.URL.RawQuery, "SERVER_NAME": host, "SERVER_PORT": port, "SERVER_PROTOCOL": req.Proto, "REMOTE_ADDR": ip, "HTTP_HOST": req.Host, "rack.url_scheme": scheme, "body": base64.StdEncoding.EncodeToString(body)}
+	env := map[string]string{"REQUEST_METHOD": req.Method, "SCRIPT_NAME": "", "PATH_INFO": req.URL.EscapedPath(), "QUERY_STRING": req.URL.RawQuery, "SERVER_NAME": host, "SERVER_PORT": port, "SERVER_PROTOCOL": req.Proto, "REMOTE_ADDR": ip, "HTTP_HOST": req.Host, "rack.url_scheme": scheme}
 	for key, v := range req.Header {
 		k := strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
 		if k != "CONTENT_TYPE" && k != "CONTENT_LENGTH" {
@@ -69,22 +64,27 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		env["CONTENT_LENGTH"] = fmt.Sprint(len(body))
 	}
 	input, _ := json.Marshal(env)
-	r, err := h.s.Eval(req.Context(), "GoRack.call('"+base64.StdEncoding.EncodeToString(input)+"')")
+	r, err := h.eval(req.Context(), "GoRack.call('"+base64.StdEncoding.EncodeToString(input)+"','"+base64.StdEncoding.EncodeToString(body)+"')")
+	if errors.Is(err, ruby.ErrClosed) {
+		http.Error(w, "Rack server closed", http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil || r.Exception != "" || r.Exited {
 		http.Error(w, "Rack evaluation failed", 500)
 		return
 	}
-	var encoded string
+	// Ruby inspect quotes the ASCII frame. Neither base64 field can
+	// contain a quote, a backslash or the separator.
 	var res struct {
 		Status  int
 		Headers [][2]string
-		Body    []byte
 	}
-	if json.Unmarshal([]byte(r.Value), &encoded) != nil {
-		err = errors.New("invalid response")
-	}
-	raw, e := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || e != nil || json.Unmarshal(raw, &res) != nil || res.Status < 200 || res.Status > 599 {
+	encoded, left := strings.CutPrefix(r.Value, `"`)
+	encoded, right := strings.CutSuffix(encoded, `"`)
+	header, payload, split := strings.Cut(encoded, ":")
+	raw, headerErr := base64.StdEncoding.DecodeString(header)
+	data, bodyErr := base64.StdEncoding.DecodeString(payload)
+	if !left || !right || !split || headerErr != nil || bodyErr != nil || json.Unmarshal(raw, &res) != nil || res.Status < 200 || res.Status > 599 {
 		http.Error(w, "invalid Rack response", 502)
 		return
 	}
@@ -93,6 +93,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	w.WriteHeader(res.Status)
 	if req.Method != "HEAD" && res.Status != 204 && res.Status != 304 {
-		w.Write(res.Body)
+		w.Write(data)
 	}
 }

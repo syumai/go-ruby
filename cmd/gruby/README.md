@@ -14,12 +14,19 @@ available for building standalone executables.
 lib directory beside it. A sibling gems.txt triggers verified installation
 into a temporary vendor tree. List the full dependency set, one
 `name version sha256` per line. Warm the cache with `gruby mod download`.
-Set `GRUBY_OFFLINE=1` to require cached archives.
+Download verifies archive bytes without extracting them. For lockfiles
+it accepts the same `-platform`, `-exclude` and `-bundler-sha256` options
+as gem install. Set `GRUBY_OFFLINE=1` to require cached archives.
 
 `gruby rack run` and `gruby rack build` default to config.ru and also include
 a sibling app.rb. Use `-root` for additional files and custom layouts.
 An explicit root includes the entire directory and requires you to stage
 the gems and set load paths yourself. See [packaging](../../docs/packaging.md).
+
+Use `gruby -max-memory 67108864 -e "puts 42"` to limit a direct
+evaluation to 64 MiB of linear memory. Rack servers also accept
+`-workers`, `-max-requests` and `-max-memory`. Each VM boots the app
+separately. See [settings and defaults](../../docs/packaging.md#serve-a-rack-application).
 
 ## Test
 

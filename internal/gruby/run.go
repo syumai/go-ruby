@@ -86,6 +86,7 @@ func evaluate(ctx context.Context, args []string, in *os.File, out, diagnostics 
 	flags := flag.NewFlagSet("gruby", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
 	root := flags.String("root", "", "copy a directory into the guest filesystem")
+	memory := flags.Uint64("max-memory", 0, "Wasm linear memory limit in bytes (0 uses reactor ceiling)")
 	dataDir := flags.String("data-dir", "", "mount an existing writable host directory at /data")
 	var paths []string
 	flags.Func("I", "guest library path (repeatable)", func(path string) error { paths = append(paths, path); return nil })
@@ -146,7 +147,7 @@ func evaluate(ctx context.Context, args []string, in *os.File, out, diagnostics 
 			code = string(data)
 		}
 	}
-	cfg := ruby.Config{DataDir: *dataDir, Args: args, LoadPaths: paths}
+	cfg := ruby.Config{MaxMemoryBytes: *memory, DataDir: *dataDir, Args: args, LoadPaths: paths}
 	if *root != "" {
 		dir, err := os.OpenRoot(*root)
 		if err != nil {
