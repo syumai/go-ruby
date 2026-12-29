@@ -1,6 +1,7 @@
 package ext
 
 import (
+	"encoding/binary"
 	"strings"
 	"testing"
 )
@@ -96,11 +97,60 @@ func TestVersionedTable(t *testing.T) {
 		}
 	}
 	s.Close()
-	for _, table := range []string{"!2\x00", "Foo.dist/*\x00!3\x00", "Foo.dist/*\x00!Foo::Error<Error;exit\x00!2\x00", strings.Repeat("Foo.dist/*\x00", 129) + "!2\x00"} {
+	for _, table := range []string{"!2\x00", "Foo.dist/*\x00!4\x00", "Foo.dist/*\x00!Foo::Error<Error;exit\x00!2\x00", strings.Repeat("Foo.dist/*\x00", 129) + "!2\x00"} {
 		m.table = table
 		if _, err := s.Open(); err == nil {
 			t.Errorf("accepted invalid table %q", table)
 		}
 		s.Close()
+	}
+}
+
+type memoryProbe struct{ fake }
+
+func (m *memoryProbe) Invoke(i int32, mem, frame []byte) int32 {
+	if i == -1 {
+		return m.fake.Invoke(i, mem, frame)
+	}
+	mem[binary.LittleEndian.Uint32(frame[32:])]++
+	return 1
+}
+
+func TestLinearFrame(t *testing.T) {
+	m := &memoryProbe{fake{table: "Demo.swap!/1\x00!3\x00"}}
+	Register("probe", func() Module { return m })
+	defer delete(factories, "probe")
+	var s Set
+	files, err := s.Open()
+	if err != nil || !strings.Contains(string(files["probe.rb"]), "::GrubyExtension.linear") {
+		t.Fatal(files, err)
+	}
+	defer s.Close()
+	mem := make([]byte, Limit+256)
+	copy(mem, "probe")
+	frame := mem[32:76]
+	for i, word := range []uint32{0, 5, 0, 80, 0, 256, Limit, 1, 128, 1, 0} {
+		binary.LittleEndian.PutUint32(frame[4*i:], word)
+	}
+	if n := s.LinearCall(mem, frame); n != 1 || mem[128] != 1 {
+		t.Fatal(n, mem[128])
+	}
+	if _, err := s.Call("probe", 0, nil); err == nil {
+		t.Fatal("accepted legacy input")
+	}
+	for i := 0; i < len(frame); i++ {
+		if s.LinearCall(mem, frame[:i]) >= 0 {
+			t.Fatal("short frame", i)
+		}
+	}
+	for i := 0; i < len(frame); i += 4 {
+		bad := append([]byte(nil), frame...)
+		binary.LittleEndian.PutUint32(bad[i:], ^uint32(0))
+		if s.LinearCall(mem, bad) >= 0 {
+			t.Fatal("invalid field", i)
+		}
+	}
+	if mem[128] != 1 {
+		t.Fatal("invoked extension on malformed frame")
 	}
 }

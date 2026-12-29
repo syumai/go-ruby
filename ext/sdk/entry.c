@@ -59,7 +59,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
     }
     if (cap - used < 3)
       return -1;
-    memcpy(out + used, "!2", 3);
+    memcpy(out + used, "!3", 3);
     return used + 3;
   }
   if (!ready || index >= gruby_sdk_state.method_count ||
@@ -119,5 +119,27 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
 }
 __attribute__((visibility("default"))) int
 GRUBY_ENTRY(int i, unsigned char *in, int n, unsigned char *out, int cap) {
-  return dispatch(i, in, n, out, cap);
+  if (i < 0)
+    return dispatch(i, in, n, out, cap);
+  // Protocol 3 borrows the current linear memory and a checked frame from
+  // the host. Reacquire the base for each call, including after memory.grow.
+  if (cap < 32 || g_word(out + 28) > 4096 || cap != 32 + 12 * g_word(out + 28))
+    return -1;
+  uint32_t src = g_word(out + 12), len = g_word(out + 16);
+  uint32_t dst = g_word(out + 20), size = g_word(out + 24);
+  if (len > 65536 || size != 65536 || (uint64_t)src + len > (size_t)n ||
+      (uint64_t)dst + size > (size_t)n)
+    return -1;
+  gruby_sdk_state.memory = in;
+  gruby_sdk_state.memory_size = n;
+  gruby_sdk_state.frame = out;
+  size_t start = gruby_sdk_state.count;
+  int result = dispatch(i, in + src, len, in + dst, size);
+  // Clear borrowed Go pointers even on longjmp from a Ruby exception.
+  for (size_t j = start; j < gruby_sdk_state.count; j++)
+    gruby_sdk_state.values[j].ptr = NULL;
+  gruby_sdk_state.count = start;
+  gruby_sdk_state.memory = gruby_sdk_state.frame = NULL;
+  gruby_sdk_state.memory_size = 0;
+  return result;
 }

@@ -158,3 +158,8 @@ func (f *guestFS) respond(name string, flags int, reply any) (base.File, error) 
 	}
 	return f.transport.OpenFile(name, flags, 0600)
 }
+
+// GrubyNative implements the optional synchronous WASI extension hook.
+func (f *guestFS) GrubyNative(memory, frame []byte) int32 {
+	return f.linked.LinearCall(memory, frame)
+}

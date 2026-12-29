@@ -1,12 +1,16 @@
 package ext
 
 import (
+	"encoding/binary"
 	"fmt"
 	"regexp"
 	"strings"
 )
 
 // Module is one SDK extension. Index -1 returns the method table.
+// For protocol !3, Invoke borrows (linear memory, call frame) and returns
+// the number of bytes written at the frame's result offset. Older modules
+// receive (encoded input, output buffer). Neither slice may be retained.
 type Module interface {
 	Invoke(index int32, input, output []byte) int32
 	Close()
@@ -27,6 +31,7 @@ const Limit = 65536
 type instance struct {
 	module Module
 	count  int
+	linear bool
 }
 
 // Set owns the modules for a single reactor.
@@ -59,7 +64,7 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 	seen := map[string]bool{}
 	for name, open := range factories {
 		m := open()
-		(*s)[name] = instance{m, 0}
+		(*s)[name] = instance{module: m}
 		buf := make([]byte, Limit)
 		n := m.Invoke(-1, nil, buf)
 		if n < 1 || n > Limit || buf[n-1] != 0 {
@@ -68,8 +73,12 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 		entries := strings.Split(string(buf[:n-1]), "\x00")
 		invoke := "call"
 		var classes strings.Builder
-		if entries[len(entries)-1] == "!2" {
+		version := entries[len(entries)-1]
+		if version == "!2" || version == "!3" {
 			invoke = "invoke"
+			if version == "!3" {
+				invoke = "linear"
+			}
 			entries = entries[:len(entries)-1]
 			for i, e := range entries {
 				if !strings.HasPrefix(e, "!") {
@@ -138,7 +147,7 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 			}
 			b.WriteString(strings.Repeat("end\n", len(parts)))
 		}
-		(*s)[name] = instance{m, len(entries)}
+		(*s)[name] = instance{m, len(entries), invoke == "linear"}
 		files[name+".rb"] = []byte(b.String())
 	}
 	return files, nil
@@ -147,7 +156,7 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 func (s Set) Call(name string, index int, input []byte) (result []byte, err error) {
 	defer trap(&err)
 	inst := s[name]
-	if index < 0 || index >= inst.count || len(input) > Limit {
+	if inst.linear || index < 0 || index >= inst.count || len(input) > Limit {
 		return nil, fmt.Errorf("invalid extension request")
 	}
 	out := make([]byte, Limit)
@@ -163,4 +172,43 @@ func (s Set) Close() {
 		v.module.Close()
 		delete(s, k)
 	}
+}
+
+// LinearCall receives a wasm32 frame from CRuby. Borrow both slices only
+// while the guest is stopped in fd_write. No VM reentry or memory growth.
+func (s Set) LinearCall(memory, frame []byte) (n int32) {
+	defer func() {
+		if recover() != nil {
+			n = -1
+		}
+	}()
+	if len(frame) < 32 {
+		return -1
+	}
+	// Eight little-endian wasm32 words from ruby-wasm/reactor.c:
+	// name, name length, index, input, input length, result, capacity, count.
+	// Each subsequent string descriptor holds offset, length and frozen flag.
+	word := func(i int) uint64 { return uint64(binary.LittleEndian.Uint32(frame[i:])) }
+	valid := func(i int, extra uint64) bool { return word(i)+word(i+4)+extra <= uint64(len(memory)) }
+	count := word(28)
+	if count > 4096 || 32+12*count != uint64(len(frame)) ||
+		!valid(0, 0) || word(4) > Limit || !valid(12, 0) || word(16) > Limit ||
+		!valid(20, 0) || word(24) != Limit {
+		return -1
+	}
+	for i := 32; i < len(frame); i += 12 {
+		if !valid(i, 1) || word(i+8) > 1 || memory[word(i)+word(i+4)] != 0 {
+			return -1
+		}
+	}
+	inst := s[string(memory[word(0):word(0)+word(4)])]
+	index := word(8)
+	if !inst.linear || index >= uint64(inst.count) {
+		return -1
+	}
+	n = inst.module.Invoke(int32(index), memory, frame)
+	if n <= 0 || n > Limit {
+		return -1
+	}
+	return n
 }

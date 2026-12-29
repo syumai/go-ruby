@@ -3,7 +3,8 @@ require "go_services"
 module GrubyExtension
   # Keep copies and identity references local to a single invocation.
   class Encoder
-    def initialize
+    def initialize(strings = nil)
+      @strings = strings
       @refs = {}.compare_by_identity
       @next = 0
       @bytes = 0
@@ -22,7 +23,14 @@ module GrubyExtension
                     body = [values.size].pack("V")
                     values.each { |item| body << encode(item, depth + 1) }
                     [hash ? "H" : "A", body]
-                  when String then [value.encoding == Encoding::UTF_8 ? "u" : "s", value.b]
+                  when String
+                    utf8 = value.encoding == Encoding::UTF_8
+                    if @strings
+                      @strings << value
+                      [utf8 ? "T" : "S", [@strings.length - 1].pack("V")]
+                    else
+                      [utf8 ? "u" : "s", value.b]
+                    end
                   when Integer
                     raise RangeError unless value.between?(-(1 << 63), (1 << 64)-1)
                     [value.bit_length > 63 ? "U" : "i", value.to_s]
@@ -51,6 +59,13 @@ module GrubyExtension
     return obj if String === obj || Integer === obj || Array === obj || Hash === obj
     return {} if Module === obj
     obj.instance_variables.to_h { |key| [key.to_s.delete_prefix("@"), obj.instance_variable_get(key)] }
+  end
+
+  def self.linear(name, index, args)
+    strings = []
+    encoder = Encoder.new(strings)
+    input = args.map { |arg| encoder.encode(arg) }.join
+    decode(__native_call(name, index, input, strings), args)
   end
 
   def self.invoke(name, index, args)

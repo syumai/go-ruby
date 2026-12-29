@@ -79,8 +79,29 @@ Only the selected form enters the executable.
 Both modes execute trusted C in the host process. C globals are shared
 between sessions. Calls are serialized per module. Build and deploy on
 the same OS and architecture. Loading requires an executable temporary
-filesystem. Ruby values cross the boundary as copies. Native code receives
-no pointers into the Wasm heap.
+filesystem. Native code can read and write the guest's linear memory.
+Only use extensions you trust with the whole process.
+
+## Linear memory
+
+Like [gperl XS](https://github.com/goccy/go-perl/tree/main/xs), gruby
+borrows the current instance's memory for one synchronous native call.
+CRuby roots string arguments and prepares writable buffers with
+`rb_str_modify` to detach shared storage. The SDK resolves wasm32 offsets
+against the current memory base. No Ruby code runs while C holds the view.
+
+Use `RSTRING_PTR` and `RSTRING_LEN` for input bytes. Call `rb_str_modify`
+before writing. It raises `FrozenError` for frozen strings. In-place writes
+are visible through every Ruby alias. Borrowed strings cannot be resized.
+See [Demo.swap_ends!](../examples/ext/demo.c) for a complete example.
+
+For trusted SDK code, `gruby_memory_size()` gives the current byte length,
+`gruby_string_offset(str)` locates a borrowed string and
+`gruby_memory_at(offset, size)` checks a span before returning a pointer.
+Never retain these pointers or offsets, use them from another thread or
+write into CRuby object headers. Bounds checks cannot isolate native code.
+Rebuild older extensions with `gruby ext build` to enable direct access.
+Older packages keep their original copying protocol.
 
 ## Wasm prelink
 
@@ -100,13 +121,14 @@ use CRuby's `-1` convention with up to 64 arguments. The supported subset
 of `rb_scan_args` handles required and optional arguments and a trailing
 keyword hash.
 
-Calls copy strings, signed or unsigned 64-bit integers, doubles, booleans,
+The SDK marshals signed or unsigned 64-bit integers, doubles, booleans,
 nil and arrays. Hash inputs use string keys. Repeated references within an
 input preserve identity. Object receivers expose snapshots of instance
-variables for simple attribute reads. Changes do not propagate back to
-Ruby. Never retain argument pointers. Strings travel as UTF-8 or bytes.
+variables for simple attribute reads. Only borrowed string buffers support in-place
+mutation. Strings are treated as UTF-8 or bytes.
 
-Allow up to 64 KiB each for encoded input and output, 16 levels of nesting,
+Allow up to 64 KiB each for argument metadata and encoded output. Borrowed
+input bytes do not count toward this limit. Calls support 16 levels of nesting,
 4,096 array and hash slots across a call and 128 methods per module.
 The SDK also uses fixed storage for intermediate values and strings.
 See [demo.c](../examples/ext/demo.c). GC hooks, arbitrary `rb_funcall`

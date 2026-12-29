@@ -8,7 +8,17 @@ static VALUE collect(VALUE self, VALUE input) {
     rb_ary_push(result, RARRAY_PTR(input)[i]);
   return result;
 }
+static VALUE memory_size(VALUE self) {
+  return ULONG2NUM(gruby_memory_size());
+}
+static VALUE invalid_span(VALUE self) {
+  gruby_memory_at(gruby_memory_size() - 1, 2);
+  return Qnil;
+}
 void Init_flags(void) {
-  rb_define_singleton_method(rb_define_module("Flags"), "collect", collect, 1);
-  rb_define_singleton_method(rb_define_module("Flags"), "empty?", empty, 1);
+  VALUE flags = rb_define_module("Flags");
+  rb_define_singleton_method(flags, "memory_size", memory_size, 0);
+  rb_define_singleton_method(flags, "invalid_span", invalid_span, 0);
+  rb_define_singleton_method(flags, "collect", collect, 1);
+  rb_define_singleton_method(flags, "empty?", empty, 1);
 }

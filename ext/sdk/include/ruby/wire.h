@@ -1,5 +1,10 @@
 // Bounded little-endian records. References refer only to arguments of this
 // call, never raw addresses supplied by the guest.
+static uint32_t g_word(const unsigned char *p) {
+  uint32_t n;
+  memcpy(&n, p, 4);
+  return n;
+}
 static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
   unsigned char *in = *cursor;
   if (*remaining < 6 || depth > 16)
@@ -40,11 +45,22 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
       g_fail();
     break;
   }
-  case 'u':
-  case 's':
-    v = rb_str_new((char *)data, len);
-    v->encoding = in[0];
+  case 'T':
+  case 'S': {
+    if (len != 4 || g_word(data) >= g_word(gruby_sdk_state.frame + 28))
+      g_fail();
+    unsigned char *ref = gruby_sdk_state.frame + 32 + 12 * g_word(data);
+    uint32_t offset = g_word(ref), size = g_word(ref + 4);
+    if ((uint64_t)offset + size >= gruby_sdk_state.memory_size)
+      g_fail();
+    v = g_value_new('s');
+    v->borrowed = true;
+    v->frozen = g_word(ref + 8) != 0;
+    v->ptr = (char *)gruby_memory_at(offset, size);
+    v->len = v->capacity = size;
+    v->encoding = in[0] == 'T' ? 'u' : 's';
     break;
+  }
   case 'i':
     v = g_num(strtoll((char *)data, NULL, 10));
     break;

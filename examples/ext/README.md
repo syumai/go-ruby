@@ -6,6 +6,10 @@ part of gruby. Native extensions run with host privileges. The default
 is `GRUBYNATIVE=link`. Prefix the application build with `GRUBYNATIVE=load`
 to load the packaged shared library at runtime.
 
+The demo also checks that `Demo.swap_ends!` mutates a Ruby string directly
+inside Wasm, including a 128 KiB buffer. A shared copy retains its original
+bytes and attempting to mutate a frozen string raises `FrozenError`.
+
 ## Build
 
 ```sh

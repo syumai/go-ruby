@@ -50,7 +50,8 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
 
 CRuby always runs in Wasm linear memory. This includes scripts, Rack and
 tests packaged with native SDK gems. The guest calls fixed method indices
-in build-time registered modules using the Go services bridge. Arguments
-and results are copied. Both `link` and `load` execute the extension with
-host privileges. Build scripts also run on the host. Use trusted extensions
+in build-time registered modules. A synchronous WASI hook lends native
+code the current linear memory, including writable string buffers. Go
+validates the frame and offsets before dispatch. Both `link` and `load`
+execute the extension with host privileges. Build scripts also run on the host. Use trusted extensions
 and OS isolation for untrusted workloads. See the [extension guide](../ext).

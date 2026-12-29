@@ -192,6 +192,12 @@ Like [gperl](https://github.com/goccy/go-perl), gruby defaults to
 to embed and load shared libraries instead. Both modes run trusted code
 with host privileges. Repeat `-ext` for more packages.
 
+In either mode, `RSTRING_PTR` points directly into the active Wasm
+instance's [linear memory](ext#linear-memory). The [demo](examples/ext)
+uses `rb_str_modify` and swaps two bytes in place. Ruby observes the change
+as soon as C returns. Rebuild existing packages with `gruby ext build`
+to use this interface.
+
 ### Build native gems
 
 CRuby stays in Wasm. The build uses RubyGems, mkmf, make and a C

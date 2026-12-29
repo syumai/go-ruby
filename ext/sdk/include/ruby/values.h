@@ -146,7 +146,16 @@ static inline VALUE rb_str_buf_new(long capacity) {
   v->ptr[0] = 0;
   return v;
 }
+static inline void rb_str_modify(VALUE v) {
+  if (g_string(v)->frozen)
+    rb_raise(rb_define_class("FrozenError", rb_cObject),
+             "can't modify frozen String");
+}
+#define OBJ_FROZEN(v) ((v) && (v)->frozen)
 static inline VALUE rb_str_cat(VALUE v, const char *ptr, long n) {
+  rb_str_modify(v);
+  if (v->borrowed && n)
+    rb_raise(rb_eRuntimeError, "cannot resize a borrowed guest string");
   if (n < 0 || n > 65535 || RSTRING_LEN(v) + n > 65535)
     g_fail();
   size_t len = v->len + n;

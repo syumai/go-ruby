@@ -13,7 +13,8 @@ test -f "$work/sdk/include/ruby.h"
 "$gruby" ext build -o "$work/native" demo.c
 check_extension() {
   "$gruby" build -ext "$work/$1" -o "$work/app" main.rb
-  test "$("$work/app")" = 42
+  result=$("$work/app")
+  test "$result" = 42
   "$work/app" licenses -strict > "$work/notices"
   grep -q 'licenses/extensions/demo/LICENSE' "$work/notices"
   grep -q '"Mode":"'"$2"'"' "$work/notices"
@@ -21,5 +22,7 @@ check_extension() {
 
 check_extension native link
 GRUBYNATIVE=load check_extension native load
-"$gruby" test -c -ext "$work/native" -ext "$work/flags" -o "$work/check" main.rb both.rb
-"$work/check"
+for mode in link load; do
+  GRUBYNATIVE=$mode "$gruby" test -c -ext "$work/native" -ext "$work/flags" -o "$work/check" main.rb both.rb
+  "$work/check"
+done

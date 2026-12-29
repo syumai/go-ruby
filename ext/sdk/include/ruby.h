@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// SDK values describe copies in the current call, never guest GC pointers.
+// VALUE descriptors are local to a call. Borrowed strings point into Wasm.
 typedef struct g_value {
   char type;
   char *ptr;
@@ -19,6 +19,7 @@ typedef struct g_value {
   struct g_value **items;
   size_t capacity;
   char encoding;
+  bool borrowed, frozen;
 } *VALUE;
 typedef const char *ID;
 typedef VALUE (*g_func)(void);
@@ -42,6 +43,8 @@ typedef struct {
   char error[1024];
   VALUE classes[32], bases[32];
   int nclasses;
+  unsigned char *memory, *frame;
+  size_t memory_size;
   jmp_buf trap;
 } gruby_state;
 
@@ -156,5 +159,21 @@ static inline void g_define(VALUE mod, const char *name, g_func fn, int arity,
 }
 #define rb_define_singleton_method(m, n, f, a) g_define(m, n, (g_func)(f), a, 0)
 #define rb_define_module_function(m, n, f, a) g_define(m, n, (g_func)(f), a, 1)
+// Trusted SDK code may address linear memory only during a synchronous
+// call. Validate the entire range before forming a host pointer.
+static inline size_t gruby_memory_size(void) {
+  return gruby_sdk_state.memory_size;
+}
+static inline unsigned char *gruby_memory_at(uint32_t offset, size_t size) {
+  size_t limit = gruby_memory_size();
+  if (!gruby_sdk_state.memory || offset > limit || size > limit - offset)
+    g_fail();
+  return gruby_sdk_state.memory + offset;
+}
+static inline uint32_t gruby_string_offset(VALUE str) {
+  if (!g_string(str)->borrowed)
+    g_fail();
+  return (uint32_t)((unsigned char *)str->ptr - gruby_sdk_state.memory);
+}
 #include "ruby/values.h"
 #endif
