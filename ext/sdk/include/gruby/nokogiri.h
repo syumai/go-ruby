@@ -8,13 +8,6 @@
 #include <libxml/xmlerror.h>
 
 static VALUE g_syntax;
-static ID id_to_s = "to_s";
-#define RB_TEST RTEST
-#define cNokogiriXmlSyntaxError g_syntax
-#define rb_exc_raise(e) rb_raise(g_syntax, "%s", StringValueCStr(e))
-#define rb_class_new_instance(n, args, klass) ((args)[0])
-#define rb_str_concat(a, b) rb_str_cat((a), RSTRING_PTR(b), RSTRING_LEN(b))
-
 // libxml can invoke this callback while it owns buffers. Never longjmp
 // out of its error handler. Collect the first diagnostic in bounded storage.
 static _Thread_local char g_diagnostic[512];
@@ -70,26 +63,44 @@ static VALUE g_snapshot(VALUE klass, xmlDocPtr doc) {
   xmlFree(text);
   return rb_ary_new_from_args(2, markup, content);
 }
-#define xmlSetStructuredErrorFunc(ctx, fn) g_handler((VALUE)(ctx))
-#define noko_xml_document_wrap g_snapshot
-#define rb_iv_set(document, key, errors) rb_ary_push(document, errors)
-static VALUE g_xml_funcall(VALUE obj, ID id, int n, VALUE *args) {
-  if (obj == g_syntax && !strcmp(id, "aggregate"))
-    return rb_ary_entry(args[0], 0);
-  if (TYPE(obj) == T_STRING && !strcmp(id, "to_s"))
-    return obj;
-  g_fail();
+_Thread_local void *gr_doc;
+typedef uintptr_t word;
+typedef word (*reader)(word,word,word,word,word);
+static reader read_doc[2];
+static word (*entity)(word,word);
+void gr_xml_reader(int html,reader fn) { read_doc[html]=fn; }
+void gr_xml_entity(word (*fn)(word,word)) { entity=fn; }
+word gr_xml_text(const char *p) { return (word)rb_utf8_str_new_cstr(p); }
+word gr_xml_num(unsigned n) { return (word)UINT2NUM(n); }
+word gr_xml_double(double d) { return (word)rb_float_new(d); }
+word gr_xml_bool(int b) { return (word)(b ? Qtrue : Qfalse); }
+char *gr_xml_ptr(word w,int cstr) {
+  VALUE v=(VALUE)w;
+  if (cstr) return StringValueCStr(v);
+  return RSTRING_PTR(v);
 }
-#define rb_funcall(obj, id, n, ...) g_xml_funcall(obj, id, n, (VALUE[]){Qnil, ##__VA_ARGS__} + 1)
-#include "readers.inc"
-
-#undef rb_class_new_instance
-#define rb_class_new_instance(n, args, klass)                                  \
-  ((void)(klass), rb_ary_new_from_args(3, (args)[0], (args)[1], (args)[2]))
-#define rb_const_get_at rb_const_get
+long gr_xml_len(word w) { return ((VALUE)w)->len; }
+int gr_xml_int(word w) { return NUM2INT((VALUE)w); }
+word gr_xml_list(void) { return (word)rb_ary_new(); }
+word gr_xml_first(word w) { return (word)rb_ary_entry((VALUE)w,0); }
+void gr_xml_handler(word w) { g_handler((VALUE)w); }
+_Noreturn void gr_xml_fail(word msg) {
+  rb_raise(g_syntax,"%s",msg ? RSTRING_PTR((VALUE)msg) : "Could not parse document");
+}
+word gr_xml_snapshot(xmlDocPtr doc,word errors) {
+  gr_doc=NULL;
+  doc->_private=NULL;
+  VALUE out=g_snapshot(Qnil,doc);
+  rb_ary_push(out,(VALUE)errors);
+  return (word)out;
+}
+word gr_xml_description(word *args) {
+  return (word)rb_ary_new_from_args(3,(VALUE)args[0],(VALUE)args[1],(VALUE)args[2]);
+}
+static VALUE g_entity(VALUE self,VALUE name) {
+  return (VALUE)entity((word)self,(word)name);
+}
 #define NOKOGIRI_STR_NEW2(ptr) rb_utf8_str_new_cstr((const char *)(ptr))
-static VALUE mNokogiriHtml4;
-#include "entity.inc"
 #include <gruby/xpath.h>
 
 static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover) {
@@ -100,15 +111,16 @@ static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover) {
     rb_raise(g_syntax, "document exceeds SDK limits");
   VALUE flags = INT2NUM(XML_PARSE_NONET | (RTEST(recover) ? XML_PARSE_RECOVER : 0));
   VALUE utf8 = rb_str_new_cstr("UTF-8");
-  if (RTEST(html))
-    return rb_html_document_s_read_memory(owner, input, Qnil, utf8, flags);
-  return noko_xml_document_s_read_memory(owner, input, Qnil, utf8, flags);
+  return (VALUE)read_doc[!!RTEST(html)]((word)owner,(word)input,0,(word)utf8,(word)flags);
 }
-
+extern void Init_nokogiri(void);
+#undef GRUBY_INIT
+#define GRUBY_INIT Init_gruby_nokogiri
 void Init_gruby_nokogiri(void) {
-  VALUE noko = rb_define_module("Nokogiri");
-  mNokogiriHtml4 = rb_define_module_under(noko, "HTML4");
-  noko_init_html_entity_lookup();
+  Init_nokogiri();
+  VALUE noko=rb_define_module("Nokogiri");
+  VALUE html=rb_define_module_under(noko,"HTML4");
+  rb_define_method(rb_define_class_under(html,"EntityLookup",rb_cObject),"get",g_entity,1);
   VALUE xml = rb_define_module_under(noko, "XML");
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "xpath", g_xpath, 3);
   g_syntax = rb_define_class_under(xml, "SyntaxError", rb_cObject);

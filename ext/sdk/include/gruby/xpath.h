@@ -54,12 +54,8 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
   }
   return list;
 }
-#define DOC_RUBY_OBJECT_TEST(doc) ((doc) != NULL)
-#define DOC_RUBY_OBJECT(doc) (doc)
-#define noko_xml_node_set_wrap g_xpath_nodes
-#define Qundef Qnil
-#include "xpath.inc"
-
+word gr_xml_nodes(xmlNodeSetPtr nodes,xmlDocPtr doc) { return (word)g_xpath_nodes(nodes,doc); }
+word gr_xml_convert(xmlXPathObjectPtr,xmlXPathContextPtr);
 static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {
   Check_Type(input, T_STRING);
   const xmlChar *expression = BAD_CAST StringValueCStr(path);
@@ -79,7 +75,9 @@ static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {
   s->result = xmlXPathEvalExpression(expression, s->ctx);
   if (!s->result)
     rb_raise(g_syntax, "%s", g_diagnostic[0] ? g_diagnostic : "invalid XPath expression");
-  VALUE result = _noko_xml_xpath_context__xpath2ruby(s->result, s->ctx);
+  VALUE result = (VALUE)gr_xml_convert(s->result, s->ctx);
+  // Upstream takes ownership of stringval only on successful conversion.
+  if (s->result->type == XPATH_STRING) s->result->stringval = NULL;
   g_xpath_clear(s);
   return result;
 }

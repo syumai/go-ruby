@@ -35,7 +35,7 @@ SDK ヘッダーによる C API の差し替え、公開メソッドの制限、
 - [x] msgpack 1.8.8 — `Init_msgpack`。12 オブジェクト。Packer#write でゲストの値を符号化。復号と登録型は Wasm 版。
 - [x] ffi 1.17.4 — `Init_ffi_c`。23 オブジェクト。`rbffi_SetupCallParams` と `call_blocking_function`。固定の libc 関数のみ。
 - [x] sqlite3 2.12.0 — `Init_sqlite3_native`。6 オブジェクト。接続、SQL の準備・実行、バインドと結果取得。メモリ DB に限定。
-- [ ] nokogiri 1.20.0
+- [x] nokogiri 1.20.0 — `Init_nokogiri`。36 オブジェクト。XML・HTML4 のメモリ読み込み、XPath 変換、文字実体の検索。
 - [ ] openssl 4.1.0
 
 ## ネイティブ SDK の検証状況

@@ -145,6 +145,7 @@ end
 def compile(root, name, ext)
   Dir.chdir(File.join(root, File.dirname(ext))) do
     args = Shellwords.split(ENV["GRUBY_BUILD_#{name.upcase.tr('-', '_')}"].to_s)
+    args << "--use-system-libraries" if name == "nokogiri"
     args << "--enable-system-libffi" if name == "ffi"
     args << "--enable-system-libraries" if name == "sqlite3"
     if name == "racc"
@@ -165,7 +166,13 @@ def compile(root, name, ext)
     File.open("Makefile", "a") do |file|
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
-      if name == "ffi"
+      if name == "nokogiri"
+        file.puts %Q{nokogiri.o xml_document.o html4_document.o xml_xpath_context.o html4_entity_lookup.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_api.h"}
+        file.puts "nokogiri.o: override CPPFLAGS += -DGR_NOKO_INIT"
+        file.puts "html4_document.o xml_document.o: override CPPFLAGS += -DGR_NOKO_DOC"
+        file.puts "xml_xpath_context.o: override CPPFLAGS += -DGR_NOKO_XPATH"
+        file.puts "html4_entity_lookup.o: override CPPFLAGS += -DGR_NOKO_ENTITY"
+      elsif name == "ffi"
         file.puts %Q{ffi.o Call.o: override CPPFLAGS += -include "#{SDK}/include/gruby/ffi_api.h"}
         file.puts "ffi.o: override CPPFLAGS += -DGR_FFI_INIT"
         file.puts "Call.o: override CPPFLAGS += -DGR_FFI_CALL"
@@ -224,12 +231,16 @@ def compile(root, name, ext)
     FileUtils.mkdir_p(output)
     # Discard unregistered host-only APIs after compiling every upstream
     # translation unit. Keep only symbols reachable from the module entry.
-    prune = %w[date bigdecimal msgpack json sqlite3 ffi].include?(name)
+    prune = %w[date bigdecimal msgpack json sqlite3 ffi nokogiri].include?(name)
     darwin = RUBY_PLATFORM.include?("darwin")
     flags = prune ? (darwin ? ["-flto"] : %w[-ffunction-sections -fdata-sections]) : []
     run("make", "-j4", "gruby-objects", "CFLAGS=#{CFG['CFLAGS']} -fPIC -Werror=implicit-function-declaration #{flags.join(' ')}")
     cc = Shellwords.split(ENV["CC"] || CFG["CC"])
     adapter = case name
+    when "nokogiri"
+      inc = darwin ? ["-I#{IO.popen(%w[xcrun --show-sdk-path], &:read).strip}/usr/include/libxml2"] :
+        Shellwords.split(IO.popen(%w[pkg-config --cflags libxml-2.0], &:read))
+      ["-include", "gruby/nokogiri.h", *inc]
     when "ffi" then ["-include", "gruby/ffi_call.h", *Shellwords.split(IO.popen(%w[pkg-config --cflags libffi], &:read))]
     when "sqlite3" then ["-include", "gruby/sqlite.h", "-I."]
     when "json" then ["-include", "gruby/json.h", *(feature.end_with?("/generator") ? ["-DGR_JSON_GENERATOR"] : [])]
@@ -267,43 +278,13 @@ def compile(root, name, ext)
   end
 end
 
-# This explicit profile compiles two unmodified functions from the pinned
-# source gem. Avoid registering it as a complete lockfile replacement.
 def nokogiri_readers(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == NOKOGIRI_SOURCE_SHA
     abort "native Nokogiri readers require the 1.20.0 source gem"
   end
   warn "Nokogiri native subset: XML/HTML4 memory readers, document XPath and HTML4 entities (system libxml2)"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
   FileUtils.cp("#{SDK}/include/gruby/nokogiri.rb", "#{lib}/nokogiri.rb")
-  File.open("#{dir}/readers.inc", "w") do |out|
-    {"xml_document" => "noko_xml_document_s_read_memory",
-     "html4_document" => "rb_html_document_s_read_memory"}.each do |file, method|
-      source = File.read("#{root}/ext/nokogiri/#{file}.c")
-      out.puts source[/^static VALUE\n#{method}\(.*?^\}/m] || abort("missing #{method}")
-    end
-  end
-  xpath = File.read("#{root}/ext/nokogiri/xml_xpath_context.c")
-  convert = xpath[/^static VALUE\n_noko_xml_xpath_context__xpath2ruby\(.*?^\}/m] or abort "missing XPath conversion"
-  # The bridge frees the entire object, including its string and node set.
-  convert.sub!("xmlFree(c_xpath_object->stringval);", "") or abort "missing XPath string cleanup"
-  File.write("#{dir}/xpath.inc", convert)
-  entity = File.read("#{root}/ext/nokogiri/html4_entity_lookup.c")
-  File.write("#{dir}/entity.inc", entity.sub("#include <nokogiri.h>", ""))
-  File.write("#{dir}/reader.c", "#include <gruby/nokogiri.h>\n")
-  File.write("#{dir}/extconf.rb", <<~'RUBY')
-    require "mkmf"
-    if RUBY_PLATFORM.include?("darwin")
-      sdk = IO.popen(["xcrun", "--show-sdk-path"], &:read).strip
-      $CPPFLAGS << " -I#{sdk}/usr/include/libxml2"
-    else
-      pkg_config("libxml-2.0")
-    end
-    abort "libxml2 headers required" unless have_header("libxml/HTMLparser.h")
-    create_makefile("gruby_nokogiri")
-  RUBY
-  ["gruby/extconf.rb"]
+  ["ext/nokogiri/extconf.rb"]
 end
 
 def bootsnap_scanner(root, lib, archive)
@@ -551,7 +532,7 @@ inputs(sources).each do |archive|
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     original = {}
-    if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack json sqlite3 ffi].include?(name)
+    if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack json sqlite3 ffi nokogiri].include?(name)
       Dir.glob("{ext,src,include,wasm}/**/*", base: root).sort.each do |path|
         next unless File.file?(File.join(root, path))
         original[path] = Digest::SHA256.file(File.join(root, path)).hexdigest
