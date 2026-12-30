@@ -16,4 +16,14 @@ raise unless scanner.call(root).sort == scanner.ruby_call(root).sort
 end
 raise unless File.size("/tmp/gruby-bootsnap/store") > 0
 require_relative "lib/cache_setup"
+iseq = Bootsnap::CompileCache::ISeq
+iseq.install!("/tmp/compiled")
+path = "/tmp/test-cache.rb"
+File.write(path, "6 * 7")
+compiled = iseq.fetch(path)
+raise unless compiled.eval == 42 && iseq.fetch(path).equal?(compiled)
+File.write(path, "7 * 7")
+raise unless iseq.fetch(path).eval == 49
+Bootsnap::CompileCache::Native.release_iseq_buffer
+iseq.install!(nil)
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} bootsnap 1.27.1 scanner"

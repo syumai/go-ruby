@@ -168,6 +168,7 @@ def compile(root, name, ext)
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
       if name == "openssl"
         file.puts %Q{ossl.o ossl_cipher.o ossl_hmac.o ossl_kdf.o ossl_rand.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_api.h"}
+        file.puts %Q{ossl_pkey.o: override CPPFLAGS += -include "#{SDK}/include/gruby/openssl_pkey_api.h"}
         file.puts "ossl.o: override CPPFLAGS += -DGR_OSSL_INIT"
         file.puts "ossl_cipher.o: override CPPFLAGS += -DGR_OSSL_CIPHER"
       elsif name == "nokogiri"
@@ -301,12 +302,16 @@ def bootsnap_scanner(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == BOOTSNAP_SOURCE_SHA
     abort "native Bootsnap scanner requires the 1.27.1 source gem"
   end
-  warn "Bootsnap native subset: guest load path cache, no ISeq or YAML compilation"
+  warn "Bootsnap native subset: guest load path cache and VM-local ISeq/YAML compilation, no disk cache"
   FileUtils.cp("#{SDK}/include/gruby/bootsnap.rb", "#{lib}/bootsnap/bootsnap.rb")
   %w[load_path_cache load_path_cache/path_scanner].each do |part|
     path = "#{lib}/bootsnap/#{part}.rb"
     File.write(path, File.read(path).sub("darwin|linux", "wasi|darwin|linux"))
   end
+  # Upstream gates its compiler with the platform check for a disk
+  # cache. WASI can compile in the guest without opening host paths.
+  cache = "#{lib}/bootsnap/compile_cache.rb"
+  File.write(cache, File.read(cache).sub("darwin|linux", "wasi|darwin|linux"))
   store = "#{lib}/bootsnap/load_path_cache/store.rb"
   File.write(store, File.read(store).sub(/^Bootsnap::ExplicitRequire.*msgpack.*$/, 'require "msgpack"'))
   File.write("#{lib}/bootsnap.rb", "require 'rubygems'\n" + File.read("#{lib}/bootsnap.rb"))

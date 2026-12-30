@@ -2,6 +2,7 @@
 // synchronously and never retains a pointer to a borrowed guest string.
 #include <ruby.h>
 #include <openssl/evp.h>
+#include <openssl/x509.h>
 #include <openssl/err.h>
 #include <openssl/rand.h>
 
@@ -45,10 +46,14 @@ static int rb_get_kwargs(VALUE hash, const ID *keys, int required, int optional,
 typedef struct {
   void *md;
   void *cipher;
+  EVP_PKEY *key;
+  PKCS8_PRIV_KEY_INFO *pkcs8;
   bool key_set;
 } g_crypto;
 static void g_crypto_free(void *storage) {
   g_crypto *state = storage;
+  EVP_PKEY_free(state->key);
+  PKCS8_PRIV_KEY_INFO_free(state->pkcs8);
   EVP_MD_CTX_free(state->md);
   EVP_CIPHER_CTX_free(state->cipher);
   memset(state, 0, sizeof(*state));
@@ -296,6 +301,18 @@ static VALUE g_crypt(int argc, VALUE *args, VALUE owner) {
   g_crypto_free(g_crypto_state());
   return rb_ary_new_from_args(3, data, final, tag);
 }
+static VALUE g_hash(VALUE owner, VALUE hash, VALUE data) {
+  (void)owner;
+  Check_Type(hash, T_STRING);
+  Check_Type(data, T_STRING);
+  VALUE holder;
+  const EVP_MD *md = ossl_evp_md_fetch(hash, &holder);
+  unsigned char result[EVP_MAX_MD_SIZE];
+  unsigned int length;
+  if (!EVP_Digest(RSTRING_PTR(data), RSTRING_LEN(data), result, &length, md, NULL))
+    gr_ssl_fail(0);
+  return rb_str_new((const char *)result, length);
+}
 static VALUE g_digest(VALUE owner, VALUE hash, VALUE key, VALUE data) {
   ossl_hmac_initialize(owner, key, hash);
   ossl_hmac_update(owner, data);
@@ -306,6 +323,7 @@ static VALUE g_digest(VALUE owner, VALUE hash, VALUE key, VALUE data) {
 static VALUE g_fips_mode(VALUE self) {
   return EVP_default_properties_is_fips_enabled(NULL) ? Qtrue : Qfalse;
 }
+#include <gruby/openssl_pkey.h>
 extern void Init_openssl(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_openssl
@@ -315,13 +333,16 @@ void Init_gruby_openssl(void) {
   eOSSLError = rb_define_class_under(mOSSL, "OpenSSLError", rb_cObject);
   rb_define_singleton_method(mOSSL, "errors", g_ssl_errors, 0);
   rb_define_singleton_method(mOSSL, "fips_mode", g_fips_mode, 0);
+  rb_define_singleton_method(rb_define_module_under(mOSSL, "PKey"),
+                             "__native_read", g_key_read, 2);
   VALUE random = rb_define_module_under(mOSSL, "Random");
   eRandomError = rb_define_class_under(random, "RandomError", eOSSLError);
   rb_define_module_function(random, "random_bytes", ossl_rand_bytes, 1);
   rb_define_singleton_method(mOSSL, "fixed_length_secure_compare",
                              ossl_crypto_fixed_length_secure_compare, 2);
   eHMACError = rb_define_class_under(mOSSL, "HMACError", eOSSLError);
-  VALUE hmac = rb_define_module_under(mOSSL, "HMAC");
+  rb_define_singleton_method(rb_define_module_under(mOSSL, "Digest"), "digest", g_hash, 2);
+  VALUE hmac = rb_define_class_under(mOSSL, "HMAC", rb_cObject);
   rb_define_singleton_method(hmac, "__native_digest", g_digest, 3);
   VALUE cipher = rb_define_class_under(mOSSL, "Cipher", rb_cObject);
   eCipherError = rb_define_class_under(cipher, "CipherError", rb_cObject);

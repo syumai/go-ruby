@@ -6,7 +6,7 @@ raise unless OpenSSL::Cipher.ciphers.include?("aes-128-gcm")
 [OpenSSL.method(:errors), OpenSSL.method(:fips_mode),
  OpenSSL.method(:fixed_length_secure_compare), OpenSSL::Random.method(:random_bytes),
  OpenSSL::KDF.method(:__native_pbkdf2_hmac), OpenSSL::KDF.method(:__native_hkdf),
- OpenSSL::HMAC.method(:__native_digest)].each do |m|
+ OpenSSL::HMAC.method(:__native_digest), OpenSSL::PKey.method(:__native_read)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 raise unless OpenSSL::Random.random_bytes(31).bytesize == 31
@@ -49,5 +49,19 @@ raise unless OpenSSL::Cipher.method(:__native_crypt).source_location.first.inclu
     raise "unexpected success"
   rescue OpenSSL::Cipher::CipherError
   end
+end
+public_pem = <<~PEM
+  -----BEGIN PUBLIC KEY-----
+  MCowBQYDK2VwAyEA40NNVQdAHCD0Nz2u3dE8rKH7DU3GHtFYDabixMHKoDQ=
+  -----END PUBLIC KEY-----
+PEM
+parsed_key = OpenSSL::PKey.read(public_pem)
+raise unless parsed_key.public? && !parsed_key.private?
+raise unless parsed_key.public_to_pem == public_pem
+raise unless OpenSSL::PKey.read(parsed_key.public_to_der).public_to_pem == public_pem
+begin
+  OpenSSL::PKey.read("invalid key")
+  raise "invalid key accepted"
+rescue OpenSSL::PKey::PKeyError
 end
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} openssl 4.1.0 kdf hmac aes"

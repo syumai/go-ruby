@@ -174,7 +174,13 @@ and comparison functions. It supports PBKDF2, HKDF, HMAC.digest, random
 bytes, fixed-length comparison and one-shot AES in GCM, CBC and CTR modes
 with 128, 192 or 256-bit keys within the SDK frame limit. GCM decryption
 requires a 16-byte tag. The Ruby wrapper normalizes digest names and
-finishes authentication before returning plaintext. Other APIs retain
+finishes authentication before returning plaintext. Incremental HMAC buffers
+the input inside the guest and runs the native calculation on each digest.
+The total input must fit one SDK call. The package also supports one-shot
+Digest.digest and PKey.read via the upstream PEM/DER decoder. The password
+must be supplied explicitly for encrypted keys. The adapter copies decoded
+key material into Ruby strings, including private bytes for private keys.
+Key generation, signing and encrypted export remain unsupported. Other APIs retain
 the built-in compatibility layer. This package does not provide native TLS,
 certificate handling or streaming and is excluded from lockfile auto-selection.
 
@@ -286,7 +292,12 @@ load path cache. The guest enumerates directories and passes names and
 directory flags to the C scanner in batches. The SDK uses the upstream
 classification logic without opening host paths. The cache store uses
 MessagePack. The SDK also tests the upstream FNV-1a cache path helper
-in isolation. ISeq and YAML compilation caches remain disabled.
+in isolation. With the WASI platform gate enabled, the upstream ISeq and
+YAML handlers can use a VM-local Ruby cache. It tracks up to 64 entries
+and 1 MiB of source and serialized bytes, excluding compiled objects.
+A hit requires matching source bytes. The cache never loads bytecode
+from disk or persists compiled entries across VMs. Native disk-cache
+format, permissions and cross-process reuse remain unsupported.
 Run `sh scripts/test-bootsnap.sh` for cache reloads and repeated require.
 
 ### Fixed FFI signatures
