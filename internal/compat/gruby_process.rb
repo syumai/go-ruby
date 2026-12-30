@@ -135,6 +135,7 @@ module GuestProcess
     end
     path = source.empty? ? args.shift : "-e"
     paths = paths.flat_map { |path| path.split(File::PATH_SEPARATOR) }
+    paths.concat(env.fetch("RUBYLIB", "").to_s.split(File::PATH_SEPARATOR))
     setup << "$LOAD_PATH.unshift(*#{paths.inspect})\nARGV.replace(#{args.inspect})\n"
     setup << "$0 = #{(path || "-").dump}\n"
     preload.each { |lib| setup << "require #{lib.dump}\n" }

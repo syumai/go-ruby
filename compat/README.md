@@ -126,7 +126,9 @@ all Test::Unit or Minitest files load, or an RSpec summary without load errors.
 Minitest may print a partial summary after a load failure. A missing summary, zero tests, a nonzero exit,
 a pending or skipped test, a failure or an error all keep the suite incomplete.
 
-RBS loads Prism, io-console and OpenSSL alongside the parser. Its unit tests
+The RBS and Bootsnap harnesses provide a minimal Gemfile for Bundler setup
+in child VMs. The RBS harness exposes pinned vendor directories via RUBYLIB.
+It loads Prism, io-console and OpenSSL alongside the parser. Its unit tests
 retain a type environment for each library. To fit the guest heap, the runner
 starts a fresh process for each group of up to eight files. It separates
 standard library tests from parser tests and isolates CGI-escape, Encoding

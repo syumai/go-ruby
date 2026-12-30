@@ -49,7 +49,7 @@ def prepare(name, root):
             path.parent.mkdir(parents=True, exist_ok=True)
             with tar.extractfile(item) as src, path.open("xb") as dest:
                 shutil.copyfileobj(src, dest)
-    if name == "bootsnap":
+    if name in ("bootsnap", "rbs"):
         # The packaged test dependencies are on $LOAD_PATH. Supply a
         # project root so bundler/setup also activates inside Ruby children.
         (root / "Gemfile").write_text('source "https://rubygems.org"\n')
