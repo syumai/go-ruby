@@ -111,21 +111,49 @@ module WASIFileOperations
     raise Errno::ENOTSUP, "flock"
   end
 
-  # Atomic replacements copy the previous file's metadata. WASI has no
-  # setters, but preserving an already identical value needs no change.
+  # WASI has no ownership setter. Preserve existing metadata only when
+  # the requested owner and group are already in effect.
+  def self.owner_id(value)
+    return -1 if nil.equal?(value)
+    Integer.try_convert(value) or raise TypeError, "expected an integer owner or group"
+  end
+
+  def self.same_owner?(info, uid, gid)
+    (uid == -1 || uid == info.uid) && (gid == -1 || gid == info.gid)
+  end
+
   def chown(owner, group)
-    super
-  rescue Errno::ENOTSUP, Errno::ENOSYS
-    current = stat
-    raise unless [nil, -1, current.uid].include?(owner) && [nil, -1, current.gid].include?(group)
-    0
+    uid = WASIFileOperations.owner_id(owner)
+    gid = WASIFileOperations.owner_id(group)
+    begin
+      super(uid, gid)
+    rescue Errno::ENOTSUP, Errno::ENOSYS
+      raise unless WASIFileOperations.same_owner?(stat, uid, gid)
+      0
+    end
   end
 
   def chmod(mode)
-    super
-  rescue Errno::ENOTSUP, Errno::ENOSYS
-    raise unless Integer === mode && (mode & 0o7777) == (stat.mode & 0o7777)
-    0
+    bits = Integer.try_convert(mode) or raise TypeError, "expected an integer mode"
+    begin
+      super(bits)
+    rescue Errno::ENOTSUP, Errno::ENOSYS
+      # Atomic replacement may restore the complete st_mode, including
+      # the file type. Only accept those extra bits for an exact match.
+      return 0 if bits == stat.mode
+      raise unless bits.between?(0, 0o777)
+      # Never apply a descriptor change to a replacement at the old path.
+      raise unless path && File.identical?(self, path)
+      File.chmod(bits, path)
+      0
+    end
+  end
+
+  def stat
+    info = super
+    return info unless File.instance_variable_defined?(:@gruby_guest_modes)
+    return info unless path && File.identical?(self, path)
+    File.stat(path)
   end
 end
 File.prepend(WASIFileOperations)
@@ -155,6 +183,21 @@ Ractor::Port.prepend(WASIPortReceive)
 # Path-based chmod on private guest files. The service declines mounted
 # storage and special mode bits, which WASI cannot safely emulate.
 module WASIPathPermissions
+  {chown: :stat, lchown: :lstat}.each do |operation, query|
+    define_method(operation) do |owner, group, *files|
+      uid = WASIFileOperations.owner_id(owner)
+      gid = WASIFileOperations.owner_id(group)
+      begin
+        super(uid, gid, *files)
+      rescue Errno::ENOTSUP, Errno::ENOSYS, NotImplementedError
+        files.each do |file|
+          raise unless WASIFileOperations.same_owner?(public_send(query, file), uid, gid)
+        end
+        files.size
+      end
+    end
+  end
+
   def chmod(mode, *files)
     super
   rescue Errno::ENOSYS, Errno::ENOTSUP

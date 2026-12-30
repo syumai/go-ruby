@@ -39,3 +39,38 @@ func TestGuestPathPermissions(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestGuestFileMetadata(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+ path = "/tmp/perms"
+ File.write(path, "old")
+ converter = Class.new(BasicObject) do
+   def initialize(n) = @n = n
+   def to_int = @n
+ end
+ uid = converter.new(Process.uid)
+ File.open(path) do |f|
+   raise unless f.chmod(converter.new(0640)) == 0
+   raise unless f.stat.mode & 0777 == 0640 && File.stat(path).mode & 0777 == 0640
+   raise unless f.chown(uid, nil) == 0
+   raise unless File.chown(uid, Process.gid, path, path) == 2
+   raise unless File.lchown(nil, Process.gid, path) == 1
+   begin
+     File.chown(Process.uid+1, nil, path)
+     raise "changed owner"
+   rescue Errno::ENOTSUP, Errno::ENOSYS
+   end
+   File.rename(path, path + ".old")
+   File.write(path, "new")
+   File.chmod(0600, path)
+   begin
+     f.chmod(0777)
+     raise "stale descriptor"
+   rescue Errno::ENOTSUP, Errno::ENOSYS
+   end
+   raise unless File.stat(path).mode & 0777 == 0600
+ end`, ruby.Config{})
+	if err != nil || r.Status != 0 {
+		t.Fatal(r, err)
+	}
+}
