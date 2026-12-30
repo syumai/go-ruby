@@ -23,6 +23,7 @@ import (
 var adapters embed.FS
 
 type extensionInfo struct {
+	Native             *nativeABI `json:",omitempty"`
 	ABI                int
 	Name, Mode, Target string
 	SDK, Libc          string `json:",omitempty"`
@@ -180,7 +181,11 @@ func compileExtension(ctx context.Context, sources []string, dst string, include
 	if err != nil {
 		return err
 	}
-	if err := runTool(ctx, work, cc, "-shared", obj, "-o", filepath.Join(loadDir, "module.so")); err != nil {
+	shared := []string{"-shared", obj, "-o", filepath.Join(loadDir, "module.so")}
+	if runtime.GOOS == "linux" {
+		shared = append(shared, "-pthread", "-Wl,-z,defs")
+	}
+	if err := runTool(ctx, work, cc, shared...); err != nil {
 		return err
 	}
 	if err := writeAdapter(dst, info.Mode, symbol); err != nil {
@@ -317,6 +322,20 @@ func attachExtensions(ctx context.Context, dir string, paths []string, log io.Wr
 		}
 		if err := os.CopyFS(dest, os.DirFS(adapterDir)); err != nil {
 			return "", err
+		}
+		if info.Mode == "link" || info.Mode == "load" {
+			object := "module.o"
+			if info.Mode == "load" {
+				object = "module.so"
+			}
+			info.Native, err = inspectNative(filepath.Join(dest, object), info.Target, info.Mode)
+			if err != nil {
+				return "", fmt.Errorf("%s: incompatible native object: %w", src, err)
+			}
+			data, err = json.Marshal(info)
+			if err != nil {
+				return "", err
+			}
 		}
 		notice := filepath.Join(dir, "licenses/extensions", info.Name)
 		if err := os.MkdirAll(notice, 0700); err != nil {

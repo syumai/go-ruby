@@ -22,6 +22,10 @@ check_extension() {
   test "$result" = 42
   "$work/app" licenses -strict > "$work/notices"
   grep -q 'licenses/extensions/demo/LICENSE' "$work/notices"
+  grep -q '"Native":{"Format":' "$work/notices"
+  if [ "$2" = load ]; then
+    grep -q '"Libraries":' "$work/notices"
+  fi
   grep -q '"Mode":"'"$2"'"' "$work/notices"
 }
 
@@ -31,3 +35,13 @@ for mode in link load; do
   GRUBYNATIVE=$mode "$gruby" test -c -ext "$work/native" -ext "$work/flags" -o "$work/check" main.rb both.rb
   "$work/check"
 done
+
+# A stale adapter directory can have matching manifest strings while
+# containing a relocatable object instead of a loadable library.
+cp "$work/native/_go/module.o" "$work/native/_load/module.so"
+if GRUBYNATIVE=load "$gruby" build -ext "$work/native" -o "$work/stale" main.rb 2>"$work/error"; then
+  echo 'accepted wrong native module type' >&2
+  exit 1
+fi
+grep -q 'incompatible native object' "$work/error"
+test ! -e "$work/stale"

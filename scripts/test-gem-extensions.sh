@@ -24,6 +24,12 @@ for mode in link load; do
   test "$(grep -c "^ok wasm32-wasi $mode " "$tmp/results")" -eq 10
   "$tmp/checks" licenses -strict > "$tmp/notices"
   grep -q "GRUBYNATIVE=$mode" "$tmp/notices"
+  grep -q 'Build Ruby ruby ' "$tmp/notices"
+  grep -q 'Ruby architecture .' "$tmp/notices"
+  grep -q 'Build compiler .' "$tmp/notices"
+  if [ "$mode" = load ]; then
+    grep -q '"Libraries":' "$tmp/notices"
+  fi
   grep -q 'Native gem websocket-driver 0.9.2' "$tmp/notices"
   GRUBYNATIVE=$mode "$gruby" build -root "$tmp/upstream" -ext "$tmp/gems.grubyext" -o "$tmp/up-tests"
   for runner in test-unit minitest; do

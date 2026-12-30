@@ -124,7 +124,7 @@ def compile(root, name, ext)
       run("ld", "-r", "-o", obj, *inputs)
       run("objcopy", "--keep-global-symbol=#{entry}", obj)
     end
-    strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-Wl,-z,defs"]
+    strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-pthread", "-Wl,-z,defs"]
     run(*cc, "-shared", *strict, obj, "-o", "#{output}/module.so")
     {feature: feature, entry: entry}
   end
@@ -158,4 +158,4 @@ inputs(sources).each do |archive|
   end
 end
 abort "no native extensions selected" if gems.empty?
-File.write("#{DEST}/gruby-extension.json", JSON.pretty_generate(ABI: 1, Mode: "gem-sdk", Target: SDK_TARGET, SDK: SDK_DIGEST, Libc: SDK_LIBC, Ruby: RUBY_DESCRIPTION, Compiler: File.basename(Shellwords.split(ENV["CC"] || CFG["CC"]).first), Gems: gems))
+File.write("#{DEST}/gruby-extension.json", JSON.pretty_generate(ABI: 1, Mode: "gem-sdk", Target: SDK_TARGET, SDK: SDK_DIGEST, Libc: SDK_LIBC, Ruby: RUBY_DESCRIPTION, RubyArch: CFG.fetch("arch"), Compiler: File.basename(Shellwords.split(ENV["CC"] || CFG["CC"]).first), Gems: gems))

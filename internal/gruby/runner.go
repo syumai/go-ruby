@@ -87,7 +87,7 @@ func hostLibc() string {
 		return "libSystem"
 	}
 	if runtime.GOOS == "linux" {
-		if _, err := exec.Command("getconf", "GNU_LIBC_VERSION").Output(); err == nil {
+		if hostSystemVersion() != "" {
 			return "glibc"
 		}
 		if b, _ := exec.Command("ldd", "--version").CombinedOutput(); strings.Contains(string(b), "musl") {

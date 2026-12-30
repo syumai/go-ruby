@@ -237,10 +237,20 @@ stack and SDK scratch space. Replies must resume the most recent
 invocation in that VM. A different VM can use the linked module while
 Ruby is running. Native execution is still serialized per module.
 Use `gruby_vm_data` for mutable state shared across nested calls in
-one VM and `load` to separate ordinary C globals between VMs. See [the methods](../examples/ext/flags.c)
+one VM and `load` to separate ordinary C globals between VMs.
+See [the methods](../examples/ext/flags.c)
 and [integration assertions](../examples/ext/both.rb).
 
 New native packages identify the exact SDK header digest and detected
 libc family. Gem manifests also record build Ruby and compiler information.
-Rebuild on mismatch. Older packages can lack these fields. This check
-does not verify shared library versions or establish trust.
+Rebuild on mismatch. Older packages can lack these fields.
+
+At application build time gruby also reads the selected object or shared
+library. It rejects mismatched file types and CPU targets, including
+ELF word size and byte order. For load mode the extension manifest in
+`./app licenses` lists the direct shared libraries and their ELF symbol
+version requirements or Mach-O compatibility versions. On a matching
+build host, gruby checks numeric glibc requirements and the minimum macOS
+version when the host reports its version. The deployment loader resolves
+other dependencies. These checks do not establish trust or guarantee
+that another machine has the same libraries.

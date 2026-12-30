@@ -72,8 +72,9 @@ type sdkGem struct {
 	Features []gemModule
 }
 type sdkPackage struct {
-	Gems   map[string]sdkGem
-	Target string
+	Ruby, RubyArch, Compiler string
+	Gems                     map[string]sdkGem
+	Target                   string
 }
 
 func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]string, error) {
@@ -100,6 +101,9 @@ func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]stri
 			return nil, err
 		}
 		report := fmt.Sprintf("Native gem %s %s\nSHA256 %s\nGRUBYNATIVE=%s\n", name, g.Version, g.Sha, mode)
+		if info.Ruby != "" {
+			report += fmt.Sprintf("Build Ruby %s\nRuby architecture %s\nBuild compiler %s\nTarget %s\n", info.Ruby, info.RubyArch, info.Compiler, info.Target)
+		}
 		if err := os.WriteFile(filepath.Join(notices, "BUILD.txt"), []byte(report), 0600); err != nil {
 			return nil, err
 		}
