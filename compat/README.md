@@ -137,7 +137,9 @@ starts a fresh process for each group of up to eight files. It separates
 standard library tests from parser tests and isolates CGI-escape, Encoding
 and Ractor as in the [upstream tasks](https://github.com/ruby/rbs/blob/v4.4.1/Rakefile#L245-L259).
 Every matching path must appear exactly once per mode. The timeout applies
-to each process. Inspect `batches` for paths, exit status and individual counts.
+to each process. Use `--rbs-jobs 4` to run four independent VMs at once
+when memory permits. The default is one. The runner records results in
+the original batch order. Inspect `batches` for paths, exit status and individual counts.
 Totals cover only batches with a load marker and a summary. Compare
 `summarized_files` with `files` before interpreting partial counts.
 

@@ -1,5 +1,6 @@
 """Run pinned, unchanged upstream extension tests inside standalone gruby apps."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -109,17 +110,16 @@ def rbs_batches(files):
         yield [path]
 
 
-def run_rbs(row, root, pattern, binary, log, timeout):
+def run_rbs(row, root, pattern, binary, log, timeout, jobs=1):
     files = sorted(p.relative_to(root).as_posix() for p in root.glob(pattern) if p.is_file())
     batches = list(rbs_batches(files))
     if len(files) != row["files"] or sorted(f for b in batches for f in b) != files:
         raise ValueError("RBS suite file mismatch")
     mode = row["mode"]
     row.update(batches=[], exit=0, native=True, loaded_all=True, summarized_files=0)
-    for batch in batches:
+
+    def execute(batch):
         result = dict(paths=batch)
-        log.write(("BATCH " + " ".join(batch) + "\n").encode())
-        log.flush()
         with tempfile.TemporaryFile() as output:
             try:
                 proc = subprocess.run([binary, "rbs", row["version"], mode, pattern, *batch],
@@ -131,23 +131,31 @@ def run_rbs(row, root, pattern, binary, log, timeout):
                 result.update(exit=124, error=str(exc))
             output.seek(0)
             data = output.read()
-        log.write(data)
-        log.flush()
-        text = data.decode(errors="replace")
-        marker = f'UPSTREAM rbs {row["version"]} {mode} {len(batch)} '
-        result["native"] = any(line.startswith(marker) and "/gruby_entry_" in line
-                               for line in text.splitlines())
-        result["loaded_all"] = loaded_all(text, "rbs", mode, len(batch), pattern)
-        counts = summary(text)
-        result.update(counts)
-        if counts and result["loaded_all"]:
-            row["summarized_files"] += len(batch)
-            for key, value in counts.items():
-                row[key] = row.get(key, 0) + value
-        row["native"] &= result["native"]
-        row["loaded_all"] &= result["loaded_all"] and bool(counts)
-        row["exit"] = row["exit"] or result["exit"]
-        row["batches"].append(result)
+        return result, data
+
+    # Independent guest filesystems allow parallel execution. Consume in
+    # manifest order so logs and the first nonzero exit stay deterministic.
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for result, data in pool.map(execute, batches):
+            batch = result["paths"]
+            log.write(("BATCH " + " ".join(batch) + "\n").encode())
+            log.write(data)
+            log.flush()
+            text = data.decode(errors="replace")
+            marker = f'UPSTREAM rbs {row["version"]} {mode} {len(batch)} '
+            result["native"] = any(line.startswith(marker) and "/gruby_entry_" in line
+                                   for line in text.splitlines())
+            result["loaded_all"] = loaded_all(text, "rbs", mode, len(batch), pattern)
+            counts = summary(text)
+            result.update(counts)
+            if counts and result["loaded_all"]:
+                row["summarized_files"] += len(batch)
+                for key, value in counts.items():
+                    row[key] = row.get(key, 0) + value
+            row["native"] &= result["native"]
+            row["loaded_all"] &= result["loaded_all"] and bool(counts)
+            row["exit"] = row["exit"] or result["exit"]
+            row["batches"].append(result)
     row["passed"] = passed(row)
 
 
@@ -187,7 +195,7 @@ def isolate_ffi(row, root, pattern, binary, timeout):
     (directory / "results.json").write_text(json.dumps(results, indent=2) + "\n")
 
 
-def run(name, vendor, timeout, seed=None, isolate=False):
+def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
     repo, tag, pattern, digest, count = RELEASES[name]
     rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
                  max_memory=1 << 30, passed=False) for m in ("link", "load")]
@@ -225,7 +233,7 @@ def run(name, vendor, timeout, seed=None, isolate=False):
                                    env=dict(os.environ, GRUBYNATIVE=mode), stdout=log,
                                    stderr=subprocess.STDOUT, check=True, timeout=timeout)
                     if name == "rbs":
-                        run_rbs(row, root, pattern, binary, log, timeout)
+                        run_rbs(row, root, pattern, binary, log, timeout, rbs_jobs)
                         continue
                     args = [binary, name, version, mode, pattern]
                     if seed is not None and name in ("sqlite3", "bootsnap", "nokogiri"):
@@ -262,7 +270,11 @@ def main():
     parser.add_argument("--seed", type=int, help="Minitest seed for sqlite3, bootsnap and nokogiri")
     parser.add_argument("--isolate-ffi", action="store_true",
                         help="also run every FFI spec in a separate VM for diagnosis")
+    parser.add_argument("--rbs-jobs", type=int, default=1,
+                        help="number of independent RBS batch VMs to run concurrently")
     args = parser.parse_args()
+    if args.rbs_jobs < 1:
+        parser.error("--rbs-jobs must be positive")
     names = args.gems or list(RELEASES)
     if set(names) - RELEASES.keys():
         parser.error("unknown gem")
@@ -280,7 +292,7 @@ def main():
                 manifest.write_bytes((CONFIG / "test-gems.txt").read_bytes() + extra.read_bytes())
                 dependencies = Path(tmp) / name
                 subprocess.run([GRUBY, "gem", "install", "-dir", dependencies, manifest], check=True)
-            results = run(name, dependencies, args.timeout, args.seed, args.isolate_ffi)
+            results = run(name, dependencies, args.timeout, args.seed, args.isolate_ffi, args.rbs_jobs)
             rows.extend(results)
             print(json.dumps(results), flush=True)
             (REPORT / f"{name}.json").write_text(json.dumps(results, indent=2) + "\n")
