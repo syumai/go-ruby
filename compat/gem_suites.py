@@ -80,7 +80,7 @@ def loaded_all(output, name, mode, count, pattern):
 def run(name, vendor, timeout):
     repo, tag, pattern, digest, count = RELEASES[name]
     rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
-                 passed=False) for m in ("link", "load")]
+                 max_memory=1 << 30, passed=False) for m in ("link", "load")]
     with tempfile.TemporaryDirectory(dir=REPORT) as work:
         work = Path(work)
         root = work / "root"
@@ -108,7 +108,8 @@ def run(name, vendor, timeout):
                                    env=dict(os.environ, GRUBYNATIVE=mode), stdout=log,
                                    stderr=subprocess.STDOUT, check=True, timeout=timeout)
                     result = subprocess.run([binary, name, version, mode, pattern],
-                                            env=dict(os.environ, GRUBY_GUEST_PROCESSES='1'),
+                                            env=dict(os.environ, GRUBY_GUEST_PROCESSES='1',
+                                                     GRUBY_MAX_MEMORY=str(row['max_memory'])),
                                             stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
                     row["exit"] = result.returncode
                 except (OSError, subprocess.SubprocessError) as exc:

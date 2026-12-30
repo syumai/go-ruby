@@ -38,7 +38,7 @@ flowchart TD
 
 [NewSession](../../ruby.go) は[標準ライブラリ](../../internal/files.go)の展開結果をプロセスで共有し、VMごとに書き込み可能なファイルシステムを作る。[Reactor](../../internal/reactor.go) はGoに変換済みのCRubyを初期化する。Rubyのアプリ本体は起動したCRubyが解釈する。アプリをGoソースへ変換する工程はない。
 
-[Config](../../config.go) の FS、Env、DataDir、Databases がホストとの境界になる。通常のRuby例外ではセッションを継続できる。評価中のキャンセルやトラップはVMを破棄する。`MaxMemoryBytes` は1 VMの線形メモリの成長上限で、既定は256 MiB。Goのヒープ、ファイルのコピー、ネイティブ拡張の確保、全ワーカーの合計は別に見積もる。
+[Config](../../config.go) の FS、Env、DataDir、Databases がホストとの境界になる。通常のRuby例外ではセッションを継続できる。評価中のキャンセルやトラップはVMを破棄する。`MaxMemoryBytes` は1 VMの線形メモリの成長上限で、既定は256 MiBで、最大1 GiBまで指定できる。Goのヒープ、ファイルのコピー、ネイティブ拡張の確保、全ワーカーの合計は別に見積もる。
 
 ## 依存、ビルドと拡張
 

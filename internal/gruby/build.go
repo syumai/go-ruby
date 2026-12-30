@@ -105,7 +105,7 @@ func buildProgram(ctx context.Context, tree fs.FS, server bool, args []string, o
 		for _, name := range rackLimits {
 			f.Func(name, "default Rack worker setting", func(value string) error {
 				n, err := strconv.Atoi(value)
-				if err != nil || n < 0 || name == "workers" && n == 0 || name == "max-memory" && n > 256<<20 || name == "snapshot" && n > 2 || (name == "prewarm" || name == "stream" || name == "cable") && n > 1 || name == "shutdown-timeout" && n > 86400 || name == "jobs" && n > 60000 {
+				if err != nil || n < 0 || name == "workers" && n == 0 || name == "max-memory" && n > 1<<30 || name == "snapshot" && n > 2 || (name == "prewarm" || name == "stream" || name == "cable") && n > 1 || name == "shutdown-timeout" && n > 86400 || name == "jobs" && n > 60000 {
 					return fmt.Errorf("invalid %s", name)
 				}
 				defaults = append(defaults, "-"+name, value)

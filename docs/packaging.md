@@ -66,7 +66,7 @@ precedence over environment variables, then build defaults.
 | `-snapshot` | `GRUBY_SNAPSHOT` | 0 | Use 1 for pristine CRuby or 2 for verified Rack 3.2.9 preloading |
 | `-workers` | `GRUBY_WORKERS` | 1 | Persistent VMs to boot before listening |
 | `-max-requests` | `GRUBY_MAX_REQUESTS` | 0 | Retire after this many calls per VM. Zero disables scheduled replacement |
-| `-max-memory` | `GRUBY_MAX_MEMORY` | 0 | Linear memory bytes per VM. Zero uses the 256 MiB reactor ceiling |
+| `-max-memory` | `GRUBY_MAX_MEMORY` | 0 | Linear memory bytes per VM. Zero uses 256 MiB. Maximum 1 GiB |
 | `-max-inflight` | `GRUBY_MAX_INFLIGHT` | 0 | Limit requests per pool from upload to final write. Excess receives 503 |
 | `-prewarm` | `GRUBY_PREWARM` | 0 | Use 1 to boot replacements immediately after retirement |
 | `-stream` | `GRUBY_STREAM` | 0 | Use 1 to flush chunks synchronously, bypassing the 16 MiB buffered response limit |

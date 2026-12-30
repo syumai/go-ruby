@@ -78,8 +78,8 @@ func (r *Reactor) Open(ctx context.Context, cfg Config, maxBytes uint64) error {
 	if maxBytes == 0 {
 		maxBytes = 256 << 20
 	}
-	if maxBytes > 256<<20 || maxBytes < uint64(len(wasm2go.Memory(r.m.g))) {
-		return fmt.Errorf("linear memory limit %d outside reactor range %d..%d", maxBytes, len(wasm2go.Memory(r.m.g)), 256<<20)
+	if maxBytes > 1<<30 || maxBytes < uint64(len(wasm2go.Memory(r.m.g))) {
+		return fmt.Errorf("linear memory limit %d outside reactor range %d..%d", maxBytes, len(wasm2go.Memory(r.m.g)), 1<<30)
 	}
 	wasm2go.SetMaxMemory(r.m.g, maxBytes)
 	_, err := r.call(ctx, func() (string, error) {

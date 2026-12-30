@@ -1,4 +1,9 @@
+import json
+from pathlib import Path
+import tempfile
 import unittest
+
+from gem_report import checklist, format_row
 
 from gem_suites import RELEASES, loaded_all, summary
 
@@ -28,6 +33,23 @@ class UpstreamReports(unittest.TestCase):
         self.assertTrue(loaded_all("UPSTREAM_LOADED nokogiri load 101\n" + line, *args))
         self.assertFalse(loaded_all("0 examples, 0 failures, 3 errors occurred outside of examples",
                                     "nio4r", "link", 3, "spec/**/*_spec.rb"))
+
+    def test_checklist(self):
+        self.assertEqual(format_row(None), "未実行")
+        self.assertEqual(format_row({"native": True}), "集計前に停止")
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            path = directory / "date.json"
+            _, tag, _, sha, count = RELEASES["date"]
+            row = dict(gem="date", version=tag[1:], sha256=sha, files=int(count),
+                       mode="link", native=True, loaded_all=True, exit=0, tests=1, passed=True)
+            path.write_text(json.dumps([row]))
+            self.assertIn("[ ] date", "\n".join(checklist(directory)))
+            path.write_text(json.dumps([row, dict(row, mode="load")]))
+            self.assertIn("[x] date", "\n".join(checklist(directory)))
+            path.write_text(json.dumps([row, row]))
+            with self.assertRaises(ValueError):
+                list(checklist(directory))
 
     def test_minitest(self):
         line = "465 runs, 528 assertions, 28 failures, 135 errors, 44 skips"
