@@ -6,7 +6,10 @@ abort "wrong runtime" unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_MODE
 $LOAD_PATH.unshift("/test", "/test/lib", "/spec", *Dir["/vendor/*/lib"])
 # RBS invokes Bundler in fresh Ruby children. Expose the same pinned gems there.
 ENV["RUBYLIB"] = Dir["/vendor/*/lib"].join(File::PATH_SEPARATOR) if name == "rbs"
-ENV["MAKE"] = "ruby /verify_build.rb" if name == "ffi"
+if name == "ffi"
+  ENV["MAKE"] = "ruby /verify_build.rb"
+  ENV["FFI_TEST_GC"] = "true"
+end
 require "rubygems"
 require(name == "nio4r" ? "nio" : name == "io-console" ? "io/console" : name)
 entry = case name
@@ -34,7 +37,9 @@ if name == "nio4r"
   puts "UPSTREAM_NATIVE nio4r ByteBuffer #{origin}"
 end
 if name == "ffi"
-  abort "wrong FFI bindings" unless FFI.method(:__bound_call).source_location.first == origin
+  %i[__bound_call __extra_call __callback_call].each do |method|
+    abort "wrong FFI binding #{method}" unless FFI.method(method).source_location.first == origin
+  end
   puts "UPSTREAM_NATIVE ffi __bound_call #{origin}"
 end
 files = if %w[rbs ffi].include?(name) && !ARGV.empty?
@@ -49,6 +54,10 @@ if pattern.start_with?("spec/")
   require "rspec/expectations"
   require "rspec/mocks"
   status = RSpec::Core::Runner.run(files.dup)
+  if name == "ffi"
+    abort "FFI GC specs excluded" if RSpec.configuration.exclusion_filter.rules.key?(:gc_dependent)
+    puts "UPSTREAM_FFI_GC enabled"
+  end
   # RSpec also records attempted files that failed during load. The report
   # checks its outside-example error count separately.
   missing = files.reject { |file| RSpec.configuration.loaded_spec_files.include?(file) }

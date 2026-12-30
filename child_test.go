@@ -19,6 +19,18 @@ func TestGuestProcesses(t *testing.T) {
    p IO.popen({"FOO"=>"guest"}, ["ruby", "-e", "print ENV['FOO']"], &:read)
    p IO.popen("ruby -v", &:read).strip == RUBY_DESCRIPTION
  end`, "\"123\\n\"\n\"from guest\\n\"\n\"from guest\\n\"\n\"guest\"\ntrue\n"},
+		{`parent = Thread.current
+ parent[:key] = :main
+ child = Thread.new do
+   Thread.current.name = "worker"
+   Thread.current[:key] = :child
+   Thread.pass
+   [Thread.current, Thread.current[:key]]
+ end
+ p child.is_a?(Thread), Thread.list.include?(child)
+ worker, key = child.value
+ p worker.equal?(child), worker.name, key, parent[:key], Thread.list.include?(child)
+`, "true\ntrue\ntrue\n\"worker\"\n:child\n:main\nfalse\n"},
 		{`queue = Queue.new
  failed = Thread.new { raise "worker failed" }
  producer = Thread.new { queue << :ok }

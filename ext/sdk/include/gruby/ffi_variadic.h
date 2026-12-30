@@ -1,6 +1,7 @@
 // Additional build-time call shapes. Never let guest data choose an ABI
 // type independently of the format that the native implementation consumes.
 #include <pthread.h>
+#include "ffi_joined.h"
 
 enum { GR_FFI_MAX_VALUES = 32, GR_FFI_HANDLES = 8, GR_FFI_JOBS = 2 };
 
@@ -115,6 +116,7 @@ static VALUE g_ffi_extra(VALUE self, VALUE id, VALUE data) {
   gr_ffi_extra fn = gr_ffi_extras[NUM2ULL(id)];
   const char *p = RSTRING_PTR(data);
   size_t n = RSTRING_LEN(data);
+  if (fn.kind >= 7) return gr_ffi_joined(fn, p, n);
   if (fn.kind <= 2) return gr_ffi_format(fn, p, n);
   gr_ffi_pool *pool = gruby_vm_data(sizeof(gr_ffi_pool), gr_ffi_cleanup);
   if (fn.kind == 3) {

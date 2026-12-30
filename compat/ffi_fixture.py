@@ -113,6 +113,9 @@ def build(root, config, log, timeout):
             "BoolTest.o", "NumberTest.o", "EnumTest.o", "BitmaskTest.o", "LastErrorTest.o", "UnionTest.o",
             "GlobalVariable.o", "PointerTest.o", "StringTest.o", "FunctionTest.o",
             "PipeHelperPosix.o", "ClosureTest.o", "StructTest.o", "VariadicTest.o")],
+        "joined_notifications": {
+            "testAsyncCallback": None,
+            "testAsyncCallbackDelayedRegister": "testAsyncCallbackDelayedTrigger"},
         "variadic_callbacks": {"testClosureVrDva": 1, "testClosureVrILva": 2},
         "blocking_handles": {"testBlockingOpen": {
             "close": "testBlockingClose",

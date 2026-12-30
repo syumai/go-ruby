@@ -528,6 +528,17 @@ def ffi_bindings(lib, notices)
       end
     end
   end
+  spec.fetch("joined_notifications", {}).each do |name, trigger|
+    group = extras.size
+    callback = [:callback, [:int], :void]
+    if trigger.nil?
+      extra.call(name, [callback, :int], :void, 7, group, "void @(void (*)(int), int)")
+    else
+      extra.call(name, [callback], :void, 8, group, "void @(void (*)(int))")
+      extra.call(trigger, [:int], :void, 9, group, "void @(int)")
+      functions[trigger][6][1] = group
+    end
+  end
   abort "empty FFI table" if entries.empty? && extras.size == 1
   entries << "{0}" if entries.empty?
   abort "invalid FFI library" unless String === spec["library"] && !spec["library"].empty?
@@ -574,6 +585,7 @@ def ffi_calls(root, lib, archive, notices)
   FileUtils.cp("#{SDK}/include/gruby/ffi_guest.rb", "#{lib}/gruby_ffi_guest.rb")
   FileUtils.cp("#{SDK}/include/gruby/ffi_struct.rb", "#{lib}/gruby_ffi_struct.rb")
   FileUtils.cp("#{SDK}/include/gruby/ffi_variadic.rb", "#{lib}/gruby_ffi_variadic.rb")
+  FileUtils.cp("#{SDK}/include/gruby/ffi_dispatcher.rb", "#{lib}/gruby_ffi_dispatcher.rb")
   @ffi_objects = ffi_bindings(lib, notices)
   path = "#{lib}/ffi/library.rb"
   library = File.read(path).sub("require 'ffi/dynamic_library'", "")

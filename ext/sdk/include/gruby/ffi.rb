@@ -73,6 +73,7 @@ module FFI
   require_relative "gruby_ffi_struct"
 
   require_relative "gruby_ffi_guest"
+  require_relative "gruby_ffi_dispatcher"
 
   class DynamicLibrary
     RTLD_LAZY = 1
@@ -215,13 +216,16 @@ module FFI
       result, args = @type.return_type, @type.param_types
       name = name.binding if DynamicLibrary::Symbol === name
       if block || name.respond_to?(:call)
+        CallbackDispatcher.start if defined?(GuestProcess::Task)
         @callable = block || name
         return
       end
       raise TypeError unless Array === name || String === name
       @bound = Array === name
       @op, expected, returns, @output, identity, @accessor, extra = @bound ? name : SIGNATURES.fetch(name)
-      if extra && extra.first != :tail
+      if extra && [7, 8, 9].include?(extra.first)
+        @notification = extra
+      elsif extra && extra.first != :tail
         raise ArgumentError unless [3, 4, 5].include?(extra.first)
         @handle = extra.first
       end
@@ -276,6 +280,7 @@ module FFI
         return Type::Mapped === @return_type ? @return_type.from_native(value, nil) : value
       end
       return FFI.__native_call(@op, *args) unless @bound
+      return CallbackDispatcher.invoke(@op, @notification, args) if @notification
       return BlockingHandle.invoke(@op, @handle, args) if @handle
       return access(*args) if @accessor
       if @word_identity

@@ -19,6 +19,23 @@ cat >"$tmp/probe.c" <<'C'
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdarg.h>
+#include <pthread.h>
+typedef void (*listener)(int);
+typedef struct { listener fn; int value; } event;
+static listener subscriber;
+static void *deliver(void *arg) {
+  event *e = arg;
+  e->fn(e->value);
+  return NULL;
+}
+void probe_post(listener fn, int value) {
+  pthread_t worker;
+  event e = { fn, value };
+  if (!pthread_create(&worker, NULL, deliver, &e))
+    pthread_join(worker, NULL);
+}
+void probe_register(listener fn) { subscriber = fn; }
+void probe_trigger(int value) { probe_post(subscriber, value); }
 void probe_pack(int64_t *out, const char *fmt, ...) {
   va_list args;
   va_start(args, fmt);
@@ -64,6 +81,7 @@ cat >"$tmp/bindings.json" <<JSON
 {"library":"probe","objects":["$tmp/probe.o"],"license":"$PWD/LICENSE","records":{"vec":["double",2]},
   "callbacks":{"unary":[["int"],"int"],"second":[["int"],"int"]},
   "format_outputs":{"probe_pack":[["buffer_out","string"],"void","id"]},
+  "joined_notifications":{"probe_post":null,"probe_register":"probe_trigger"},
   "variadic_callbacks":{"probe_combine":1},
   "accessors":{"probe_read":["read","int"]},"functions":{
   "probe_flip":[["bool"],"bool"], "probe_pair":[["int","buffer_out"],"void",16],
@@ -85,6 +103,10 @@ module Probe
   attach_function :probe_pack, [:buffer_out, :string, :varargs], :void
   callback :unary, [:int], :int
   attach_function :probe_combine, [:int, :varargs], :int
+  callback :listener, [:int], :void
+  attach_function :probe_post, [:listener, :int], :void
+  attach_function :probe_register, [:listener], :void
+  attach_function :probe_trigger, [:int], :void
   attach_function :probe_twice, [:int, :unary], :int
   attach_function :probe_swap, [Vector.by_value], Vector.by_value
   attach_function :probe_sum, [:pointer], :double
@@ -93,6 +115,29 @@ module Probe
   attach_function :probe_flip, [:bool], :bool
   attach_function :probe_pair, [:int, :buffer_out], :void
 end
+begin
+  Probe.probe_trigger(0)
+  raise "unregistered handler"
+rescue ArgumentError
+end
+events = []
+caller_thread = Thread.current
+Probe.probe_register { |n| events << [Thread.current, n] }
+Probe.probe_trigger(17)
+Probe.probe_post(-3) { |n| events << [Thread.current, n] }
+Probe.probe_register { |n| events << [Thread.current, n * 2] }
+Probe.probe_trigger(4)
+raise unless events.map(&:last) == [17, -3, 8]
+raise unless events.map(&:first).uniq.size == 3
+raise unless events.all? { |t, _| t.is_a?(Thread) && t != caller_thread && !t.alive? }
+begin
+  Probe.probe_post(5) { raise RangeError, "post failed" }
+  raise "unhandled callback error"
+rescue RangeError => error
+  raise unless error.message == "post failed"
+end
+Probe.probe_trigger(3)
+raise unless events.last.last == 6
 buf = FFI::Buffer.new(:long_long, 2)
 Probe.probe_pack(buf, "id", :int, -17, :double, 2.25)
 raise unless buf.read_array_of_int64(2) == [-17, 2]
@@ -159,6 +204,6 @@ puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} ffi static bindings"
 RB
 for mode in link load; do
   GRUBYNATIVE=$mode "$gruby" build -root "$tmp/app" -ext "$tmp/probe.grubyext" -o "$tmp/test"
-  PATH="$tmp" "$tmp/test" > "$tmp/result"
+  GRUBY_GUEST_PROCESSES=1 PATH="$tmp" "$tmp/test" > "$tmp/result"
   grep -Fx "ok wasm32-wasi $mode ffi static bindings" "$tmp/result"
 done

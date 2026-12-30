@@ -450,6 +450,29 @@ type. This selects slot 1 (zero-based) in the guest table. The SDK
 populates only that slot in an eight-slot temporary native table.
 No function pointer bytes cross the VM boundary.
 
+#### Notifications from native helper threads
+
+With `GRUBY_GUEST_PROCESSES=1`, a native function can post integer
+notifications from helper threads that it joins before returning.
+Declare `"joined_notifications": {"post": null, "subscribe": "trigger"}`
+to bind these signatures.
+
+```c
+void post(void (*notify)(int), int value);
+void subscribe(void (*notify)(int));
+void trigger(int value);
+```
+
+Only the static C collector runs on the foreign thread. Up to 64 values
+are copied per call. After the producer returns, a guest dispatcher
+runs each handler in its own cooperative Ruby thread. This supports
+notifications that need no immediate reply. The native producer must
+never wait for guest code or invoke the collector after the call.
+Registration must be repeatable because the SDK reinstalls the collector
+before each trigger. Guest handlers stay in their originating VM.
+Producers are serialized within an extension because the callback
+signature provides no context pointer.
+
 #### Variadic calls and blocking handles
 
 The SDK uses the gem's `VariadicInvoker` to resolve Ruby type/value pairs
@@ -497,7 +520,7 @@ Use only thread-safe native functions with bounded wait times.
 Bindings must match the real ABI, respect the declared bounds and never
 retain scratch pointers. Native code and the manifest are trusted. Native
 globals can be shared across sessions. Arbitrary dynamic libraries,
-asynchronous callbacks, arbitrary variadic tails and general pointer arguments
+detached callbacks, arbitrary variadic tails and general pointer arguments
 are unsupported.
 
 Run `sh scripts/test-ffi.sh` to verify both modes with and without bindings.

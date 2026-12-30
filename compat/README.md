@@ -171,7 +171,10 @@ The guest uses the upstream MAKE override to invoke a Ruby checker in a
 child VM. It verifies the arguments, input file list and SHA-256 hashes of
 the inputs and built library before reusing the build. No guest shell or
 host make command is provided. The shared library is checked as a build
-artifact. Calls use the linked objects.
+artifact. Calls use the linked objects. The guest enables the upstream
+`FFI_TEST_GC=true` option so the three GC-dependent pointer cleanup
+examples run. The runner checks the RSpec exclusion filter and requires
+a GC marker in both the combined and individual logs.
 
 RSpec stops before running examples when a spec fails to load. To also
 diagnose every pinned ffi file in its own VM, run

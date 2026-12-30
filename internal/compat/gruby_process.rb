@@ -213,10 +213,15 @@ module GuestProcess
     [pid, task.call]
   end
 
-  class Task
+  # Keep CRuby's Thread object for identity, name and thread-local data.
+  # WASI has no native scheduler, so run the actual block in a Fiber.
+  class Task < Thread
     @ready = []
+    @live = []
     class << self
-      attr_reader :ready
+      # Preserve Thread's allocator before installing Thread.new below.
+      alias new new
+      attr_reader :ready, :live
 
       def step
         task = ready.find(&:runnable?)
@@ -234,10 +239,21 @@ module GuestProcess
     end
 
     def initialize(*args, &block)
+      Kernel.raise ThreadError, "must be called with a block" unless block
+      begin
+        super() {}
+      rescue NotImplementedError
+        # thread_none.c initializes the thread and reports that no
+        # native worker can be started. Only the fiber invokes user code.
+      end
       @fiber = Fiber.new do
         Thread.current[:gruby_guest_task] = self
+        self[:gruby_guest_task] = self
         block.call(*args)
+      ensure
+        Task.live.delete(self)
       end
+      Task.live << self
       Task.ready << self
     end
     def status
@@ -266,10 +282,10 @@ module GuestProcess
         if runnable?
           resume
         elsif !Task.step
-          raise ThreadError, "no runnable guest task can unblock join"
+          Kernel.raise ThreadError, "no runnable guest task can unblock join"
         end
       end
-      raise @error if @error
+      Kernel.raise @error if @error
       self
     end
     def value
@@ -278,6 +294,7 @@ module GuestProcess
     end
     def alive? = @fiber && @fiber.alive?
     def kill
+      Task.live.delete(self)
       Task.ready.delete(self)
       @fiber = nil
       self
@@ -486,6 +503,15 @@ end
 Thread::Mutex.prepend(GuestProcess::MutexWait)
 
 class Thread
+  class << self
+    alias guest_native_current current
+    alias guest_native_list list
+    def current
+      native = guest_native_current
+      native[:gruby_guest_task] || native
+    end
+    def list = guest_native_list + GuestProcess::Task.live
+  end
   def self.pass
     if Thread.current[:gruby_guest_task]
       Fiber.yield

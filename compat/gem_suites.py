@@ -176,7 +176,8 @@ def isolate_ffi(row, root, pattern, binary, timeout):
         text = target.read_text(errors="replace")
         result["native"] = ("UPSTREAM_NATIVE ffi __bound_call /" in text
                             and "Verified prebuilt FFI fixture " in text)
-        result["loaded_all"] = loaded_all(text, "ffi", mode, 1, pattern)
+        result["gc_enabled"] = "UPSTREAM_FFI_GC enabled" in text
+        result["loaded_all"] = result["gc_enabled"] and loaded_all(text, "ffi", mode, 1, pattern)
         result.update(summary(text))
         result["passed"] = passed(result)
         return result
@@ -246,6 +247,8 @@ def run(name, vendor, timeout, seed=None, isolate=False):
             if name == "ffi":
                 row["native"] &= ("UPSTREAM_NATIVE ffi __bound_call /" in output
                                   and "Verified prebuilt FFI fixture " in output)
+                row["gc_enabled"] = "UPSTREAM_FFI_GC enabled" in output
+                row["loaded_all"] &= row["gc_enabled"]
                 if isolate:
                     isolate_ffi(row, root, pattern, binary, timeout)
             row["passed"] = passed(row)
