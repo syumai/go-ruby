@@ -103,6 +103,7 @@ long-running guest code. Provide bounded input and limit host resources
 externally for untrusted workloads. Captured output buffers are unbounded.
 
 Config accepts Args, Env (KEY=VALUE entries), Stdin, FS and LoadPaths.
+The guest's `HOME` defaults to its private `/tmp` unless supplied in Env.
 The VM has a private writable in-memory filesystem. FS is a snapshot copied
 at startup with symlinks skipped. Writes to this snapshot are discarded on shutdown.
 Choose a small dedicated app directory and exclude credentials. No host

@@ -1,3 +1,6 @@
+# WASI has no passwd database. Keep tilde expansion in the private guest FS.
+ENV["HOME"] ||= "/tmp"
+
 # CRuby normally loads this through RubyGems before application startup.
 require "rbconfig" if defined?(GRUBY_NATIVE_GEMS) && GRUBY_NATIVE_GEMS.key?("bootsnap")
 

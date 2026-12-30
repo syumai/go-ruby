@@ -176,3 +176,19 @@ func TestStaticExtensions(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestGuestHome(t *testing.T) {
+	t.Setenv("HOME", "/host-private")
+	for _, tc := range []struct {
+		env  []string
+		want string
+	}{
+		{nil, "/tmp"},
+		{[]string{"HOME=/custom"}, "/custom"},
+	} {
+		r, err := ruby.Run(t.Context(), `puts Dir.home, File.expand_path("~/.rdoc")`, ruby.Config{Env: tc.env})
+		if err != nil || r.Stdout != tc.want+"\n"+tc.want+"/.rdoc\n" {
+			t.Fatal(r, err)
+		}
+	}
+}
