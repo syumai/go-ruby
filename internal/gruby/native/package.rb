@@ -201,6 +201,7 @@ def compile(root, name, ext)
         file.puts %Q{xml_relax_ng.o: override CPPFLAGS += -DGR_NOKO_SCHEMA=1 -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts "nokogiri.o: override CPPFLAGS += -DGR_NOKO_INIT"
         file.puts "html4_document.o xml_document.o: override CPPFLAGS += -DGR_NOKO_DOC"
+        file.puts "xml_document.o: override CPPFLAGS += -DGR_NOKO_XML_DOC"
         file.puts "xml_xpath_context.o: override CPPFLAGS += -DGR_NOKO_XPATH"
         file.puts "html4_entity_lookup.o: override CPPFLAGS += -DGR_NOKO_ENTITY"
       elsif name == "ffi"

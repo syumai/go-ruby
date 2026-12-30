@@ -249,10 +249,19 @@ word gr_xml_snapshot(xmlDocPtr doc, word errors) {
   gr_doc = NULL;
   doc->_private = NULL;
   int discarded = 0;
+  // The normalized markup omits the declaration. Keep the parser's
+  // metadata before g_snapshot releases the libxml document.
+  char version[32] = {0}, encoding[128] = {0};
+  if (doc->version && xmlStrlen(doc->version) < (int)sizeof(version))
+    memcpy(version, doc->version, xmlStrlen(doc->version));
+  if (doc->encoding && xmlStrlen(doc->encoding) < (int)sizeof(encoding))
+    memcpy(encoding, doc->encoding, xmlStrlen(doc->encoding));
   VALUE out = g_snapshot(doc, &discarded);
   if (discarded && !RARRAY_LEN((VALUE)errors))
     rb_ary_push((VALUE)errors, rb_utf8_str_new_cstr("Unsupported or excessive XML entity expansion"));
   rb_ary_push(out, (VALUE)errors);
+  rb_ary_push(out, *version ? rb_utf8_str_new_cstr(version) : Qnil);
+  rb_ary_push(out, *encoding ? rb_utf8_str_new_cstr(encoding) : Qnil);
   return (word)out;
 }
 word gr_xml_description(word *args) {
@@ -302,6 +311,77 @@ static VALUE g_watch(VALUE owner, VALUE enabled) {
   unsigned count = session->errors;
   session->errors = 0;
   return UINT2NUM(count);
+}
+
+// Use libxml's HTML serializer for XML elements too. Its rules for
+// void elements and raw text differ from xmlNodeDump.
+static VALUE g_element_html(VALUE owner, VALUE input) {
+  (void)owner;
+  Check_Type(input, T_STRING);
+  g_xpath_state *s = g_xpath_data();
+  g_xpath_clear(s);
+  s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 0);
+  if (!s->doc || s->doc->intSubset || s->doc->extSubset || !xmlDocGetRootElement(s->doc)) {
+    g_xpath_clear(s);
+    return Qnil;
+  }
+  s->buffer = xmlBufferCreate();
+  if (!s->buffer || g_html_dump(s->buffer, s->doc, xmlDocGetRootElement(s->doc)) < 0)
+    rb_raise(g_syntax, "cannot serialize HTML element");
+  VALUE data = rb_utf8_str_new((const char *)xmlBufferContent(s->buffer), xmlBufferLength(s->buffer));
+  g_xpath_clear(s);
+  return data;
+}
+
+void gr_remove_namespaces(xmlDocPtr);
+static VALUE g_strip_namespaces(VALUE owner, VALUE input) {
+  (void)owner;
+  Check_Type(input, T_STRING);
+  xmlDocPtr doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 0);
+  if (!doc || doc->intSubset || doc->extSubset) {
+    if (doc) xmlFreeDoc(doc);
+    rb_raise(g_syntax, "expected XML without a DTD");
+  }
+  gr_remove_namespaces(doc);
+  int discarded = 0;
+  return g_snapshot(doc, &discarded);
+}
+
+static VALUE g_format_xml(VALUE owner, VALUE input, VALUE indentation, VALUE options) {
+  (void)owner;
+  Check_Type(input, T_STRING);
+  const char *indent = StringValueCStr(indentation);
+  int flags = NUM2INT(options) & (XML_SAVE_FORMAT | XML_SAVE_NO_DECL | XML_SAVE_NO_EMPTY);
+  g_xpath_state *s = g_xpath_data();
+  g_xpath_clear(s);
+  s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 0);
+  if (!s->doc || s->doc->intSubset || s->doc->extSubset || strlen(indent) > 128) {
+    g_xpath_clear(s);
+    return Qnil;
+  }
+  // g_reparse reads a UTF-8 snapshot. The original document had no
+  // encoding declaration. Remove the synthetic encoding before saving.
+  const xmlChar *encoding = s->doc->encoding;
+  s->buffer = xmlBufferCreate();
+  if (!s->buffer) rb_raise(g_syntax, "cannot allocate XML output");
+  // Older libxml2 versions expose indentation only through thread-local
+  // settings. Restore both before any SDK operation can raise.
+  const char *previous = xmlTreeIndentString;
+  int enabled = xmlIndentTreeOutput;
+  s->doc->encoding = NULL;
+  xmlTreeIndentString = indent;
+  xmlIndentTreeOutput = *indent != 0;
+  xmlSaveCtxtPtr save = xmlSaveToBuffer(s->buffer, NULL, flags);
+  long written = save ? xmlSaveDoc(save, s->doc) : -1;
+  int status = save ? xmlSaveClose(save) : -1;
+  s->doc->encoding = encoding;
+  xmlTreeIndentString = previous;
+  xmlIndentTreeOutput = enabled;
+  if (written < 0 || status < 0)
+    rb_raise(g_syntax, "failed to format XML");
+  VALUE data = rb_utf8_str_new((const char *)xmlBufferContent(s->buffer), xmlBufferLength(s->buffer));
+  g_xpath_clear(s);
+  return data;
 }
 
 static VALUE g_xml_save(VALUE owner, VALUE input, VALUE encoding) {
@@ -423,7 +503,10 @@ static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover, VALUE o
     rb_raise(g_syntax, "document exceeds SDK limits");
   VALUE flags =
       INT2NUM(XML_PARSE_NONET | (RTEST(recover) ? XML_PARSE_RECOVER : 0));
-  if (!g_input_encoding(encoding)) encoding = rb_str_new_cstr("UTF-8");
+  // Let xmlReadMemory detect a declaration. The upstream translation
+  // unit represents nil as a zero word, unlike the SDK's Qnil handle.
+  if (!g_input_encoding(encoding))
+    encoding = RTEST(html) ? rb_str_new_cstr("UTF-8") : (VALUE)0;
   Check_Type(input, T_STRING);
   g_replacement_limit = g_entity_limit(RSTRING_LEN(input));
   g_can_recover = RTEST(recover);
@@ -640,6 +723,12 @@ void Init_gruby_nokogiri(void) {
                              g_xml_versions, 0);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "watch_errors",
                              g_watch, 1);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "strip_namespaces",
+                             g_strip_namespaces, 1);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "format_xml",
+                             g_format_xml, 3);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "element_html",
+                             g_element_html, 1);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "save_xml",
                              g_xml_save, 2);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "html_element",

@@ -216,9 +216,24 @@ Ruby Document, Node, NodeSet and fragment APIs. The SDK implements a subset
 of editing operations on these snapshots and uses libxml2 for element and
 attribute serialization. When moving siblings between documents, the
 adapter materializes subsequent subtrees before their positions change.
-This can be expensive on large trees. Moving nodes can invalidate paths and cached
-objects. Namespace inheritance, formatting and node identity after edits
-remain incomplete.
+XML moves reuse the nearest declaration with the same prefix and URI.
+If the destination shadows that prefix, the moved element redeclares it.
+After edits, XPath lookups index materialized XML elements by their positions
+so they can return existing Ruby objects. Rebuilding snapshots can be
+expensive on large trees. Paths, attribute identity, text node identity and
+namespace inheritance across fragments still have limitations.
+
+The XML memory reader takes version and encoding metadata from libxml2.
+Attribute values retain text and entity references as separate child nodes.
+Replacing an attribute detaches these children. The guest tracks inherited
+`xml:lang`, explicit line numbers and document decorators. Converting XML
+elements to HTML uses libxml2's HTML serialization rules for empty elements.
+For XML snapshots without a DTD, `remove_namespaces!` calls the original
+`xml_document.c` implementation. The SDK holds detached namespace declarations
+until the walk finishes and releases them before returning the new snapshot.
+Look up nodes again after removal. Existing wrappers still refer to the
+previous snapshot. XML indentation uses libxml2 for unencoded documents
+without a DTD or numeric references. Other output options remain partial.
 
 HTML4 uses the gem's Document and EncodingReader classes for metadata and
 encoding detection. The SDK buffers IO input in the guest before passing

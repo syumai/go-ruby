@@ -121,6 +121,21 @@ static VALUE g_element_path(xmlNodePtr node) {
   }
   return NOKOGIRI_STR_NEW2(p);
 }
+// Preserve libxml's attribute child boundaries when the value contains
+// entity references. Never descend through an entity into its declaration.
+static VALUE g_attribute_parts(xmlAttrPtr attr) {
+  xmlNodePtr first = attr->children;
+  if (!first || (first->type == XML_TEXT_NODE && !first->next))
+    return Qnil;
+  VALUE parts = rb_ary_new();
+  for (xmlNodePtr part = first; part; part = part->next) {
+    if (part->type == XML_ENTITY_REF_NODE)
+      rb_ary_push(parts, rb_ary_new_from_args(1, NOKOGIRI_STR_NEW2(part->name)));
+    else if (part->type == XML_TEXT_NODE)
+      rb_ary_push(parts, g_xpath_text(part));
+  }
+  return parts;
+}
 static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
   VALUE list = rb_ary_new();
   g_xpath_state *s = g_xpath_data();
@@ -148,9 +163,9 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
     VALUE attrs = rb_ary_new(), definitions = rb_ary_new();
     if (node->type == XML_ELEMENT_NODE) {
       for (xmlAttrPtr a = node->properties; a; a = a->next)
-        rb_ary_push(attrs, rb_ary_new_from_args(3, NOKOGIRI_STR_NEW2(a->name),
+        rb_ary_push(attrs, rb_ary_new_from_args(4, NOKOGIRI_STR_NEW2(a->name),
                                                g_xpath_text((xmlNodePtr)a),
-                                               g_xpath_namespace(a->ns)));
+                                               g_xpath_namespace(a->ns), g_attribute_parts(a)));
       for (xmlNsPtr ns = node->nsDef; ns; ns = ns->next)
         if (ns->href)
           rb_ary_push(definitions, g_xpath_namespace(ns));

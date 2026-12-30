@@ -116,6 +116,31 @@ VALUE gr_xml_content(xmlElementContentPtr);
 #define noko_init_test_global_handlers(...)                                    \
   __VA_OPT__(noko_init_test_global_handlers(void))
 #endif
+#ifdef GR_NOKO_XML_DOC
+// remove_namespaces! pins each unlinked xmlNs in an MRI st_table.
+// These documents are private to one call. Chain the pins through the
+// otherwise unused _private field without disturbing the ns->next walk.
+#undef TypedData_Get_Struct
+#define TypedData_Get_Struct(obj, type, data, out) ((out) = (type *)(obj))
+static VALUE remove_namespaces_bang(VALUE);
+static _Thread_local xmlNsPtr gr_pinned_ns;
+static void gr_pin_namespace(xmlNsPtr ns) {
+  ns->_private = gr_pinned_ns;
+  gr_pinned_ns = ns;
+}
+#undef st_insert
+#define st_insert(table, key, value) gr_pin_namespace((xmlNsPtr)(value))
+void gr_remove_namespaces(xmlDocPtr doc) {
+  remove_namespaces_bang((VALUE)doc);
+  while (gr_pinned_ns) {
+    xmlNsPtr ns = gr_pinned_ns;
+    gr_pinned_ns = ns->_private;
+    ns->_private = NULL;
+    ns->next = NULL;
+    xmlFreeNs(ns);
+  }
+}
+#endif
 #ifdef GR_NOKO_DOC
 void gr_xml_reader(int, VALUE (*)(VALUE, VALUE, VALUE, VALUE, VALUE));
 #define rb_define_singleton_method(c, n, f, a)                                 \

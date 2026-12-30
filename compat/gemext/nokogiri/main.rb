@@ -173,6 +173,42 @@ raise unless page.css("p").map(&:text) == %w[first second]
 end
 comment = Nokogiri::XML("<r><!--hello--></r>").at_xpath("//comment()")
 raise unless comment.is_a?(Nokogiri::XML::Comment) && comment.to_xml == "<!--hello-->"
+# Rebind inherited declarations when moving between two prefix scopes.
+origin = Nokogiri.XML('<r xmlns:p="urn:old"><p:n><p:leaf/></p:n></r>')
+destination = Nokogiri.XML('<r xmlns:p="urn:new" xml:lang="fr"><p:first/></r>')
+moved = origin.at_xpath("//p:n")
+destination.root.add_child(moved)
+raise unless moved.namespace.href == "urn:old" && moved.namespace.document.equal?(destination)
+raise unless moved.namespace_definitions == [moved.namespace]
+raise unless moved.child.namespace.equal?(moved.namespace) && moved.child.namespace_definitions.empty?
+raise unless destination.at_xpath("//old:n", "old" => "urn:old").equal?(moved)
+raise unless moved.child.lang == "fr"
+raise unless Nokogiri.XML(destination.to_xml).at_xpath("//old:leaf", "old" => "urn:old")
+begin
+  moved.child.add_child(moved)
+  raise "accepted a cycle"
+rescue RuntimeError => e
+  raise unless e.message.include?("cycle")
+end
+raise unless destination.root.children.last.equal?(moved)
+entity_doc = Nokogiri.XML(<<~XML)
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE r [<!ENTITY label "tea">]>
+  <r title="a&label;b"/>
+XML
+raise unless entity_doc.version == "1.0" && entity_doc.encoding == "UTF-8"
+pieces = entity_doc.root.attribute("title").children.to_a
+entity_doc.root["title"] = "updated"
+raise unless pieces.map(&:to_s) == ["a", "&label;", "b"] && pieces.none?(&:parent)
+# Both a descendant and an attribute can reference a declaration that
+# remove_namespaces! needs to release.
+3.times do
+  stripped = Nokogiri.XML('<a:r xmlns:a="urn:a" xmlns:b="urn:b"><a:c b:key="tea"/></a:r>')
+  raise unless stripped.remove_namespaces!.equal?(stripped)
+  raise unless stripped.root.namespaces.empty? && stripped.at_xpath("/r/c")["key"] == "tea"
+  raise unless stripped.to_xml(indent: 4).include?("\n    <c ")
+  raise unless stripped.root.child.to_html == '<c key="tea"></c>'
+end
 namespaced = Nokogiri::XML('<root xmlns:p="urn:sample" p:id="abc"/>')
 raise unless namespaced.root.namespace_definitions.first.href == "urn:sample"
 attr = namespaced.root.attribute("id")
