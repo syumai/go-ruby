@@ -16,6 +16,7 @@ module Prism
       public_send(operation, File.binread(path), **options)
     end
   end
-  def self.parse_success?(source) = parse(source).success?
   def self.parse_failure?(source) = !parse_success?(source)
+  def self.parse_file_success?(path) = parse_success?(File.binread(path))
+  def self.parse_file_failure?(path) = !parse_file_success?(path)
 end

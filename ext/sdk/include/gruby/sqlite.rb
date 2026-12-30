@@ -16,6 +16,12 @@ module SQLite3
     def changes = NativeMemory.changes(@native_id)
     def total_changes = NativeMemory.total_changes(@native_id)
     def last_insert_row_id = NativeMemory.last_insert_row_id(@native_id)
+    def errmsg = NativeMemory.errmsg(@native_id)
+    def errcode = NativeMemory.errcode_(@native_id)
+    def busy_timeout=(value)
+      NativeMemory.set_busy_timeout(@native_id, value)
+      self
+    end
     def filename(*) = ""
     private :open_v2
   end

@@ -1,10 +1,13 @@
 require "sqlite3"
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("sqlite3") == "2.12.0"
-%w[open prepare step bind].each do |op|
+%w[open prepare step bind errmsg errcode_ set_busy_timeout].each do |op|
   raise op unless SQLite3::NativeMemory.method(op).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 db = SQLite3::Database.new(":memory:")
 raise unless db.is_a?(SQLite3::MemoryDatabase)
+raise unless db.errcode == 0 && db.errmsg.is_a?(String)
+db.busy_timeout = 250
+raise unless db.get_first_value("PRAGMA busy_timeout") == 250
 db.execute("create table books (id integer primary key, title text unique, cover blob)")
 db.transaction do
   raise unless db.transaction_active?

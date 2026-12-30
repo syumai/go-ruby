@@ -15,7 +15,10 @@ module RBS::WASM
         if [1, 2, 5, 6].include?(op)
           vars = args.shift&.map(&:to_s)&.join("\n")
         end
-        RBS.__native_parse(op, source, encoding, start, finish, vars, *args.values_at(0, 1, 2, 3))
+        status, length = RBS.__native_parse(op, source, encoding, start, finish, vars, *args.values_at(0, 1, 2, 3))
+        bytes = "".b
+        bytes << RBS.__native_read while bytes.bytesize < length
+        [status, bytes]
       end
     end
   end

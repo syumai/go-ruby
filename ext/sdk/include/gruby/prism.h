@@ -28,7 +28,14 @@ static VALUE g_prism_serialize(VALUE self, VALUE input, VALUE operation) {
   return result;
 }
 
+static VALUE g_prism_success(VALUE self, VALUE input) {
+  Check_Type(input, T_STRING);
+  return pm_serialize_parse_success_p((const uint8_t *)RSTRING_PTR(input),
+                                      RSTRING_LEN(input), NULL) ? Qtrue : Qfalse;
+}
+
 void Init_gruby_prism(void) {
   VALUE mod = rb_define_module("Prism");
+  rb_define_singleton_method(mod, "parse_success?", g_prism_success, 1);
   rb_define_singleton_method(mod, "__native_serialize", g_prism_serialize, 2);
 }

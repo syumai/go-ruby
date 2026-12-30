@@ -15,6 +15,19 @@ module Nokogiri
   class XML::Document
     attr_reader :errors
 
+    def xpath(path)
+      result = Native.xpath(@format == "html", @markup, path)
+      return result unless result.is_a?(Array)
+      nodes = XML::NodeSet.new(result.map do |name, text, markup, attrs|
+        node = XML::Node.new({"Name"=>name, "Text"=>text, "Markup"=>markup, "Attrs"=>attrs}, @format)
+        node.instance_variable_set(:@document, self)
+        decorate(node)
+        node
+      end)
+      decorate(nodes)
+      nodes
+    end
+
     def self.parse(source, url = nil, encoding = nil, options = nil)
       source = source.read if source.respond_to?(:read)
       read_memory(source.to_s, url, encoding, options)

@@ -32,6 +32,8 @@ static const EVP_CIPHER *ossl_evp_cipher_fetch(VALUE name, VALUE *holder) {
   VALUE mode = rb_str_new(RSTRING_PTR(name), RSTRING_LEN(name));
   const char *s = StringValueCStr(mode);
   if (strcmp(s, "aes-128-gcm") && strcmp(s, "aes-256-gcm") &&
+      strcmp(s, "aes-192-gcm") && strcmp(s, "aes-192-cbc") && strcmp(s, "aes-192-ctr") &&
+      strcmp(s, "aes-128-cbc") && strcmp(s, "aes-128-ctr") &&
       strcmp(s, "aes-256-cbc") && strcmp(s, "aes-256-ctr"))
     rb_raise(eCipherError, "unsupported cipher");
   const EVP_CIPHER *cipher = EVP_get_cipherbyname(s);

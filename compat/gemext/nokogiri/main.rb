@@ -9,6 +9,18 @@ raise unless entities["nbsp"] == 160 && entities.get("amp").name == "amp" && !en
 doc = Nokogiri::XML("<doc><item>豆 &amp; tea</item></doc>")
 raise unless doc.text == "豆 & tea" && doc.errors.empty?
 raise unless doc.at_xpath("//item").text == doc.text
+raise unless Nokogiri::Native.method(:xpath).source_location.first.include?("/gruby_entry_")
+catalog = Nokogiri::XML('<books><b id="1">豆</b><b id="2">茶</b></books>')
+raise unless catalog.xpath("count(//b)") == 2.0 && catalog.xpath("boolean(//b)")
+raise unless catalog.xpath("string(//b[2])") == "茶"
+raise unless catalog.xpath("//b/@id").map(&:text) == %w[1 2]
+raise unless catalog.at_xpath("//b[last()]")["id"] == "2"
+begin
+  catalog.xpath("//[")
+  raise "invalid XPath accepted"
+rescue Nokogiri::XML::SyntaxError
+end
+raise unless catalog.root.name == "books"
 page = Nokogiri::HTML("<p>first<p>second")
 raise unless page.css("p").map(&:text) == %w[first second]
 2.times do

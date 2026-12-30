@@ -30,6 +30,13 @@ static VALUE g_ffi_call(int argc, VALUE *argv, VALUE self) {
     ret = &ffi_type_ulong;
   } else if (op == 1 && n == 2) {
     call.function = (void *)strcmp;
+  } else if ((op == 4 || op == 5) && n == 2) {
+    call.function = op == 4 ? (void *)strspn : (void *)strcspn;
+    ret = &ffi_type_ulong;
+  } else if (op == 6 && n == 3) {
+    if (!RB_INTEGER_TYPE_P(argv[3]) || NUM2LL(argv[3]) < 0)
+      rb_raise(rb_eArgError, "invalid length");
+    call.function = (void *)strncmp;
   } else if (op == 2 && n == 3) {
     call.function = (void *)memcmp;
     Check_Type(argv[1], T_STRING);
@@ -73,7 +80,7 @@ static VALUE g_ffi_call(int argc, VALUE *argv, VALUE self) {
   if (ffi_prep_cif(&call.cif, FFI_DEFAULT_ABI, (unsigned)n, ret, types) != FFI_OK)
     rb_raise(rb_eRuntimeError, "libffi signature rejected");
   call_blocking_function(&call);
-  return op == 0 ? ULONG2NUM(result) : INT2NUM((int)(ffi_sarg)result);
+  return ret == &ffi_type_ulong ? ULONG2NUM(result) : INT2NUM((int)(ffi_sarg)result);
 }
 void Init_gruby_ffi(void) {
   rb_define_singleton_method(rb_define_module("FFI"), "__native_call", g_ffi_call, -1);

@@ -8,7 +8,12 @@ module LibProbe
   attach_function :strcmp, [:string, :string], :int
   attach_function :compare, :memcmp, [:buffer_in, :buffer_in, :size_t], :int
   attach_function :abs, [:int], :int
+  attach_function :strspn, [:string, :string], :size_t
+  attach_function :strcspn, [:string, :string], :size_t
+  attach_function :strncmp, [:string, :string, :size_t], :int
 end
+raise unless LibProbe.strspn("1122x", "12") == 4 && LibProbe.strcspn("abc/def", "/") == 3
+raise unless LibProbe.strncmp("abc", "abd", 2).zero? && LibProbe.strncmp("abc", "abd", 3) < 0
 raise unless LibProbe.strlen("雪") == 3 && LibProbe.abs(-42) == 42
 raise unless LibProbe.strcmp("a", "b") < 0
 raise unless LibProbe.compare("a\0b", "a\0c", 2) == 0 && LibProbe.compare("a\0b", "a\0c", 3) < 0

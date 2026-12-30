@@ -10,6 +10,16 @@ class BigDecimal
     return __wasm_mul(other) unless __sdk_decimal_pair?(other) && BigDecimal.limit.zero?
     BigDecimal(BigDecimal.__native_decimal(split, other.split, true))
   end
+  %i[< <= > >= ==].each do |op|
+    original = instance_method(op)
+    define_method(op) do |other|
+      if __sdk_decimal_pair?(other)
+        BigDecimal.__native_decimal(split, other.split, false).public_send(op, 0)
+      else
+        original.bind_call(self, other)
+      end
+    end
+  end
   private
   def __sdk_decimal_pair?(other)
     other.instance_of?(BigDecimal) && finite? && other.finite? &&

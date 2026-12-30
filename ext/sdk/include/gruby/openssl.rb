@@ -29,11 +29,11 @@ end
 class OpenSSL::Cipher
   def initialize(name)
     @mode = name.downcase
-    raise CipherError unless %w[aes-128-gcm aes-256-gcm aes-256-cbc aes-256-ctr].include?(@mode)
+    raise CipherError unless %w[aes-128-gcm aes-192-gcm aes-256-gcm aes-128-cbc aes-192-cbc aes-256-cbc aes-128-ctr aes-192-ctr aes-256-ctr].include?(@mode)
     @size = authenticated? ? 12 : 16
     encrypt
   end
-  def key_len = @mode == "aes-128-gcm" ? 16 : 32
+  def key_len = @mode.split("-")[1].to_i / 8
   def authenticated? = @mode.end_with?("-gcm")
   def update(data)
     raise CipherError unless @key&.bytesize == key_len && @iv&.bytesize == @size

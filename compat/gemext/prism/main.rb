@@ -1,6 +1,9 @@
 require "prism"
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("prism") == "2.3.0"
 raise unless Prism.method(:__native_serialize).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+raise unless Prism.method(:parse_success?).source_location.first.include?("/gruby_entry_")
+# A full serialized AST would exceed the SDK frame.
+raise unless Prism.parse_success?("x = 1\n" * 4000)
 code = "# hello\nclass Book < ApplicationRecord\n  validates :名, presence: true\nend"
 ast = Prism.parse(code)
 raise ast.errors.inspect unless ast.success?

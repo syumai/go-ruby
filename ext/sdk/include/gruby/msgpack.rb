@@ -3,13 +3,17 @@ module MessagePack
   class << self
     alias __wasm_pack pack
     def pack(value, io = nil, options = nil)
-      if io.nil? && options.nil? && DefaultFactory.registered_types(:packer).empty? &&
+      if (io.nil? || io.is_a?(IO) || (defined?(StringIO) && io.is_a?(StringIO))) && options.nil? && DefaultFactory.registered_types(:packer).empty? &&
           __native_packable?(value, 0)
         begin
-          return __native_pack(value)
+          bytes = __native_pack(value)
         rescue ArgumentError, RangeError
-          # The Wasm implementation can handle values beyond the SDK frame.
+          return __wasm_pack(value, io, options)
         end
+        return bytes unless io
+        # Guest IO must only be called once, even if write raises.
+        io.write(bytes)
+        return nil
       end
       __wasm_pack(value, io, options)
     end

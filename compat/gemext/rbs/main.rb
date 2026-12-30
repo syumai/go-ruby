@@ -4,6 +4,10 @@ raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("rbs") ==
 raise unless RBS.method(:__native_parse).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 raise unless RBS::Repository.default.gems.key?("date")
 raise unless File.file?(File.join(RBS::EnvironmentLoader::DEFAULT_CORE_ROOT, "array.rbs"))
+raise unless RBS.method(:__native_read).source_location.first.include?("/gruby_entry_")
+large_signature = (1..500).map { |i| "class Book#{i}\n  def name: () -> String\nend\n" }.join
+large_decls = RBS::Parser.parse_signature(large_signature).last
+raise unless large_decls.size == 500 && large_decls.last.name.to_s == "Book500"
 signature = "class Book\n  def title: () -> String\nend"
 _, _, declarations = RBS::Parser.parse_signature(signature)
 book = declarations.fetch(0)

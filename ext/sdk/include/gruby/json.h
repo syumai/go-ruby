@@ -37,14 +37,17 @@ struct generate_json_data {
 #define json_call_as_json(...) (g_fail(), Qnil)
 #define convert_string_subclass(...) (g_fail(), Qnil)
 #define rb_convert_type(...) (g_fail(), Qnil)
-#define fbuffer_append_str(...) g_fail()
-#define fbuffer_append_str_repeat(b, s, n) ((void)(n), g_fail())
+#define fbuffer_append_str(b, s) fbuffer_append(b, RSTRING_PTR(s), (size_t)RSTRING_LEN(s))
+static void fbuffer_append_str_repeat(FBuffer *, VALUE, size_t);
 static void fbuffer_append(FBuffer *buf, const char *s, size_t n) {
   FBuffer *v = buf;
   if (n > v->capacity - v->len)
     rb_raise(rb_eArgError, "JSON output exceeds SDK frame");
   memcpy(v->ptr + v->len, s, n);
   v->len += n;
+}
+static void fbuffer_append_str_repeat(FBuffer *b, VALUE s, size_t n) {
+  while (n--) fbuffer_append_str(b, s);
 }
 static void fbuffer_append_char(FBuffer *buf, char c) {
   fbuffer_append(buf, &c, 1);
@@ -69,6 +72,7 @@ static void fbuffer_inc_capa(FBuffer *b, size_t n) {
   if (n > b->capacity - b->len)
     rb_raise(rb_eArgError, "JSON output exceeds SDK frame");
 }
+#define json_to_s(obj) (g_fail(), Qnil)
 #include "numbers.h"
 static void generate_json(FBuffer *buf, struct generate_json_data *data, VALUE obj) {
   switch (TYPE(obj)) {
@@ -87,7 +91,7 @@ static void generate_json(FBuffer *buf, struct generate_json_data *data, VALUE o
   default: rb_raise(rb_eArgError, "unsupported JSON value");
   }
 }
-static VALUE g_json_generate(VALUE self, VALUE obj) {
+static VALUE g_json_generate_options(VALUE self, VALUE obj, VALUE opts) {
   size_t left = sizeof(gruby_sdk_state.strings) - gruby_sdk_state.offset;
   if (left < 256) rb_raise(rb_eArgError, "JSON input too large");
   VALUE str = rb_str_new(NULL, left > 65000 ? 65000 : (long)left - 128);
@@ -95,11 +99,27 @@ static VALUE g_json_generate(VALUE self, VALUE obj) {
   str->len = 0;
   FBuffer buf = {.ptr = str->ptr, .capacity = str->capacity};
   JSON_Generator_State state = {.strict = true, .max_nesting = 32};
+  if (!NIL_P(opts)) {
+    Check_Type(opts, T_ARRAY);
+    VALUE *fields[] = {&state.indent, &state.space, &state.space_before,
+                       &state.array_nl, &state.object_nl};
+    for (int i = 0; i < 5; i++) {
+      VALUE field = rb_ary_entry(opts, i);
+      if (!NIL_P(field)) {
+        Check_Type(field, T_STRING);
+        *fields[i] = field;
+      }
+    }
+  }
   struct generate_json_data data = {.buffer = &buf, .state = &state};
   generate_json(&buf, &data, obj);
   str->len = buf.len;
   return str;
 }
+static VALUE g_json_generate(VALUE self, VALUE obj) {
+  return g_json_generate_options(self, obj, Qnil);
+}
 void Init_gruby_json(void) {
+  rb_define_singleton_method(rb_define_module("JSON"), "__native_format", g_json_generate_options, 2);
   rb_define_singleton_method(rb_define_module("JSON"), "__native_generate", g_json_generate, 1);
 }

@@ -17,7 +17,13 @@ end
 term = TerminalProbe.new
 raise unless term.clear_screen.equal?(term)
 term.hide_cursor
-term.goto(2, 5)
+raise unless IO.instance_method(:cursor=).source_location.first.include?("/gruby_entry_")
+term.cursor = [2, 5]
+begin
+  term.cursor = [0]
+  raise "invalid cursor accepted"
+rescue ArgumentError
+end
 term.cursor_up(2)
 term.cursor_right(1)
 term.erase_line(2)

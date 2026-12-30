@@ -189,6 +189,13 @@ G_SQL_UNARY(changes)
 G_SQL_UNARY(total_changes)
 G_SQL_UNARY(last_insert_row_id)
 G_SQL_UNARY(transaction_active_p)
+G_SQL_UNARY(errmsg)
+G_SQL_UNARY(errcode_)
+static VALUE g_sql_set_busy_timeout(VALUE self, VALUE db, VALUE value) {
+  if (!RB_INTEGER_TYPE_P(value) || value->type == 'U' || NUM2LL(value) < 0 || NUM2LL(value) > INT_MAX)
+    rb_raise(rb_eArgError, "invalid busy timeout");
+  return set_busy_timeout(db, value);
+}
 static VALUE g_sql_column_name(VALUE mod, VALUE v, VALUE idx) { return column_name(v, idx); }
 static VALUE g_sql_column_decltype(VALUE mod, VALUE v, VALUE idx) { return column_decltype(v, idx); }
 void Init_gruby_sqlite(void) {
@@ -211,4 +218,7 @@ void Init_gruby_sqlite(void) {
   G_SQL_METHOD(total_changes, 1);
   G_SQL_METHOD(last_insert_row_id, 1);
   G_SQL_METHOD(transaction_active_p, 1);
+  G_SQL_METHOD(errmsg, 1);
+  G_SQL_METHOD(errcode_, 1);
+  G_SQL_METHOD(set_busy_timeout, 2);
 }

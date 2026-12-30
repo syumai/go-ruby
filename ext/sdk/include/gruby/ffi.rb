@@ -23,7 +23,10 @@ module FFI
       "strlen" => [0, [:string], :size_t],
       "strcmp" => [1, [:string, :string], :int],
       "memcmp" => [2, [:buffer_in, :buffer_in, :size_t], :int],
-      "abs" => [3, [:int], :int]
+      "abs" => [3, [:int], :int],
+      "strspn" => [4, [:string, :string], :size_t],
+      "strcspn" => [5, [:string, :string], :size_t],
+      "strncmp" => [6, [:string, :string, :size_t], :int]
     }.freeze
     def initialize(result, args, name, options)
       @op, expected, returns = SIGNATURES.fetch(name)

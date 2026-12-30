@@ -17,4 +17,11 @@ raise unless Date.julian_leap?(1900) && !Date.leap?(1900) && Date.gregorian_leap
     end
   end
 end
+raise unless Date.method(:__native_field).source_location.first.include?("/gruby_entry_")
+[Date.new(1582,10,15), Date.new(1752,9,14,Date::ENGLAND), Date.new(2021,1,1),
+ Date.new(2024,12,31), DateTime.new(2024,2,29,23,59,0,"-08:00")].each do |dt|
+  expected = dt.strftime("%w %j %G %V %u").split.map(&:to_i)
+  actual = [dt.wday, dt.yday, dt.cwyear, dt.cweek, dt.cwday]
+  raise [dt,expected,actual].inspect unless expected == actual
+end
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} date 3.7.1 calendar"

@@ -3,6 +3,8 @@ raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("bootsnap
 native = Bootsnap::LoadPathCache::Native
 raise unless native.method(:__native_scan).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 raise unless native.__native_scan([["x.so",false],["x.txt",false],["dir",true]]) == [["x.so"],["dir"]]
+raise unless native.method(:__native_cache_path).source_location.first.include?("/gruby_entry_")
+raise unless native.__native_cache_path("/tmp/cache", "-yaml", "hello") == "/tmp/cache-yaml/a4/30d84680aabd0b"
 root = File.expand_path("lib", __dir__)
 scanner = Bootsnap::LoadPathCache::PathScanner
 raise unless scanner.call(root).sort == ["cache_setup.rb", "nested/cache_fixture.rb"]

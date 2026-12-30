@@ -1,6 +1,7 @@
 // Inline storage keeps TypedData relocatable. The guest owns the whole
 // buffer and can change its bytes, so validate all offsets on every call.
 #include <ruby.h>
+#define SIZET2NUM ULONG2NUM
 #define rb_eIOError rb_define_class("IOError", rb_cObject)
 #define MARK_UNSET -1
 #define GRUBY_NIO_MAX 16384

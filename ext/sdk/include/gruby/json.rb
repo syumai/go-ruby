@@ -2,9 +2,16 @@ require "gruby_json"
 class << JSON
   alias __wasm_generate generate
   def generate(value, opts = nil)
-    return __wasm_generate(value, opts) unless opts.nil? && __native_json?(value, 0)
+    unless opts.nil?
+      keys = %i[indent space space_before array_nl object_nl]
+      unless opts.instance_of?(Hash) && (opts.keys - keys).empty? &&
+          opts.values.all? { |s| s.instance_of?(String) && s.ascii_only? && !s.empty? && s.bytesize < 1024 }
+        return __wasm_generate(value, opts)
+      end
+    end
+    return __wasm_generate(value, opts) unless __native_json?(value, 0)
     begin
-      __native_generate(value)
+      opts ? __native_format(value, opts.values_at(*keys)) : __native_generate(value)
     rescue ArgumentError, RangeError
       __wasm_generate(value)
     end

@@ -90,6 +90,7 @@ static VALUE g_xml_funcall(VALUE obj, ID id, int n, VALUE *args) {
 #define NOKOGIRI_STR_NEW2(ptr) rb_utf8_str_new_cstr((const char *)(ptr))
 static VALUE mNokogiriHtml4;
 #include "entity.inc"
+#include <gruby/xpath.h>
 
 static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover) {
   // Never accept arbitrary libxml flags or caller-supplied paths.
@@ -109,6 +110,7 @@ void Init_gruby_nokogiri(void) {
   mNokogiriHtml4 = rb_define_module_under(noko, "HTML4");
   noko_init_html_entity_lookup();
   VALUE xml = rb_define_module_under(noko, "XML");
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "xpath", g_xpath, 3);
   g_syntax = rb_define_class_under(xml, "SyntaxError", rb_cObject);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "read_memory", g_read, 3);
 }

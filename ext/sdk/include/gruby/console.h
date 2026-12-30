@@ -26,4 +26,11 @@ static int g_console_int(VALUE v) {
 #undef NUM2UINT
 #define NUM2INT g_console_int
 #define NUM2UINT g_console_int
+// Resumable calls keep arrays in the guest. Read coordinates through
+// the original receiver to avoid carrying pointers across callbacks.
+#define rb_convert_type(v, t, name, conversion) rb_funcall(v, conversion, 0)
+#undef RARRAY_LEN
+#undef RARRAY_AREF
+#define RARRAY_LEN(v) NUM2LONG(rb_funcall(v, "length", 0))
+#define RARRAY_AREF(v, i) rb_funcall(v, "[]", 1, INT2NUM(i))
 #include "terminal.h"

@@ -17,3 +17,18 @@ class Date
     end
   end
 end
+
+class Date
+  %i[wday yday cwyear cweek cwday].each_with_index do |name, field|
+    original = instance_method(name)
+    define_method(name) do
+      day = jd
+      reform = start
+      if day.between?(0, 5373484) && (reform == ITALY || reform == ENGLAND)
+        Date.__native_field(day, reform.to_i, field)
+      else
+        original.bind_call(self)
+      end
+    end
+  end
+end

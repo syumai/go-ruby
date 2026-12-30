@@ -22,7 +22,7 @@ raise unless OpenSSL::HMAC.hexdigest("SHA256", "key", "data") ==
   "5031fe3d989c6d1537a013fa6e739da23463fdaec3b70137d828e36ace221bd0"
 raise unless OpenSSL::HMAC.digest(OpenSSL::Digest::SHA1.new, "a", "b").bytesize == 20
 raise unless OpenSSL::Cipher.method(:__native_crypt).source_location.first.include?("gruby_entry_")
-%w[aes-128-gcm aes-256-gcm aes-256-cbc aes-256-ctr].each do |name|
+%w[aes-128-gcm aes-192-gcm aes-256-gcm aes-128-cbc aes-192-cbc aes-256-cbc aes-128-ctr aes-192-ctr aes-256-ctr].each do |name|
   cipher = OpenSSL::Cipher.new(name)
   key = OpenSSL::Random.random_bytes(cipher.key_len)
   cipher.encrypt

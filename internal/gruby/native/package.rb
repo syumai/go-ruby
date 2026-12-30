@@ -214,7 +214,7 @@ def nokogiri_readers(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == NOKOGIRI_SOURCE_SHA
     abort "native Nokogiri readers require the 1.20.0 source gem"
   end
-  warn "Nokogiri native subset: XML/HTML4 memory readers and HTML4 entities only (system libxml2)"
+  warn "Nokogiri native subset: XML/HTML4 memory readers, document XPath and HTML4 entities (system libxml2)"
   dir = File.join(root, "gruby")
   FileUtils.mkdir_p(dir)
   FileUtils.cp("#{SDK}/include/gruby/nokogiri.rb", "#{lib}/nokogiri.rb")
@@ -225,6 +225,11 @@ def nokogiri_readers(root, lib, archive)
       out.puts source[/^static VALUE\n#{method}\(.*?^\}/m] || abort("missing #{method}")
     end
   end
+  xpath = File.read("#{root}/ext/nokogiri/xml_xpath_context.c")
+  convert = xpath[/^static VALUE\n_noko_xml_xpath_context__xpath2ruby\(.*?^\}/m] or abort "missing XPath conversion"
+  # The bridge frees the entire object, including its string and node set.
+  convert.sub!("xmlFree(c_xpath_object->stringval);", "") or abort "missing XPath string cleanup"
+  File.write("#{dir}/xpath.inc", convert)
   entity = File.read("#{root}/ext/nokogiri/html4_entity_lookup.c")
   File.write("#{dir}/entity.inc", entity.sub("#include <nokogiri.h>", ""))
   File.write("#{dir}/reader.c", "#include <gruby/nokogiri.h>\n")
@@ -259,7 +264,9 @@ def bootsnap_scanner(root, lib, archive)
       if (entry->d_name[0] == '.') continue;
   C
   scan.sub!(/^    if \(errno\).*?(?=^    return result;)/m, "") or abort "missing directory cleanup"
-  File.write("#{dir}/scan.h", scan)
+  hashing = source[/^static uint64_t\nfnv1a_64_iter\(.*?^fnv1a_64_str\(.*?^\}/m] or abort "missing Bootsnap hashing"
+  paths = source[/^static void\nbs_cache_path\(.*?^\}/m] or abort "missing Bootsnap paths"
+  File.write("#{dir}/scan.h", [scan, hashing, paths].join("\n"))
   File.write("#{dir}/bridge.c", "#include <gruby/bootsnap.h>\n")
   File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_bootsnap')\n")
   FileUtils.cp("#{SDK}/include/gruby/bootsnap.rb", "#{lib}/bootsnap/bootsnap.rb")
@@ -316,7 +323,7 @@ def sqlite_memory(root, lib, archive)
   warn "SQLite native subset: memory databases with system SQLite, files use Wasm"
   dir = File.join(root, "gruby")
   FileUtils.mkdir_p(dir)
-  {"database" => %w[rb_sqlite3_open_v2 changes total_changes last_insert_row_id transaction_active_p],
+  {"database" => %w[rb_sqlite3_open_v2 changes total_changes last_insert_row_id transaction_active_p errmsg errcode_ set_busy_timeout],
    "statement" => %w[prepare sqlite3_rb_close step bind_param reset_bang clear_bindings_bang done_p column_count column_name column_decltype bind_parameter_count]}.each do |part, names|
     src = File.read("#{root}/ext/sqlite3/#{part}.c")
     File.open("#{dir}/#{part}_ops.h", "w") do |out|
@@ -340,7 +347,7 @@ def console_output(root, lib, archive)
   FileUtils.mkdir_p(dir)
   source = File.read("#{root}/ext/io/console/console.c")
   names = %w[hide_cursor show_cursor goto goto_column erase_line erase_screen
-             cursor_up cursor_down cursor_left cursor_right scroll_forward scroll_backward clear_screen]
+             cursor_up cursor_down cursor_left cursor_right scroll_forward scroll_backward clear_screen cursor_set]
   File.open("#{dir}/terminal.h", "w") do |out|
     out.puts source[/^#define CSI [^\n]+/] || abort("missing CSI")
     mode = source[/^mode_in_range\(.*?^\}/m] || abort("missing erase modes")
@@ -353,7 +360,7 @@ def console_output(root, lib, archive)
     out.puts 'void Init_gruby_console(void) { VALUE io = rb_define_class("IO", rb_cObject);'
     names.each do |name|
       argc = %w[hide_cursor show_cursor clear_screen].include?(name) ? 0 : (name == "goto" ? 2 : 1)
-      out.puts %Q{g_define(io, "#{name}", (g_func)console_#{name}, #{argc}, 4);}
+      out.puts %Q{g_define(io, "#{name == "cursor_set" ? "cursor=" : name}", (g_func)console_#{name}, #{argc}, 4);}
     end
     out.puts "}"
   end
@@ -362,11 +369,8 @@ def console_output(root, lib, archive)
   File.write("#{lib}/io/console.rb", <<~RUBY)
     require "gruby_console"
     class IO
-      public #{names.map { |n| ":" + n }.join(", ")}
+      public #{names.map { |n| n == "cursor_set" ? ":cursor=" : ":" + n }.join(", ")}
       def self.console = nil
-      def cursor=(position)
-        goto(*position)
-      end
     end
   RUBY
   ["gruby/extconf.rb"]
@@ -529,9 +533,25 @@ def nio_buffer(root, lib, archive)
   # Keep the upstream in-memory operations. No host file descriptors or
   # heap pointers may cross the guest boundary.
   init = source[/^void Init_NIO_ByteBuffer.*?^\}/m] or abort "missing NIO init"
-  init = init.lines.reject { |l| l.match?(/rb_include_module|"(read_from|write_to|inspect|each)"/) }.join
+  init = init.lines.reject { |l| l.match?(/rb_include_module|"(inspect|each)"/) }.join
+  init.gsub!(/"(read_from|write_to)"/, '"__native_\1"')
   body = source[/^static VALUE NIO_ByteBuffer_initialize\([^\n]+\n\{.*\z/m] or abort "missing NIO methods"
-  body.sub!(/^static VALUE NIO_ByteBuffer_read_from.*?(?=^static VALUE NIO_ByteBuffer_flip)/m, "")
+  # Keep the upstream position and overflow checks. Replace only the
+  # descriptor operations with bounded input and guest write counts.
+  body.gsub!(/^    io = rb_convert_type.*?^    io_set_nonblock\(io\);/m, "")
+  body.sub!(/^    bytes_read = read.*?(?=^    buffer->position)/m, <<~C) or abort "missing NIO read"
+    Check_Type(io, T_STRING);
+    bytes_read = RSTRING_LEN(io);
+    if (bytes_read > nbytes) rb_raise(rb_eArgError, "oversized read");
+    memcpy(buffer->buffer + buffer->position, RSTRING_PTR(io), (size_t)bytes_read);
+  C
+  body.sub!(/^    bytes_written = write.*?(?=^    buffer->position)/m, <<~C) or abort "missing NIO write"
+    if (NIL_P(io)) return rb_str_new(buffer->buffer + buffer->position, nbytes);
+    bytes_written = NUM2LONG(io);
+    if (bytes_written < 0 || bytes_written > nbytes) {
+        rb_raise(rb_eArgError, "invalid write count");
+    }
+  C
   body.sub!(/^static VALUE NIO_ByteBuffer_each.*\z/m, "")
   body.sub!("buffer->buffer = xmalloc(buffer->capacity);", "") or abort "missing buffer allocation"
   body.sub!("requested_capacity = NUM2INT(capacity);", <<~C)
@@ -553,6 +573,17 @@ def nio_buffer(root, lib, archive)
     require "NIO_ByteBuffer"
     class NIO::ByteBuffer
       include Enumerable
+      def read_from(io)
+        return __native_read_from("".b) if remaining.zero?
+        data = io.to_io.read_nonblock(remaining, exception: false)
+        data.nil? || data == :wait_readable ? 0 : __native_read_from(data)
+      end
+      def write_to(io)
+        bytes = __native_write_to(nil)
+        count = io.to_io.write_nonblock(bytes, exception: false)
+        count == :wait_writable ? 0 : __native_write_to(Integer(count))
+      end
+      private :__native_read_from, :__native_write_to
       # Keep the Ruby block in the VM. A yield can relocate TypedData.
       def each
         raise ArgumentError, "no block given" unless block_given?

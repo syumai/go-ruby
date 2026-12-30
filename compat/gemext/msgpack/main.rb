@@ -11,4 +11,8 @@ raise unless MessagePack.__native_pack(:title) == MessagePack.__wasm_pack(:title
 [{"id".encode("US-ASCII") => [42]}, "a" * 70000].each do |value|
   raise unless MessagePack.dump(value) == MessagePack.__wasm_pack(value)
 end
+require "stringio"
+sink = StringIO.new("".b)
+raise unless MessagePack.pack([42, "雪"], sink).nil?
+raise unless sink.string == MessagePack.__wasm_pack([42, "雪"])
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} msgpack 1.8.8 packer"

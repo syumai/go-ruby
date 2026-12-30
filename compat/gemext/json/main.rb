@@ -10,4 +10,10 @@ raise unless JSON.method(:__native_generate).source_location&.first&.match?(%r{/
 end
 raise unless JSON.generate([1.25]) == "[1.25]"
 raise unless JSON.generate("я", ascii_only: true) == JSON.__wasm_generate("я", ascii_only: true)
+raise unless JSON.method(:__native_format).source_location.first.include?("/gruby_entry_")
+formatting = {indent: "  ", space: " ", space_before: " ", array_nl: "\n", object_nl: "\n"}
+sample = {a: [1, 2, {"x"=>true}]}
+expected = JSON.__wasm_generate(sample, formatting)
+raise unless expected == JSON.__native_format(sample, formatting.values)
+raise unless expected == JSON.generate(sample, formatting)
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} json 3.3.2 generator"

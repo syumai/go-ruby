@@ -1,7 +1,7 @@
 require "nio"
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("nio4r") == "2.8.1"
 buf = NIO::ByteBuffer.new(8)
-%w[get << flip reset compact].each do |name|
+%w[get << flip reset compact __native_read_from __native_write_to].each do |name|
   raise name unless buf.method(name).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 raise unless buf.capacity == 8 && buf.remaining == 8
@@ -31,5 +31,23 @@ begin
   NIO::ByteBuffer.new(16385)
   raise "oversized buffer accepted"
 rescue ArgumentError
+end
+class GuestStream
+  def to_io = self
+  def read_nonblock(n, exception:) = "x\0z".b.byteslice(0, n)
+  def write_nonblock(data, exception:)
+    raise unless data == "x\0z".b
+    2
+  end
+end
+stream = GuestStream.new
+buf.clear
+raise unless buf.read_from(stream) == 3
+buf.flip
+raise unless buf.write_to(stream) == 2 && buf.get == "z"
+begin
+  buf.write_to(stream)
+  raise "empty write accepted"
+rescue NIO::ByteBuffer::UnderflowError
 end
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} nio4r 2.8.1 ByteBuffer"

@@ -20,7 +20,25 @@ static VALUE g_date_valid(VALUE self, VALUE kind, VALUE year, VALUE a, VALUE b) 
   }
   return valid ? Qtrue : Qfalse;
 }
+static VALUE g_date_field(VALUE self, VALUE day, VALUE reform, VALUE field) {
+  long jd = NUM2LONG(day), start = NUM2LONG(reform);
+  if (jd < 0 || jd > 5373484 || (start != ITALY && start != 2361222))
+    rb_raise(rb_eArgError, "date outside SDK range");
+  int y, w, d;
+  long op = NUM2LONG(field);
+  if (op == 0) return INT2NUM(c_jd_to_wday((int)jd));
+  if (op == 1) {
+    c_jd_to_ordinal((int)jd, start, &y, &d);
+    return INT2NUM(d);
+  }
+  if (op < 2 || op > 4) rb_raise(rb_eArgError, "unknown date field");
+  c_jd_to_commercial((int)jd, start, &y, &w, &d);
+  return INT2NUM(op == 2 ? y : op == 3 ? w : d);
+}
+
 void Init_gruby_date(void) {
-  rb_define_singleton_method(rb_define_class("Date", rb_cObject),
+  VALUE date = rb_define_class("Date", rb_cObject);
+  rb_define_singleton_method(date, "__native_field", g_date_field, 3);
+  rb_define_singleton_method(date,
                              "__native_valid", g_date_valid, 4);
 }

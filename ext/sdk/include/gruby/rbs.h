@@ -3,13 +3,13 @@
 #include <ruby.h>
 typedef struct {
   char *bytes;
-  int32_t size;
+  int32_t size, offset;
 } g_rbs_result;
 static void g_rbs_clear(void *ptr) {
   g_rbs_result *result = ptr;
   free(result->bytes);
   result->bytes = NULL;
-  result->size = 0;
+  result->size = result->offset = 0;
 }
 static g_rbs_result *g_rbs_storage(void) {
   return gruby_vm_data(sizeof(g_rbs_result), g_rbs_clear);
@@ -54,16 +54,26 @@ static VALUE g_rbs_parse(int argc, VALUE *argv, VALUE self) {
   default: rb_raise(rb_eArgError, "invalid RBS operation");
   }
   g_rbs_result *result = g_rbs_storage();
-  if ((size_t)result->size > 65000 ||
-      (size_t)result->size >= sizeof(gruby_sdk_state.strings) - gruby_sdk_state.offset) {
+  result->offset = 0;
+  if ((size_t)result->size > 8 * 1024 * 1024) {
     g_rbs_clear(result);
-    rb_raise(rb_eArgError, "RBS result exceeds SDK frame");
+    rb_raise(rb_eArgError, "RBS result exceeds 8 MiB");
   }
-  VALUE bytes = rb_str_new(result->bytes, result->size);
-  g_rbs_clear(result);
-  return rb_ary_new_from_args(2, INT2NUM(status), bytes);
+  return rb_ary_new_from_args(2, INT2NUM(status), INT2NUM(result->size));
+}
+// Keep the upstream result intact and drain it in SDK-sized frames.
+static VALUE g_rbs_read(VALUE self) {
+  g_rbs_result *result = g_rbs_storage();
+  int n = result->size - result->offset;
+  if (!result->bytes || n <= 0) rb_raise(rb_eArgError, "no pending RBS result");
+  if (n > 60000) n = 60000;
+  VALUE bytes = rb_str_new(result->bytes + result->offset, n);
+  result->offset += n;
+  if (result->offset == result->size) g_rbs_clear(result);
+  return bytes;
 }
 void Init_gruby_rbs(void) {
   VALUE mod = rb_define_module("RBS");
+  rb_define_singleton_method(mod, "__native_read", g_rbs_read, 0);
   rb_define_singleton_method(mod, "__native_parse", g_rbs_parse, -1);
 }
