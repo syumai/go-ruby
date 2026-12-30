@@ -82,6 +82,10 @@ func buildApp(ctx context.Context, server bool, args []string, out, diag io.Writ
 	return buildFS(ctx, nil, server, args, out, diag)
 }
 func buildFS(ctx context.Context, tree fs.FS, server bool, args []string, out, diag io.Writer) int {
+	return buildProgram(ctx, tree, server, args, out, diag, nil)
+}
+
+func buildProgram(ctx context.Context, tree fs.FS, server bool, args []string, out, diag io.Writer, tests []string) int {
 	f := flag.NewFlagSet("gruby build", flag.ContinueOnError)
 	f.SetOutput(diag)
 	extensions := extensionFlags(f)
@@ -222,7 +226,7 @@ func buildFS(ctx context.Context, tree fs.FS, server bool, args []string, out, d
 	if err := packFS(tree, entry, filepath.Join(work, "app.zip")); err != nil {
 		return fail(err)
 	}
-	main := strings.NewReplacer("APP_ENTRY", strconv.Quote("/"+entry), "APP_SERVER", strconv.FormatBool(server), "APP_DEFAULTS", fmt.Sprintf("%#v", defaults)).Replace(programSource)
+	main := strings.NewReplacer("APP_TESTS", fmt.Sprintf("%#v", tests), "APP_ENTRY", strconv.Quote("/"+entry), "APP_SERVER", strconv.FormatBool(server), "APP_DEFAULTS", fmt.Sprintf("%#v", defaults)).Replace(programSource)
 	build := []string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", dst}
 	// Match flags.sh without requiring a shell on the build machine.
 	prefix := runtimeModule + "/internal/internal/wasm2go"

@@ -28,7 +28,7 @@ flowchart TD
 |---|---|---|
 | `gruby app.rb`、`run -e` | [直接実行](../../internal/gruby/run.go)。ホストでスクリプトを読み、明示した `-root` と `-I` を使う | 1セッション。REPLは同じ binding に繰り返し評価 |
 | `run app.rb` | [project](../../internal/gruby/project.go) がエントリ、隣の lib、ライセンス、gems.txt または Gemfile.lock の依存を準備 | 1回の実行後に終了処理 |
-| `test`、`test -c` | 同じ準備に test と選択したテストを追加 | 選択したファイルを同一VMで順に load。テストフレームワークの at_exit も実行 |
+| `test`、`test -c` | 同じ準備に test と選択したテストを追加 | 選択したファイルを同一VMで順に load。-isolate ではファイルごとにVMを作り、最初の失敗コードを返す。テストフレームワークの at_exit も実行 |
 | `rack run`、`rack build` | config.ru と隣の app.rb も対象。明示した `-root` ではファイル選択と依存配置を呼び出し側が担当 | HTTPサーバーの寿命とワーカーの寿命を分離 |
 | `build` 系 | [buildApp](../../internal/gruby/build.go) がアプリをZIP化し、[生成main](../../internal/gruby/program.go.tmpl) をGoでビルド | 起動時にZIPを開きVMのFSにコピー |
 

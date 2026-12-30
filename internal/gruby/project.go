@@ -44,44 +44,16 @@ func testProject(ctx context.Context, args []string, in *os.File, out, diag io.W
 		fmt.Fprintln(diag, "empty output")
 		return 2
 	}
+	mode := "test"
 	if *isolated {
-		if *compile {
-			fmt.Fprintln(diag, "-isolate cannot be combined with -c")
-			return 2
-		}
-		src, err := os.OpenRoot(".")
-		if err != nil {
-			fmt.Fprintln(diag, err)
-			return 1
-		}
-		files, err := stage(src.FS(), snapshot{}, true, f.Args())
-		src.Close()
-		if err != nil {
-			fmt.Fprintln(diag, err)
-			return 1
-		}
-		status := 0
-		for _, file := range files {
-			if ctx.Err() != nil {
-				return 1
-			}
-			fmt.Fprintln(diag, "==>", file)
-			var opts []string
-			for _, p := range *extensions {
-				opts = append(opts, "-ext", p)
-			}
-			if code := testProject(ctx, append(opts, "--", file), in, out, diag); code != 0 && status == 0 {
-				status = code
-			}
-		}
-		return status
+		mode = "isolated-test"
 	}
 	if len(*extensions) > 0 && !*compile {
 		return temporaryApp(ctx, nil, in, out, diag, func(exe string) int {
-			return project(ctx, "test", f.Args(), exe, in, io.Discard, diag, *extensions...)
+			return project(ctx, mode, f.Args(), exe, in, io.Discard, diag, *extensions...)
 		})
 	}
-	return project(ctx, "test", f.Args(), *output, in, out, diag, *extensions...)
+	return project(ctx, mode, f.Args(), *output, in, out, diag, *extensions...)
 }
 
 // Stage only project inputs. Never package the entire working directory by
@@ -89,7 +61,8 @@ func testProject(ctx context.Context, args []string, in *os.File, out, diag io.W
 func project(ctx context.Context, mode string, args []string, output string, in *os.File, out, diag io.Writer, extensions ...string) int {
 	fail := func(err error) int { fmt.Fprintln(diag, err); return 1 }
 	base := "."
-	testing := mode == "test"
+	isolated := mode == "isolated-test"
+	testing := mode == "test" || isolated
 	if !testing {
 		base = filepath.Dir(args[0])
 		if output != "" {
@@ -123,8 +96,13 @@ func project(ctx context.Context, mode string, args []string, output string, in 
 	if testing {
 		boot.WriteString("ENV['MT_CPU'] = '0'\n")
 	}
-	for _, file := range files {
-		fmt.Fprintf(&boot, "$0 = ['%x'].pack('H*').force_encoding('UTF-8')\nload $0\n", "/"+file)
+	var tests []string
+	if isolated {
+		tests = files
+	} else {
+		for _, file := range files {
+			fmt.Fprintf(&boot, "$0 = ['%x'].pack('H*').force_encoding('UTF-8')\nload $0\n", "/"+file)
+		}
 	}
 	const entry = ".gruby.rb"
 	if err := root.add(entry, []byte(boot.String())); err != nil {
@@ -139,7 +117,21 @@ func project(ctx context.Context, mode string, args []string, output string, in 
 		for _, path := range extensions {
 			opts = append(opts, "-ext", path)
 		}
-		return buildFS(ctx, tree, false, append(opts, entry), out, diag)
+		return buildProgram(ctx, tree, false, append(opts, entry), out, diag, tests)
+	}
+	if isolated {
+		status := 0
+		for _, file := range tests {
+			if ctx.Err() != nil {
+				return 1
+			}
+			fmt.Fprintln(diag, "==>", file)
+			script := boot.String() + fmt.Sprintf("$0 = ['%x'].pack('H*').force_encoding('UTF-8')\nload $0\n", "/"+file)
+			if code := evaluateFS(ctx, tree, []string{"-e", script, "--"}, in, out, diag); code != 0 && status == 0 {
+				status = code
+			}
+		}
+		return status
 	}
 	opts := []string{"-e", boot.String(), "--"}
 	if !testing {

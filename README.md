@@ -183,7 +183,7 @@ gruby test -c -o checks
 | `gruby run script.rb [args...]` | Stage a script, lib and pinned gems and run it |
 | `gruby build [-ext DIR ...] [-o out] script.rb` | Build a standalone executable |
 | `gruby test [-isolate] [files or directories]` | Run tests, defaulting to `test/**/*_test.rb` |
-| `gruby test -c [-ext DIR ...] [-o checks]` | Embed the test suite in an executable |
+| `gruby test -c [-isolate] [-ext DIR ...] [-o checks]` | Embed tests in an executable. Use `-isolate` for a fresh VM per file |
 | `gruby rack run config.ru` | Serve a Rack app on 127.0.0.1:9292 |
 | `gruby rack build [-ext DIR ...] -o server config.ru` | Build a standalone HTTP server |
 | `gruby build -list script.rb` | Preview guest file sizes and paths |

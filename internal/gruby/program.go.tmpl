@@ -42,7 +42,27 @@ func runApp(ctx context.Context, args []string) int {
 		}
 		return serveFS(ctx, append(append(defaults, args...), APP_ENTRY), os.Stdout, os.Stderr, app, nil)
 	}
-	r, err := ruby.Run(ctx, fmt.Sprintf("load ['%x'].pack('H*')", APP_ENTRY), ruby.Config{FS: app, Args: args, Stdin: os.Stdin})
+	boot := fmt.Sprintf("load ['%x'].pack('H*')", APP_ENTRY)
+	tests := APP_TESTS
+	if len(tests) == 0 {
+		return runScript(ctx, app, args, boot)
+	}
+	status := 0
+	for _, file := range tests {
+		if ctx.Err() != nil {
+			return 1
+		}
+		fmt.Fprintln(os.Stderr, "==>", file)
+		script := boot + fmt.Sprintf("\n$0 = ['%x'].pack('H*').force_encoding('UTF-8')\nload $0\n", "/"+file)
+		if code := runScript(ctx, app, args, script); code != 0 && status == 0 {
+			status = code
+		}
+	}
+	return status
+}
+
+func runScript(ctx context.Context, app *zip.Reader, args []string, script string) int {
+	r, err := ruby.Run(ctx, script, ruby.Config{FS: app, Args: args, Stdin: os.Stdin})
 	fmt.Print(r.Stdout)
 	fmt.Fprint(os.Stderr, r.Stderr, r.Exception)
 	if err != nil {

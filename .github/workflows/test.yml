@@ -29,6 +29,7 @@ jobs:
           ./hello Ruby
           ./checks
       - run: sh scripts/test-lock.sh
+      - run: sh scripts/test-isolate.sh
       - name: Exercise native extensions
         run: sh scripts/test-extensions.sh
       - name: Verify native gems with the Wasm interpreter

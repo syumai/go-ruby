@@ -32,7 +32,7 @@
 - 23–24 本文のBase64を廃止。[WASIファイル](../../internal/exchange.go) で評価ごとに入出力を接続。ストリーミングは選択制。送信後の例外は接続を打ち切る。実HTTPで8 MiBの入力成功、超過時の413、17 MiBのストリーム送信、[切断時のbody.close](../../rack/disconnect_test.go) と次リクエストの成功を確認。Goハンドラー単体の256 KiB往復は従来約2.65 msから5回平均0.47 ms。下表のHTTP計測とは条件が異なる。
 
 - 25–28 [固定依存](../../internal/gruby/locked.go) と [ゲストBundlerの統合試験](../../scripts/test-lock.sh) を追加。gems.txt が優先。RubyGems.org の CHECKSUMS、旧形式のロック用の [GRUBY_LOCK_PINS](../../internal/mod/legacy.go)、ローカル PATH、明示した Git リポジトリの固定コミット、lib 以下の固定サブモジュール、候補内の保守的な更新に対応。ワークツリー変更後もコミットの内容を使用。別プラットフォームや任意のグループ、複数レジストリは自動処理の対象外。プロジェクトの検索パスは projectPaths から生成。
-- 29 [test -isolate](../../internal/gruby/project.go) はファイルごとにVMを再起動し、at_exit の最初の失敗ステータスを残して続行。-c との併用、テストランナー別のスキップ集計は未対応。
+- 29 [test -isolate](../../internal/gruby/project.go) はファイルごとにVMを再起動し、at_exit の最初の失敗ステータスを残して続行。依存の準備は1回。[-c との併用](../../scripts/test-isolate.sh) でソースを外しても3ファイルを実行し、終了値7、9、0のうち7を返す。Minitestで同名クラスの独立と各1件のスキップを確認。集計表示は各ランナーに任せる。
 - 30–33 [実行キャッシュ](../../internal/gruby/runner.go) はビルド直前の全入力をハッシュ化。実測1回で初回12.4秒、再利用3.2秒。スクリプト変更で出力が変わることを確認。[拡張](../../internal/gruby/extension.go) にSDKとlibcの照合を追加。GemのビルドRubyとコンパイラを記録。同名のCグローバルを持つ [2拡張](../../examples/ext) をmacOSで実行。ELFはLinux CIで検証する。共有ライブラリの個別バージョン照合と、ホストRuby依存の除去は残る。
 - 34 [SDKベンチマーク](../../bench/sdk.rb) のローカル試行は link / load の順で整数11.31 / 11.05 µs、1 MiB文字列の両端交換8.75 / 8.35 µs、128要素の配列461 / 446 µs、64要素のHash検索319 / 308 µs、TypedDataの加算12.65 / 12.57 µs。配列・Hashの引数表作成は引き続き改善候補。
 - 35–36 [SDKのオブジェクト操作](../../ext/sdk/include/ruby/objects.h) に配列・Hashキーの構造比較、例外前の変更反映、TypedDataのゲスト管理参照を追加。両モードで自己参照、GC、参照解除、凍結、別名を検証。任意のdmark、dfree、dcompactやユーザー定義のeql?は未対応。
