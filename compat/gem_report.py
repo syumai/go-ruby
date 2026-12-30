@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from gem_suites import RELEASES, REPORT, passed
+from gem_suites import RELEASES, REPORT, loaded_all, passed, summary
 
 
 def abnormal_exit(row):
@@ -55,6 +55,68 @@ def checklist(directory):
         done = len(modes) == 2 and all(r["passed"] and passed(r) for r in modes.values())
         link, load = (format_row(modes.get(m)) for m in ("link", "load"))
         yield f"| [{'x' if done else ' '}] {gem} {version} | {link} | {load} |"
+
+
+def audit_run(row, text, pattern):
+    """Reconcile each native VM's raw output with the stored report."""
+    gem = row["gem"]
+    if "error" in row or abnormal_exit(row):
+        raise ValueError("incomplete run or abnormal exit")
+    if gem == "rbs":
+        batches = row.get("batches", [])
+        paths = [p for batch in batches for p in batch["paths"]]
+        chunks = re.split(r"^BATCH ", text, flags=re.M)[1:]
+        if (len(paths) != row["files"] or len(set(paths)) != len(paths)
+                or row.get("summarized_files") != len(paths) or len(chunks) != len(batches)):
+            raise ValueError("incomplete or duplicate RBS batches")
+        for batch, chunk in zip(batches, chunks):
+            names, _, output = chunk.partition("\n")
+            if names != " ".join(batch["paths"]):
+                raise ValueError("RBS batch paths disagree")
+            audit_vm(row, batch, output, pattern, len(batch["paths"]))
+        for key in ("tests", "assertions", "failures", "errors", "pending", "skipped"):
+            if sum(b[key] for b in batches) != row.get(key):
+                raise ValueError(f"RBS {key} total disagrees")
+    else:
+        audit_vm(row, row, text, pattern, row["files"])
+    if not row.get("native") or not row.get("loaded_all") or row.get("passed") != passed(row):
+        raise ValueError("invalid suite status")
+    if gem == "ffi" and not all(token in text for token in (
+            "UPSTREAM_NATIVE ffi __bound_call /", "Verified prebuilt FFI fixture ",
+            "UPSTREAM_FFI_GC enabled")):
+        raise ValueError("missing FFI fixture or GC evidence")
+    if gem == "nio4r" and "UPSTREAM_NATIVE nio4r TLS /" not in text:
+        raise ValueError("missing native TLS evidence")
+
+
+def audit_vm(row, vm, text, pattern, count):
+    gem, mode = row["gem"], row["mode"]
+    marker = f'UPSTREAM {gem} {row["version"]} {mode} {count} '
+    if (not vm.get("native") or not vm.get("loaded_all") or "error" in vm
+            or sum(line.startswith(marker) and "/gruby_entry_" in line for line in text.splitlines()) != 1
+            or not loaded_all(text, gem, mode, count, pattern)):
+        raise ValueError("missing native entry or incomplete file load")
+    counts = summary(text)
+    if not counts or any(vm.get(k) != v for k, v in counts.items()):
+        raise ValueError("test summary disagrees with report")
+
+
+def audit(directory):
+    for gem, _, modes in read_reports(directory):
+        try:
+            build = (directory / f"{gem}.buildlog").read_text(errors="replace")
+            evidence = re.findall(r"^Verified " + re.escape(gem) +
+                                  r" upstream sources: ([1-9]\d*) unchanged files$", build, re.M)
+            if len(evidence) != 1:
+                raise ValueError("expected one upstream source verification")
+        except (OSError, ValueError) as error:
+            yield f"{gem}: {error}"
+        for mode in ("link", "load"):
+            try:
+                text = (directory / f"{gem}.{mode}.log").read_text(errors="replace")
+                audit_run(modes[mode], text, RELEASES[gem][2])
+            except (OSError, ValueError, KeyError) as error:
+                yield f"{gem} {mode}: {error}"
 
 
 def regressions(directory, baseline):
@@ -130,8 +192,8 @@ def compare_cases(before, after):
             yield f"previously passed {name} -> {after[name]}"
 
 
-def rbs_problems(text, row):
-    """Test::Unit prints names for non-passing RBS cases only."""
+def unit_problems(text, row):
+    """Test::Unit names failures, errors, omissions and pending cases."""
     cases = {}
     for line in text.splitlines():
         case = re.match(r"^(Error|Failure): (.+?\([\w:]+\)):", line)
@@ -145,11 +207,11 @@ def rbs_problems(text, row):
     names = dict(failures="Failure", errors="Error", skipped="Omission", pending="Pending")
     counts = {k: list(cases.values()).count(v) for k, v in names.items()}
     if not row.get("tests") or any(row.get(k, 0) != v for k, v in counts.items()):
-        raise ValueError(f"RBS results disagree with summary {counts}")
+        raise ValueError(f"Test::Unit results disagree with summary {counts}")
     return cases
 
 
-def nokogiri_problems(text, row):
+def minitest_problems(text, row):
     """Minitest names failures and errors but omits ordinary skips."""
     cases = {}
     for match in re.finditer(r"^ *\d+\) (Error|Failure):\n([^\n]+)", text, re.M):
@@ -160,28 +222,52 @@ def nokogiri_problems(text, row):
     counts = {key: list(cases.values()).count(kind)
               for key, kind in (("failures", "Failure"), ("errors", "Error"))}
     if not row.get("tests") or any(row.get(k, 0) != v for k, v in counts.items()):
-        raise ValueError(f"Nokogiri results disagree with summary {counts}")
+        raise ValueError(f"Minitest results disagree with summary {counts}")
+    return cases
+
+
+def rspec_problems(text, row):
+    """Read example descriptions from the progress formatter's summary."""
+    cases = {}
+    section = None
+    for line in text.splitlines():
+        if line.startswith("Pending:"):
+            section = "Pending"
+        elif line == "Failures:":
+            section = "Failure"
+        elif line.startswith("Finished in "):
+            section = None
+        elif section and (match := re.fullmatch(r"  +\d+\) (.+)", line)):
+            if match[1] in cases:
+                raise ValueError(f"duplicate example {match[1]}")
+            cases[match[1]] = section
+    if (not row.get("tests") or row.get("errors")
+            or list(cases.values()).count("Failure") != row["failures"]
+            or list(cases.values()).count("Pending") != row.get("pending", 0)):
+        raise ValueError("RSpec results disagree with summary")
     return cases
 
 
 def case_regressions(directory, previous):
+    verbose = ("bootsnap", "openssl")
+
     def read(root, gem, mode):
         modes = next(m for g, _, m in read_reports(root) if g == gem)
         row = modes.get(mode)
         if not row or not row.get("native") or not row.get("loaded_all") or abnormal_exit(row):
             raise ValueError(f"incomplete native result in {root}")
         log = (root / f"{gem}.{mode}.log").read_text(errors="replace")
-        if gem == "rbs":
-            return rbs_problems(log, row)
-        if gem == "nokogiri":
-            return nokogiri_problems(log, row)
-        return verbose_cases(gem, log, row)
+        if gem in verbose:
+            return verbose_cases(gem, log, row)
+        if gem in ("nokogiri", "sqlite3"):
+            return minitest_problems(log, row)
+        if RELEASES[gem][2].startswith("spec/"):
+            return rspec_problems(log, row)
+        return unit_problems(log, row)
 
-    gems = ["bootsnap", "openssl"]
-    for gem in ("rbs", "nokogiri"):
-        if any((root / f"{gem}.json").exists() for root in (directory, previous)):
-            gems.append(gem)
-    for gem in gems:
+    for gem in RELEASES:
+        if gem not in verbose and not any((root / f"{gem}.json").exists() for root in (directory, previous)):
+            continue
         current = {}
         for mode in ("link", "load"):
             try:
@@ -190,7 +276,7 @@ def case_regressions(directory, previous):
             except (OSError, ValueError) as error:
                 yield f"{gem} {mode}: {error}"
                 continue
-            if gem in ("rbs", "nokogiri"):
+            if gem not in verbose:
                 for name in sorted(current[mode].keys() - before.keys()):
                     yield f"{gem} {mode}: new {current[mode][name]} for {name}"
                 continue
@@ -205,15 +291,19 @@ def case_regressions(directory, previous):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, nargs="?", default=REPORT)
+    parser.add_argument("--audit", action="store_true",
+                        help="verify source checks and native VM logs for every pinned gem and mode")
     parser.add_argument("--compare", action="store_true", help="check for regressions against the published table")
     parser.add_argument("--compare-cases", type=Path, metavar="PREVIOUS",
-                        help="compare OpenSSL and Bootsnap outcomes and named RBS and Nokogiri problems")
+                        help="compare verbose results and named problems across upstream suites")
     args = parser.parse_args()
     print("\n".join(checklist(args.directory)))
     problems = []
     if args.compare:
         path = Path(__file__).resolve().parents[1] / "docs/rails-c-extensions.md"
         problems = list(regressions(args.directory, path.read_text()))
+    if args.audit:
+        problems.extend(audit(args.directory))
     if args.compare_cases:
         problems.extend(case_regressions(args.directory, args.compare_cases))
     if problems:

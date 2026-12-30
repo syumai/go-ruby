@@ -90,12 +90,68 @@ module GuestProcess
     { "stdout" => out.string, "stderr" => err.string, "status" => status }
   end
 
+  # Resolve -S after entering the child's guest filesystem and cwd. Only
+  # the Ruby loader consumes the result, never a host command interpreter.
+  def self.script_path(name)
+    return name if name.include?("/")
+    search = ENV["RUBYPATH"] || ENV["PATH"] || "/usr/local/lib/ruby/libexec"
+    search.split(File::PATH_SEPARATOR, -1).each do |dir|
+      path = dir.empty? ? name : File.join(dir, name)
+      return path if File.file?(path)
+    end
+    name
+  end
+
+  # Only VM-private files accept chmod. No execution of host utilities.
+  def self.chmod(args, cwd)
+    raise Errno::ENOENT, cwd unless File.directory?(cwd)
+    mode, *paths = args
+    errors = +""
+    begin
+      raise ArgumentError, "missing operand" if paths.empty?
+      paths.each do |name|
+        path = File.absolute_path(name, cwd)
+        bits = if /\A[0-7]{1,4}\z/.match?(mode)
+          mode.oct
+        else
+          current = File::Stat.new(path).mode & 0o7777
+          mode.split(",", -1).each do |clause|
+            match = /\A([ugoa]*)([+=-])([rwxst]*)\z/.match(clause)
+            raise ArgumentError, "invalid mode" unless match
+            who, op, perms = match.captures
+            mask = 0
+            mask |= 0o4700 if who.match?(/[ua]/)
+            mask |= 0o2070 if who.match?(/[ga]/)
+            mask |= 0o1007 if who.match?(/[oa]/)
+            mask = 0o7777 & ~File.umask if who.empty?
+            value = {"r"=>0o444, "w"=>0o222, "x"=>0o111, "s"=>0o6000, "t"=>0o1000}
+              .sum { |letter, flag| perms.include?(letter) ? flag : 0 } & mask
+            current &= ~mask if op == "="
+            current = op == "-" ? current & ~value : current | value
+          end
+          current
+        end
+        File.chmod(bits, path)
+      rescue SystemCallError => e
+        errors << "chmod: #{e.message}\n"
+      end
+    rescue ArgumentError => e
+      errors << "chmod: #{e.message}\n"
+    end
+    {"stdout"=>"", "stderr"=>errors, "extra"=>"", "status"=>errors.empty? ? 0 : 1}
+  end
+
   def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: temporary_tree(cwd))
     env = ENV.to_h
     env.update(args.shift) if Hash === args.first
     # A bounded subset of shell builtins operates on guest strings only.
     # No PATH lookup, command substitution, shell, or host environment.
-    if args.length == 1 && String === args.first && /\A(?:echo|:)(?:[ \t]|\z)/.match?(args.first)
+    if args.length == 1 && String === args.first &&
+        (match = /\Aexit(?:[ \t]+([+-]?\d+))?[ \t]*\z/.match(args.first))
+      raise Errno::ENOENT, cwd unless File.directory?(cwd)
+      return {"stdout"=>"", "stderr"=>"", "extra"=>"", "status"=>match[1].to_i & 255}
+    end
+    if args.length == 1 && String === args.first && /\A(?:echo|chmod|:)(?:[ \t]|\z)/.match?(args.first)
       require "shellwords"
       command = args.first
       raise Errno::ENOENT, "shell" if command.match?(/[;&|<>`\n]/)
@@ -106,6 +162,7 @@ module GuestProcess
         args = ["echo", *env[match[1]].to_s.split]
       end
     end
+    return chmod(args.drop(1), cwd) if args.first == "chmod"
     if args.first == "echo" || args.first == ":"
       raise Errno::ENOENT, cwd unless File.directory?(cwd)
       output = args.first == "echo" ? args.drop(1).join(" ") + "\n" : ""
@@ -133,6 +190,7 @@ module GuestProcess
     end
     paths = []
     source = []
+    search = false
     setup = +"ENV.update(#{env.inspect})\n"
     setup << snapshot
     setup << "Dir.chdir(#{cwd.dump})\n"
@@ -141,6 +199,7 @@ module GuestProcess
       args.shift
       case arg
       when "-", "--" then break
+      when "-S" then search = true
       when "-w" then setup << "$VERBOSE = true\n"
       when "-W0" then setup << "$VERBOSE = nil\n"
       when "--disable=gems", "--disable-gems", "--disable=all", "--disable=rubyopt" then next
@@ -151,7 +210,7 @@ module GuestProcess
         source << "puts RUBY_DESCRIPTION"
         break
       when "--help"
-        source << 'puts "Usage: ruby [-w] [-Ipath] [-rlibrary] [-e code] [script] [args]"'
+        source << 'puts "Usage: ruby [-w] [-S] [-Ipath] [-rlibrary] [-e code] [script] [args]"'
       when /\A-([Ire])(.*)\z/m
         target = {"I"=>paths,"r"=>preload,"e"=>source}.fetch($1)
         target << ($2.empty? ? args.shift : $2)
@@ -163,9 +222,10 @@ module GuestProcess
     paths.concat(env.fetch("RUBYLIB", "").to_s.split(File::PATH_SEPARATOR))
     setup << "$LOAD_PATH.unshift(*#{paths.inspect})\nARGV.replace(#{args.inspect})\n"
     setup << "$0 = #{(path || "-").dump}\n"
+    setup << "$0 = GuestProcess.script_path($0)\n" if search && source.empty? && path
     preload.each { |lib| setup << "require #{lib.dump}\n" }
     if source.empty? && path
-      setup << "load $0"
+      setup << (search ? "load File.absolute_path($0)" : "load $0")
     else
       script = source.empty? ? input : source.join("\n")
       setup << "eval(#{script.dump}.force_encoding('UTF-8'), TOPLEVEL_BINDING, $0)"

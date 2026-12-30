@@ -121,6 +121,16 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 		return nil, err
 	}
 	defer src.Close()
+	// stat can run before Ruby has loaded any libraries, including JSON.
+	// A raw absolute path (never a JSON object) asks for just the mode.
+	var first [1]byte
+	if n, _ := src.ReadAt(first[:], 0); n == 1 && first[0] == '/' {
+		path, err := io.ReadAll(io.LimitReader(src, 1<<20))
+		if err != nil || len(path) == 1<<20 {
+			return nil, os.ErrInvalid
+		}
+		return f.respond(name, flags, f.guestMode(string(path))["value"])
+	}
 	var q serviceRequest
 	dec := json.NewDecoder(io.LimitReader(src, 16<<20))
 	dec.UseNumber()
@@ -129,8 +139,6 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	}
 	var text string
 	switch q.Op {
-	case "guest_mode":
-		return f.respond(name, flags, f.guestMode(q.Payload))
 	case "chmod":
 		return f.respond(name, flags, f.chmodGuest(q.Payload, q.ID))
 	case "ruby":

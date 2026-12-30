@@ -10,15 +10,24 @@ tasks and synchronous Ruby children in separate Wasm sessions.
 Blocking `Process.wait`, `waitpid`, `wait2` and `waitpid2` reap virtual
 children. CRuby supplies the resulting `Process::Status` and updates `$?`.
 Combined file redirections collect stdout followed by stderr. Open3
-receives a cooperative `Process::Waiter`. Simple `echo` and `:` invocations
+receives a cooperative `Process::Waiter`. Simple `echo`, `exit` and `:` invocations
 are handled in the guest, with no host shell. Single-string `echo $NAME`
 expands one variable from the guest environment. Shell pipelines and
-command substitution remain unavailable.
+command substitution remain unavailable. With `ruby -S`, the guest
+searches RUBYPATH, then PATH if RUBYPATH is unset, defaulting to the
+packaged Ruby libexec directory. This can start Bundler without granting
+it external network access. The guest `chmod` command accepts octal modes
+and simple symbolic changes using `rwxst` on private memory files.
 
 `Dir.fchdir` verifies the directory descriptor against its virtual path.
 For private memory files, `File#chmod` requires the original path to refer
 to the same file. A request to keep the existing owner and group is
-accepted. Changing ownership remains unsupported.
+accepted. Changing ownership remains unsupported. File modes include
+setuid, setgid and sticky bits as metadata only. Setting them cannot
+grant privileges. The guest starts with a private `/tmp` of mode 01777.
+`Etc` exposes a single virtual root user and group and reports the guest
+WASI platform. Named home lookup uses this account. These APIs do not
+consult host user or group databases.
 
 Guest Ractors
 run when joined. Their monitors receive exit or abort messages on join.

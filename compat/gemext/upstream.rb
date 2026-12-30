@@ -1,9 +1,16 @@
-# Frozen release tests live under /test or /spec, with no host project lib/.
+# Frozen release tests live in the guest project, with no host project lib/.
 name, version, mode, pattern = ARGV.shift(4)
 ENV["MT_CPU"] = "0" # WASI has no worker threads. These suites run serially.
 abort "wrong runtime" unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_MODE == mode &&
   GRUBY_NATIVE_GEMS.fetch(name) == version
-$LOAD_PATH.unshift("/test", "/test/lib", "/spec", *Dir["/vendor/*/lib"])
+if name == "rbs"
+  Dir.chdir("/project")
+  # Expose the packaged Ruby sources at the path used by the upstream CLI.
+  library = $LOAD_PATH.find { |path| path.end_with?("/gruby_gems/rbs-#{version}/lib") }
+  abort "missing packaged RBS library" unless library && File.file?(File.join(library, "rbs.rb"))
+  File.symlink(library, "lib")
+end
+$LOAD_PATH.unshift(*%w[test test/lib spec].map { |path| File.expand_path(path) }, *Dir["/vendor/*/lib"])
 # RBS invokes Bundler in fresh Ruby children. Expose the same pinned gems there.
 ENV["RUBYLIB"] = Dir["/vendor/*/lib"].join(File::PATH_SEPARATOR) if name == "rbs"
 if name == "ffi"
@@ -58,7 +65,7 @@ if name == "ffi"
   puts "UPSTREAM_NATIVE ffi __bound_call #{origin}"
 end
 files = if %w[rbs ffi].include?(name) && !ARGV.empty?
-  ARGV.shift(ARGV.length).map { |path| "/" + path }
+  ARGV.shift(ARGV.length).map { |path| File.expand_path(path) }
 else
   Dir.glob("/" + pattern).sort
 end

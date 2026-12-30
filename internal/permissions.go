@@ -14,7 +14,7 @@ import (
 // A WASI preview1 guest has no chmod syscall. Limit the service to the
 // current VM's MemFS. It cannot change a mounted directory or host file.
 func (f *guestFS) chmodGuest(name string, mode int) response {
-	if mode < 0 || mode > 0777 || !strings.HasPrefix(name, "/") || strings.ContainsRune(name, 0) {
+	if mode < 0 || mode > 07777 || !strings.HasPrefix(name, "/") || strings.ContainsRune(name, 0) {
 		return response{"error": "EINVAL"}
 	}
 	name = strings.TrimPrefix(path.Clean(name), "/")
@@ -22,7 +22,13 @@ func (f *guestFS) chmodGuest(name string, mode int) response {
 	if !ok {
 		return response{"error": "ENOTSUP"}
 	}
-	if err := mem.Chmod(name, os.FileMode(mode)); err != nil {
+	bits := os.FileMode(mode & 0777)
+	for _, flag := range guestSpecialBits {
+		if mode&flag.unix != 0 {
+			bits |= flag.goBit
+		}
+	}
+	if err := mem.Chmod(name, bits); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return response{"error": "ENOENT"}
 		}
@@ -32,14 +38,26 @@ func (f *guestFS) chmodGuest(name string, mode int) response {
 	return response{"value": 0}
 }
 
+// MemFS stores these as metadata only. They never change the guest identity.
+var guestSpecialBits = [...]struct {
+	unix  int
+	goBit os.FileMode
+}{{04000, os.ModeSetuid}, {02000, os.ModeSetgid}, {01000, os.ModeSticky}}
+
 // Preview1 filestat lacks permission bits. Do not consult host metadata
 // for mounts or use another VM's state to fill them in.
 func (f *guestFS) guestMode(name string) response {
-	if f.checkModes && strings.HasPrefix(name, "/") {
+	if strings.HasPrefix(name, "/") {
 		name = strings.TrimPrefix(path.Clean(name), "/")
 		if mem, ok := f.memoryFor(name); ok {
 			if info, err := mem.Stat(name); err == nil {
-				return response{"value": info.Mode().Perm()}
+				bits := int(info.Mode().Perm())
+				for _, flag := range guestSpecialBits {
+					if info.Mode()&flag.goBit != 0 {
+						bits |= flag.unix
+					}
+				}
+				return response{"value": bits}
 			}
 		}
 	}

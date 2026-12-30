@@ -19,6 +19,20 @@ func TestGuestProcesses(t *testing.T) {
    p IO.popen({"FOO"=>"guest"}, ["ruby", "-e", "print ENV['FOO']"], &:read)
    p IO.popen("ruby -v", &:read).strip == RUBY_DESCRIPTION
  end`, "\"123\\n\"\n\"from guest\\n\"\n\"from guest\\n\"\n\"guest\"\ntrue\n"},
+		{`require "tmpdir"
+ require "open3"
+ Dir.mktmpdir do |dir|
+   Dir.mkdir("#{dir}/bin")
+   File.write("#{dir}/bin/probe", "puts File.basename($0), ARGV")
+   out, err, status = Open3.capture3({"PATH"=>"bin"}, "ruby", "-S", "probe", "--guest", chdir: dir)
+   p out, err, status.success?
+   out, err, status = Open3.capture3({"PATH"=>"bin"}, "ruby", "-S", "missing", chdir: dir)
+   p out.empty?, !err.empty?, status.success?
+ end
+ out, err, status = Open3.capture3("ruby", "-S", "bundle", "--version")
+ require "bundler"
+ p out.strip == Bundler::VERSION, err, status.success?
+ p Open3.capture3("exit").last.exitstatus, Open3.capture3("exit 42").last.exitstatus`, "\"probe\\n--guest\\n\"\n\"\"\ntrue\ntrue\ntrue\nfalse\ntrue\n\"\"\ntrue\n0\n42\n"},
 		{`class Worker < Thread
    def initialize(n, &block) = super(n + 1, &block)
  end
@@ -169,5 +183,29 @@ func TestGuestProcessIsolation(t *testing.T) {
 	r, err = Run(context.Background(), `require "go_services"; GoServices.request(op: "ruby", payload: "MQ==")`, Config{})
 	if err != nil || r.Status == 0 {
 		t.Fatalf("unexpected child access %+v %v", r, err)
+	}
+}
+
+func TestGuestAccount(t *testing.T) {
+	r, err := Run(t.Context(), `require "etc"
+ account = Etc.getpwuid
+ group = Etc.getgrgid
+ raise unless account.uid == Process.uid && account.gid == Process.gid
+ raise unless Etc.getpwnam(account.name) == account && Dir.home(account.name) == Dir.home
+ raise unless Etc.getgrnam(group.name) == group && group.gid == account.gid
+ raise unless Etc::Group.each.to_a == [group] && Etc::Passwd.each.to_a == [account]
+ Etc.setpwent
+ raise unless Etc.getpwent == account && Etc.getpwent.nil?
+ Etc.endpwent
+ raise unless Etc.getpwent == account
+ raise unless Etc.uname[:machine] == "wasm32" && Etc.confstr(Etc::CS_PATH).include?("/usr/local/bin")
+ begin
+   Dir.home("nonexistent")
+   raise "accepted an unknown user"
+ rescue ArgumentError
+ end
+`, Config{})
+	if err != nil || r.Status != 0 || r.Stderr != "" {
+		t.Fatalf("%+v %v", r, err)
 	}
 }

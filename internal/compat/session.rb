@@ -1,6 +1,15 @@
 # WASI has no passwd database. Keep tilde expansion in the private guest FS.
 ENV["HOME"] ||= "/tmp"
 
+module WASIHomeDirectory
+  def home(user = nil)
+    return super() if nil.equal?(user)
+    require "etc"
+    Etc.getpwnam(user).dir
+  end
+end
+Dir.singleton_class.prepend(WASIHomeDirectory)
+
 # CRuby normally loads this through RubyGems before application startup.
 require "rbconfig" if defined?(GRUBY_NATIVE_GEMS) && GRUBY_NATIVE_GEMS.key?("bootsnap")
 
@@ -141,7 +150,7 @@ module WASIFileOperations
       # Atomic replacement may restore the complete st_mode, including
       # the file type. Only accept those extra bits for an exact match.
       return 0 if bits == stat.mode
-      raise unless bits.between?(0, 0o777)
+      raise unless bits.between?(0, 0o7777)
       # Never apply a descriptor change to a replacement at the old path.
       raise unless path && File.identical?(self, path)
       File.chmod(bits, path)
@@ -151,7 +160,6 @@ module WASIFileOperations
 
   def stat
     info = super
-    return info unless File.instance_variable_defined?(:@gruby_guest_modes)
     return info unless path && File.identical?(self, path)
     File.stat(path)
   end
@@ -181,7 +189,7 @@ end
 Ractor::Port.prepend(WASIPortReceive)
 
 # Path-based chmod on private guest files. The service declines mounted
-# storage and special mode bits, which WASI cannot safely emulate.
+# storage. Special bits are metadata only.
 module WASIPathPermissions
   {chown: :stat, lchown: :lstat}.each do |operation, query|
     define_method(operation) do |owner, group, *files|
@@ -204,7 +212,12 @@ module WASIPathPermissions
     require "go_services"
     files.each do |file|
       path = File.absolute_path(file)
-      result = GoServices.request(op: "chmod", payload: path, id: mode.to_int)
+      # FileUtils copies st_mode, including the source file type.
+      bits = mode.to_int
+      if bits > 0o7777 && (bits & ~0o7777) == (File.stat(path).mode & ~0o7777)
+        bits &= 0o7777
+      end
+      result = GoServices.request(op: "chmod", payload: path, id: bits)
       case result["error"]
       when nil then @gruby_guest_modes = true
       when "ENOENT" then raise Errno::ENOENT, path
@@ -217,8 +230,16 @@ module WASIPathPermissions
   end
 
   def stat(file)
+    WASIPathPermissions.snapshot(super, file)
+  end
+
+  def lstat(file)
     info = super
-    if @gruby_guest_modes && (bits = guest_mode(file))
+    info.symlink? ? info : WASIPathPermissions.snapshot(info, file)
+  end
+
+  def self.snapshot(info, file)
+    if (bits = lookup(file))
       info.extend(GuestStatPermissions)
       info.instance_variable_set(:@guest_permissions, bits)
     end
@@ -227,23 +248,61 @@ module WASIPathPermissions
 
   {readable?: 0o400, writable?: 0o200, executable?: 0o100}.each do |predicate, bit|
     define_method(predicate) do |file|
-      bits = guest_mode(file) if @gruby_guest_modes
+      bits = WASIPathPermissions.lookup(file) if @gruby_guest_modes
       bits ? (bits & bit) != 0 : super(file)
     end
   end
 
+  FLAGS = {setuid?: 0o4000, setgid?: 0o2000, sticky?: 0o1000,
+           world_readable?: 0o004, world_writable?: 0o002}.freeze
+
+  def self.permission(bits, bit)
+    return (bits & bit) != 0 if bit >= 0o1000
+    bits & 0o777 unless (bits & bit).zero?
+  end
+
+  FLAGS.each do |predicate, bit|
+    define_method(predicate) do |file|
+      bits = WASIPathPermissions.lookup(file)
+      bits ? WASIPathPermissions.permission(bits, bit) : super(file)
+    end
+  end
+
   module GuestStatPermissions
-    def mode = (super & ~0o777) | @guest_permissions
+    FLAGS.each do |predicate, bit|
+      define_method(predicate) { WASIPathPermissions.permission(mode, bit) }
+    end
+    def mode = (super & ~0o7777) | @guest_permissions
     def readable? = (mode & 0o400) != 0
     def writable? = (mode & 0o200) != 0
     def executable? = (mode & 0o100) != 0
   end
 
-  private
-  def guest_mode(file)
-    return if IO === file
-    GoServices.request(op: "guest_mode", payload: File.absolute_path(file))["value"]
+  def self.lookup(file)
+    if IO === file
+      path = File.readlink("/dev/fd/#{file.fileno}")
+      return unless File.identical?(file, path)
+    else
+      path = File.absolute_path(file)
+    end
+    # Avoid loading JSON during require, and preserve non-UTF-8 filenames.
+    begin
+      File.binwrite("/.service-in", path)
+      bits = File.binread("/.service-out")
+      Integer(bits, 10) unless bits == "null"
+    ensure
+      File.binwrite("/.service-in", "")
+    end
+  rescue SystemCallError
+    nil
   end
+
+  module StatConstructor
+    def new(path)
+      WASIPathPermissions.snapshot(super, path)
+    end
+  end
+  File::Stat.singleton_class.prepend(StatConstructor)
 end
 File.singleton_class.prepend(WASIPathPermissions)
 

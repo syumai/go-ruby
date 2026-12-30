@@ -106,3 +106,63 @@ func TestGuestDirectoryDescriptor(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestGuestModeFlags(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+ raise unless File.stat("/tmp").sticky? && File.world_writable?("/tmp") == 0777
+ path = "/tmp/guest file"
+ File.write(path,"ok")
+ File.chmod(0644,path)
+ before = File::Stat.new(path)
+ raise unless system("chmod", "u+s,g+s,+t,a+w", path)
+ after = File.stat(path)
+ raise after.mode.to_s(8) unless after.mode & 07777 == 07666
+ raise unless before.world_readable? == 0644 && !before.world_writable?
+ raise unless after.sticky? && after.setuid? && after.setgid?
+ io = IO.new(IO.sysopen(path))
+ raise unless File.setuid?(io) && File.world_writable?(io) == 0666
+ raise unless system("chmod o-rw '#{path}'")
+ raise if File.world_readable?(path) || File.world_writable?(path)
+ raise if system("chmod", "777", "/data")
+ raise unless system("chmod", "0600", path)
+ raise if File.setgid?(path) || File.sticky?(io)
+ io.close
+`, ruby.Config{GuestProcesses: true, DataDir: t.TempDir()})
+	if err != nil || r.Status != 0 {
+		t.Fatal(r, err)
+	}
+}
+
+func TestGuestStatBeforeRequire(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+ before = $LOADED_FEATURES.dup
+ file = "/tmp/raw-\xff".b
+ File.binwrite(file, "guest")
+ raise unless File.stat(file).readable? && File.lstat(file).writable?
+ raise unless File::Stat.new(file).mode == File.stat(file).mode
+ raise unless $LOADED_FEATURES == before
+ require "fileutils"
+ FileUtils.cp(file, "/tmp/copy", preserve: true)
+ raise unless File.stat("/tmp/copy").mode == File.stat(file).mode
+`, ruby.Config{})
+	if err != nil || r.Status != 0 {
+		t.Fatal(r, err)
+	}
+}
+
+func TestGuestAtomicWriteBeforeChmod(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+ require "tempfile"
+ require "rubygems"
+ Tempfile.open do |file|
+   before = File.stat(file.path)
+   raise unless file.stat.mode == before.mode
+   raise unless Gem.write_binary(file.path, "abc") == 3
+   raise unless File.binread(file.path) == "abc"
+   raise unless File.stat(file.path).mode == before.mode
+ end
+`, ruby.Config{})
+	if err != nil || r.Status != 0 {
+		t.Fatal(r, err)
+	}
+}

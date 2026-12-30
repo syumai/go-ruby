@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from gem_report import checklist, compare_cases, format_row, nokogiri_problems, rbs_problems, regressions, verbose_cases
+from gem_report import checklist, compare_cases, format_row, minitest_problems, unit_problems, regressions, rspec_problems, verbose_cases
 
 from gem_suites import RELEASES, loaded_all, rbs_batches, run, run_rbs, summary
 
@@ -29,30 +29,30 @@ class UpstreamReports(unittest.TestCase):
             self.assertTrue(all("error" in r and not r["passed"] for r in rows))
             diagnose.assert_not_called()
 
-    def test_nokogiri_problems(self):
+    def test_minitest_problems(self):
         log = ("  1) Failure:\nTest::XML#test_one [/test/xml.rb:4]:\n"
                "  2) Error:\nTest::Reader#test_two:\n")
         row = dict(tests=3, failures=1, errors=1, skipped=1)
-        self.assertEqual(nokogiri_problems(log, row),
+        self.assertEqual(minitest_problems(log, row),
                          {"Test::XML#test_one": "Failure", "Test::Reader#test_two": "Error"})
         with self.assertRaises(ValueError):
-            nokogiri_problems(log + log, row)
+            minitest_problems(log + log, row)
         with self.assertRaises(ValueError):
-            nokogiri_problems(log, dict(row, failures=2))
+            minitest_problems(log, dict(row, failures=2))
 
-    def test_rbs_problems(self):
+    def test_unit_problems(self):
         log = ("Error: test_file(DirTest): Errno::EBADF: 4\n"
                "Failure: test_case(RBS::Unit):\n"
                "Omission: skipped [test_missing(RBS::Unit)]\n")
         row = dict(tests=10, errors=1, failures=1, skipped=1)
-        problems = rbs_problems(log, row)
+        problems = unit_problems(log, row)
         self.assertEqual(problems, {"test_file(DirTest)": "Error",
                                     "test_case(RBS::Unit)": "Failure",
                                     "test_missing(RBS::Unit)": "Omission"})
         with self.assertRaisesRegex(ValueError, "duplicate"):
-            rbs_problems(log + log, row)
+            unit_problems(log + log, row)
         with self.assertRaisesRegex(ValueError, "disagree"):
-            rbs_problems(log, dict(row, pending=1))
+            unit_problems(log, dict(row, pending=1))
 
     def test_verbose_cases(self):
         log = "OpenSSL::TestCipher: \n  test_1: .: (0.1)\n  test_2: O\n"
@@ -196,3 +196,51 @@ class UpstreamReports(unittest.TestCase):
         self.assertEqual(summary(line), dict(tests=465, assertions=528, failures=28, errors=135, skipped=44))
         self.assertEqual(summary(line + "\n" + line), {})
         self.assertEqual(summary("Loaded suite -e\nStarted\nwasm trap"), {})
+
+    def test_audit_requires_matching_raw_evidence_for_both_modes(self):
+        from gem_report import audit
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = []
+            for mode in ("link", "load"):
+                rows.append(dict(gem="sample", version="1", sha256="abc", files=1, mode=mode,
+                                 native=True, loaded_all=True, exit=0, tests=2, assertions=2,
+                                 failures=0, errors=0, skipped=1, passed=False))
+                (root / f"sample.{mode}.log").write_text(
+                    f"UPSTREAM sample 1 {mode} 1 /gruby_entry_extension\n"
+                    f"UPSTREAM_LOADED sample {mode} 1\n"
+                    "2 runs, 2 assertions, 0 failures, 0 errors, 1 skips\n")
+            report = root / "sample.json"
+            report.write_text(json.dumps(rows))
+            with patch("gem_report.RELEASES", {"sample": ("repo", "v1", "test/*", "abc", "1")}):
+                self.assertEqual(len(list(audit(root))), 1)
+                (root / "sample.buildlog").write_text("Verified sample upstream sources: 4 unchanged files\n")
+                self.assertEqual(list(audit(root)), [])
+                rows[0].update(skipped=0, passed=True)
+                report.write_text(json.dumps(rows))
+                (root / "sample.load.log").write_text((root / "sample.link.log").read_text())
+                issues = list(audit(root))
+                self.assertEqual(len(issues), 2)
+                self.assertIn("summary disagrees", issues[0])
+                self.assertIn("missing native entry", issues[1])
+
+    def test_audit_rejects_repeated_rbs_files(self):
+        from gem_report import audit_run
+        batch = dict(paths=["a.rb"], exit=0)
+        row = dict(gem="rbs", mode="link", files=2, summarized_files=2,
+                   batches=[batch, batch], exit=0)
+        with self.assertRaisesRegex(ValueError, "duplicate RBS"):
+            audit_run(row, "BATCH a.rb\nBATCH a.rb\n", "test/*")
+
+    def test_rspec_problems(self):
+        log = ("Pending: (expected)\n  1) callback in a fork\n"
+               "Failures:\n  1) callback with GC\n     Failure/Error: raise\n"
+               "Finished in 1 second\n")
+        row = dict(tests=12, failures=1, pending=1, errors=0)
+        self.assertEqual(rspec_problems(log, row),
+                         {"callback in a fork": "Pending", "callback with GC": "Failure"})
+        for invalid in (log + log, log.split("Failures:")[0]):
+            with self.assertRaises(ValueError):
+                rspec_problems(invalid, row)
+        with self.assertRaises(ValueError):
+            rspec_problems(log, dict(row, errors=1))

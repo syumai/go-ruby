@@ -205,7 +205,13 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
         package = work / "ext.grubyext"
         binary = work / "run"
         try:
-            version, pattern, count = prepare(name, root)
+            # Keep RBS's project Gemfile outside the ancestry of /tmp,
+            # where collection commands create independent projects.
+            project = root / "project" if name == "rbs" else root
+            root.mkdir()
+            version, pattern, count = prepare(name, project)
+            if project != root:
+                (project / "main.rb").rename(root / "main.rb")
             shutil.copytree(vendor, root / "vendor")
             gems = [name + "@" + version]
             if name == "nio4r":
@@ -238,7 +244,7 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
                                    stderr=subprocess.STDOUT, check=True, timeout=timeout)
                     built = True
                     if name == "rbs":
-                        run_rbs(row, root, pattern, binary, log, timeout, rbs_jobs)
+                        run_rbs(row, project, pattern, binary, log, timeout, rbs_jobs)
                         continue
                     args = [binary, name, version, mode, pattern]
                     if name == "bootsnap":

@@ -77,6 +77,10 @@ func (r *Reactor) mount(source fs.FS, application bool) error {
 	if err := mem.MkdirAll("tmp", 0777); err != nil {
 		return err
 	}
+	// Ruby's tmpdir checks the sticky bit on world-writable directories.
+	if err := mem.Chmod("tmp", 0777|fs.ModeSticky); err != nil {
+		return err
+	}
 	if err := mem.WriteFile("dev/null", nil, 0666); err != nil {
 		return err
 	}

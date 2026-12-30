@@ -135,7 +135,9 @@ Minitest may print a partial summary after a load failure. A missing summary, ze
 a pending or skipped test, a failure or an error all keep the suite incomplete.
 
 The RBS and Bootsnap harnesses provide a minimal Gemfile for Bundler setup
-in child VMs. The RBS harness exposes pinned vendor directories via RUBYLIB.
+in child VMs. RBS runs in `/project` so temporary projects in `/tmp`
+cannot accidentally inherit that Gemfile. The harness links `/project/lib`
+to the packaged RBS library and exposes pinned vendor directories via RUBYLIB.
 It loads Prism, io-console and OpenSSL alongside the parser. Its unit tests
 retain a type environment for each library. To fit the guest heap, the runner
 starts a fresh process for each group of up to eight files. It separates
@@ -154,7 +156,14 @@ Run `python3 compat/gem_report.py` to print a Markdown checklist. Use a
 fresh report directory for a single run, since targeted runs only replace
 reports for the gems selected.
 
-After a full run, `python3 -B compat/gem_report.py --compare` checks each
+After a full run, `python3 -B compat/gem_report.py --audit` requires the
+upstream source verification in each build log. It checks each mode's raw
+logs for native entry points, file loading and test counts, including each
+RBS batch. Keep the `.buildlog`, `.link.log`, `.load.log` and `.json`
+files together. A failing suite can pass this consistency check. Use
+`--audit --compare --compare-cases PREVIOUS` to also check for regressions.
+
+`python3 -B compat/gem_report.py --compare` checks each
 mode against the [reviewed counts](../docs/rails-c-extensions.md). It flags
 missing results, newly incomplete suites, abnormal exits, fewer tests or
 more failures, errors, skips or pending cases. A zero exit from this
@@ -167,12 +176,13 @@ and run `python3 -B compat/gem_report.py --compare --compare-cases PREVIOUS`
 with that directory. This also checks for missing names, duplicate results,
 new failures or skips of previously passing cases, and mismatches between
 link and load. The parsed results must agree with each framework's totals.
-Both directories must contain verbose logs for both gems. If either
-directory includes RBS or Nokogiri, both must include the corresponding
-reports and logs. RBS names failures, errors, omissions and pending cases.
-Nokogiri names only failures and errors. The comparison
-checks for newly affected names and differences between the two modes.
-It cannot detect a missing successful case from those logs alone.
+Both directories must contain verbose logs for both gems. For each other
+gem present in either directory, keep the matching reports and logs in both.
+Test::Unit names failures, errors, omissions and pending cases. RSpec names
+failures and pending examples. Minitest without verbose output names only
+failures and errors. For these suites the comparison checks newly affected
+names and differences between modes. Their logs cannot identify a missing
+successful case by name.
 
 To reproduce Minitest ordering in both modes, use the seed printed in the
 log, for example `python3 -B compat/gem_suites.py --seed 60866 sqlite3`.
