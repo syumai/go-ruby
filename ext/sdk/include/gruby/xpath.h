@@ -30,8 +30,19 @@ static void g_xpath_clear(void *data) {
     xmlFreeDoc(s->doc);
   memset(s, 0, sizeof(*s));
 }
+typedef struct {
+  g_xpath_state xpath;
+  int watch;
+  unsigned errors;
+} g_xml_session;
+static void g_xml_cleanup(void *data) {
+  g_xpath_clear(&((g_xml_session *)data)->xpath);
+}
+static g_xml_session *g_xml_data(void) {
+  return gruby_vm_data(sizeof(g_xml_session), g_xml_cleanup);
+}
 static g_xpath_state *g_xpath_data(void) {
-  return gruby_vm_data(sizeof(g_xpath_state), g_xpath_clear);
+  return &g_xml_data()->xpath;
 }
 static VALUE g_xpath_text(xmlNodePtr node) {
   g_xpath_state *s = g_xpath_data();
@@ -42,6 +53,12 @@ static VALUE g_xpath_text(xmlNodePtr node) {
   s->text = NULL;
   return value;
 }
+static VALUE g_xpath_namespace(xmlNsPtr ns) {
+  if (!ns || !ns->href)
+    return Qnil;
+  return rb_ary_new_from_args(2, ns->prefix ? NOKOGIRI_STR_NEW2(ns->prefix) : Qnil,
+                              NOKOGIRI_STR_NEW2(ns->href));
+}
 static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
   VALUE list = rb_ary_new();
   g_xpath_state *s = g_xpath_data();
@@ -50,11 +67,15 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
     if (node->type != XML_ELEMENT_NODE && node->type != XML_ATTRIBUTE_NODE &&
         node->type != XML_TEXT_NODE && node->type != XML_COMMENT_NODE)
       rb_raise(g_syntax, "unsupported XPath node type");
-    VALUE attrs = rb_hash_new();
+    VALUE attrs = rb_ary_new(), definitions = rb_ary_new();
     if (node->type == XML_ELEMENT_NODE) {
       for (xmlAttrPtr a = node->properties; a; a = a->next)
-        rb_hash_aset(attrs, NOKOGIRI_STR_NEW2(a->name),
-                     g_xpath_text((xmlNodePtr)a));
+        rb_ary_push(attrs, rb_ary_new_from_args(3, NOKOGIRI_STR_NEW2(a->name),
+                                               g_xpath_text((xmlNodePtr)a),
+                                               g_xpath_namespace(a->ns)));
+      for (xmlNsPtr ns = node->nsDef; ns; ns = ns->next)
+        if (ns->href)
+          rb_ary_push(definitions, g_xpath_namespace(ns));
     }
     s->buffer = xmlBufferCreate();
     if (!s->buffer || xmlNodeDump(s->buffer, doc, node, 0, 0) < 0)
@@ -62,8 +83,10 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
     VALUE markup = NOKOGIRI_STR_NEW2(xmlBufferContent(s->buffer));
     xmlBufferFree(s->buffer);
     s->buffer = NULL;
-    rb_ary_push(list, rb_ary_new_from_args(4, NOKOGIRI_STR_NEW2(node->name),
-                                           g_xpath_text(node), markup, attrs));
+    rb_ary_push(list, rb_ary_new_from_args(
+                          8, NOKOGIRI_STR_NEW2(node->name), g_xpath_text(node),
+                          markup, attrs, g_xpath_namespace(node->ns), definitions,
+                          LONG2NUM(xmlGetLineNo(node)), INT2NUM(node->type)));
   }
   return list;
 }

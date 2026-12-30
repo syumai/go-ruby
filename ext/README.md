@@ -129,7 +129,8 @@ manifests against fresh extractions and exercise the profiles together.
 Select the 1.20.0 source gem explicitly. This partial implementation is
 excluded from automatic lockfile selection. Install system libxml2 and libxslt headers
 and libraries (macOS Command Line Tools or libxml2-dev, libxslt1-dev and pkg-config on Linux).
-Both modes require a compatible libxml2 on the target.
+Both modes require compatible libxml2 and libxslt libraries on the target.
+The SDK reports the loaded library versions. It does not enable stylesheet execution.
 
 ```sh
 gruby ext build -o readers.grubyext nokogiri@1.20.0
@@ -144,7 +145,12 @@ sets NONET and honors only the recovery bit in parser options. XML documents
 with a DTD are rejected. The output must fit the 64 KiB SDK frame.
 Document XPath reparses the snapshot with libxml2 and uses Nokogiri's
 XPath conversion for numbers, booleans, strings and node sets. Returned
-nodes are copies. Node-relative queries, CSS and DOM edits still use the
+nodes are copies with line numbers, attributes and namespaces. The XML reader
+uses the upstream C getters on a libxml2 cursor. It snapshots at most 128 nodes
+from a UTF-8 input of at most 64,000 bytes with strict options. This is not a
+streaming IO implementation. Encoding aliases and error observers are VM-local.
+The adapter delivers libxml2 notifications after native calls return.
+Node-relative queries, CSS and DOM edits still use the
 compatibility adapters. HTML5
 parsing with Gumbo, XSLT and full Nokogiri API compatibility are outstanding.
 

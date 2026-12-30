@@ -145,7 +145,11 @@ static int g_invoke(int i, unsigned char *in, int n, unsigned char *out, int cap
   gruby_sdk_state.memory_size = n;
   gruby_sdk_state.frame = out;
   size_t start = gruby_sdk_state.count;
+#ifdef GRUBY_SCOPED_DISPATCH
+  int result = GRUBY_SCOPED_DISPATCH(dispatch, i, in + src, len, in + dst, size);
+#else
   int result = dispatch(i, in + src, len, in + dst, size);
+#endif
   // Clear borrowed Go pointers even on longjmp from a Ruby exception.
   memset(gruby_sdk_state.values + start, 0,
          (gruby_sdk_state.count - start) * sizeof(struct g_value));

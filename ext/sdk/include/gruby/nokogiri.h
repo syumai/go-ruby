@@ -6,6 +6,9 @@
 #include <libxml/globals.h>
 #include <libxml/tree.h>
 #include <libxml/xmlerror.h>
+#include <libxml/xmlsave.h>
+#include <libxslt/xslt.h>
+#include <libxslt/xsltconfig.h>
 
 static VALUE g_syntax;
 // libxml can invoke this callback while it owns buffers. Never longjmp
@@ -108,6 +111,68 @@ static VALUE g_entity(VALUE self, VALUE name) {
 #define NOKOGIRI_STR_NEW2(ptr) rb_utf8_str_new_cstr((const char *)(ptr))
 #include <gruby/xpath.h>
 
+// libxml installs handlers per OS thread. A guest may resume on another
+// thread, so install its observer only for the duration of a native call.
+// dispatch catches SDK longjmps. Never enter Ruby from a libxml callback.
+#if LIBXML_VERSION >= 21200
+static void g_foreign_error(void *ctx, const xmlError *error) {
+#else
+static void g_foreign_error(void *ctx, xmlError *error) {
+#endif
+  (void)error;
+  g_xml_session *session = ctx;
+  if (session->errors < 65535)
+    ++session->errors;
+}
+#define GRUBY_SCOPED_DISPATCH g_xml_dispatch
+static int g_xml_dispatch(int (*call)(int, unsigned char *, int, unsigned char *, int),
+                          int i, unsigned char *in, int n, unsigned char *out, int size) {
+  g_xml_session *session = gruby_sdk_state.vm->data;
+  if (!session || !session->watch)
+    return call(i, in, n, out, size);
+  xmlStructuredErrorFunc previous = xmlStructuredError;
+  void *context = xmlStructuredErrorContext;
+  xmlSetStructuredErrorFunc(session, g_foreign_error);
+  int result = call(i, in, n, out, size);
+  xmlSetStructuredErrorFunc(context, previous);
+  return result;
+}
+static VALUE g_watch(VALUE owner, VALUE enabled) {
+  (void)owner;
+  g_xml_session *session = g_xml_data();
+  session->watch = RTEST(enabled);
+  unsigned count = session->errors;
+  session->errors = 0;
+  return UINT2NUM(count);
+}
+
+static VALUE g_xml_save(VALUE owner, VALUE input, VALUE encoding) {
+  (void)owner;
+  Check_Type(input, T_STRING);
+  const char *name = StringValueCStr(encoding);
+  if (!*name || strlen(name) > 100 ||
+      name[strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-")])
+    rb_raise(g_syntax, "invalid encoding");
+  g_xpath_state *s = g_xpath_data();
+  g_xpath_clear(s);
+  s->doc = xmlReadMemory(RSTRING_PTR(input), (int)RSTRING_LEN(input), NULL, "UTF-8",
+                         XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+  if (!s->doc || s->doc->intSubset || !(s->buffer = xmlBufferCreate()))
+    rb_raise(g_syntax, "invalid XML input");
+  xmlSaveCtxtPtr save = xmlSaveToBuffer(s->buffer, name, 0);
+  if (!save) {
+    g_xpath_clear(s);
+    return Qnil;
+  }
+  long written = xmlSaveDoc(save, s->doc);
+  int status = xmlSaveClose(save);
+  if (written < 0 || status < 0)
+    rb_raise(g_syntax, "failed to serialize XML");
+  VALUE data = rb_str_new((const char *)xmlBufferContent(s->buffer), xmlBufferLength(s->buffer));
+  g_xpath_clear(s);
+  return data;
+}
+
 static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover) {
   // Never accept arbitrary libxml flags or caller-supplied paths.
   // Reserve room for the error handler before libxml owns a document.
@@ -121,6 +186,18 @@ static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover) {
   return (VALUE)read_doc[!!RTEST(html)]((word)owner, (word)input, 0, (word)utf8,
                                         (word)flags);
 }
+static VALUE g_xml_versions(VALUE owner) {
+  (void)owner;
+  return rb_ary_new_from_args(
+      7, rb_utf8_str_new_cstr(LIBXML_DOTTED_VERSION),
+      rb_utf8_str_new_cstr(xmlParserVersion),
+      rb_utf8_str_new_cstr(LIBXSLT_DOTTED_VERSION),
+      rb_utf8_str_new_cstr(xsltEngineVersion),
+      xmlHasFeature(XML_WITH_ICONV) == 1 ? Qtrue : Qfalse,
+      xmlHasFeature(XML_WITH_ZLIB) == 1 ? Qtrue : Qfalse,
+      xmlHasFeature(XML_WITH_HTTP) == 1 ? Qtrue : Qfalse);
+}
+
 extern word gr_encoding_lookup(word);
 static VALUE g_encoding(VALUE owner, VALUE key) {
   (void)owner;
@@ -178,6 +255,12 @@ void Init_gruby_nokogiri(void) {
                              g_reader_rows, 1);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "encoding_name",
                              g_encoding, 1);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "versions",
+                             g_xml_versions, 0);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "watch_errors",
+                             g_watch, 1);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "save_xml",
+                             g_xml_save, 2);
   g_syntax = rb_define_class_under(xml, "SyntaxError", rb_cObject);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"),
                              "read_memory", g_read, 3);

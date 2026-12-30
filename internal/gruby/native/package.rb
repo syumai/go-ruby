@@ -273,7 +273,7 @@ def compile(root, name, ext)
       run("objcopy", "--keep-global-symbol=#{entry}", obj)
     end
     strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-pthread", "-Wl,-z,defs"]
-    libs = name == "nokogiri" ? ["-lxml2"] : []
+    libs = name == "nokogiri" ? ["-lxslt", "-lxml2"] : []
     libs = ["-lsqlite3"] if name == "sqlite3"
     if %w[openssl ffi].include?(name)
       dep = name == "ffi" ? "libffi" : "openssl"
@@ -289,7 +289,7 @@ def nokogiri_readers(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == NOKOGIRI_SOURCE_SHA
     abort "native Nokogiri readers require the 1.20.0 source gem"
   end
-  warn "Nokogiri native subset: XML/HTML4 memory readers, document XPath and HTML4 entities (system libxml2)"
+  warn "Nokogiri native subset: XML/HTML4 memory readers, document XPath, XML reader and HTML4 entities (system libxml2 and libxslt)"
   FileUtils.cp("#{SDK}/include/gruby/nokogiri.rb", "#{lib}/nokogiri.rb")
   File.write("#{lib}/nokogiri/extension.rb", "require \"gruby_nokogiri\"\n")
   ["ext/nokogiri/extconf.rb"]

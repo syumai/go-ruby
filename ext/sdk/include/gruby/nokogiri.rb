@@ -1,10 +1,47 @@
 require_relative "../../../nokogiri"
 require "gruby_nokogiri"
 require "rubygems" unless defined?(Gem::Platform)
+module Nokogiri
+  LIBXML_COMPILED_VERSION, LIBXML_LOADED_VERSION, LIBXSLT_COMPILED_VERSION,
+    LIBXSLT_LOADED_VERSION, LIBXML_ICONV_ENABLED, LIBXML_ZLIB_ENABLED,
+    LIBXML_HTTP_ENABLED = Native.versions
+  PACKAGED_LIBRARIES = PRECOMPILED_LIBRARIES = false
+  LIBXML_MEMORY_MANAGEMENT = "default"
+  LIBXSLT_DATETIME_ENABLED = false
+end
 require_relative "nokogiri/version"
+# The SDK does not register Gumbo or EXSLT handlers.
+def Nokogiri.uses_gumbo? = false
 require_relative "nokogiri/class_resolver"
 require_relative "nokogiri/css"
 module Nokogiri
+  module Test
+    def self.__foreign_error_handler(&observer)
+      raise LocalJumpError, "no block given" unless observer
+      Native.singleton_class.prepend(ErrorNotifications) unless @observer
+      Native.watch_errors(true)
+      @observer = observer
+      nil
+    end
+
+    def self.flush
+      return unless @observer
+      Native.watch_errors(true).times { @observer.call }
+    end
+  end
+
+  module ErrorNotifications
+    %i[read_memory xpath reader_rows encoding_name save_xml].each do |operation|
+      define_method(operation) do |*args|
+        begin
+          super(*args)
+        ensure
+          Test.flush
+        end
+      end
+    end
+  end
+
   # Keep aliases local to the VM. libxml's global aliases are shared by
   # other Ruby sessions and unrelated native users of the library.
   class EncodingHandler
@@ -38,6 +75,86 @@ end
 require_relative "nokogiri/encoding_handler"
 require_relative "nokogiri/xml/pp"
 require_relative "nokogiri/xml/namespace"
+module Nokogiri::XML
+  class Namespace
+    attr_reader :prefix, :href
+    def initialize(document, prefix, href)
+      @document, @prefix, @href = document, prefix, href
+    end
+  end
+
+  class Node
+    attr_reader :document, :namespace, :line
+
+    def namespace_definitions = @definitions || []
+    def values = @attrs.values
+    def keys = @attrs.keys
+    def attribute_nodes = attributes.values
+    def attribute(key) = attributes[key.to_s]
+    def attributes
+      @attributes ||= @attrs.to_h do |name, value|
+        [name, Attr.new(@document, name).tap do |attr|
+          attr.parent = self
+          attr.value = value
+          ns = @attribute_ns && @attribute_ns[name]
+          attr.instance_variable_set(:@namespace, Namespace.new(@document, *ns)) if ns
+        end]
+      end
+    end
+  end
+
+  class Attr < Node
+    def initialize(document, name)
+      @document, @name, @text, @attrs = document, name, "", {}
+    end
+
+    def value=(value)
+      @text = value.to_s
+      parent.instance_variable_get(:@attrs)[@name] = @text if parent
+      @text
+    end
+  end
+end
+require_relative "nokogiri/xml/attr"
+require_relative "nokogiri/xml/character_data"
+require_relative "nokogiri/xml/text"
+require_relative "nokogiri/xml/cdata"
+module Nokogiri::XML
+  class CharacterData
+    def initialize(document, content)
+      raise ArgumentError, "expected a document or node" unless Node === document
+      @document = Document === document ? document : document.document
+      @name = Comment === self ? "comment" : "text"
+      @format, @attrs = "xml", {}
+      self.native_content = content
+      yield self if block_given?
+    end
+
+    def native_content=(value)
+      @text = value.to_s
+      @markup = case self
+      when Comment then "<!--#{@text}-->"
+      when CDATA then "<![CDATA[#{@text}]]>"
+      else @text.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;")
+      end
+    end
+  end
+
+  class Comment < CharacterData
+    def comment? = true
+  end
+end
+require_relative "nokogiri/xml/processing_instruction"
+require_relative "nokogiri/xml/element_content"
+require_relative "nokogiri/xml/attribute_decl"
+require_relative "nokogiri/xml/element_decl"
+require_relative "nokogiri/xml/entity_decl"
+require_relative "nokogiri/xml/entity_reference"
+require_relative "nokogiri/xml/dtd"
+require_relative "nokogiri/xml/notation"
+require_relative "nokogiri/xml/schema"
+require_relative "nokogiri/xml/relax_ng"
+require_relative "nokogiri/xml/xpath_context"
 require_relative "nokogiri/xml/xpath"
 require_relative "nokogiri/xml/parse_options"
 module Nokogiri::XML
@@ -90,11 +207,30 @@ module Nokogiri
   class XML::Document
     attr_reader :errors
 
+    def write_to(io, encoding: "UTF-8")
+      raise ArgumentError, "XML document required" unless @format == "xml"
+      data = Native.save_xml(@markup, encoding.to_s)
+      io.write(data) if data
+      io
+    end
+
     def xpath(path)
       result = Native.xpath(@format == "html", @markup, path)
       return result unless result.is_a?(Array)
-      nodes = XML::NodeSet.new(result.map do |name, text, markup, attrs|
-        node = XML::Node.new({"Name"=>name, "Text"=>text, "Markup"=>markup, "Attrs"=>attrs}, @format)
+      nodes = XML::NodeSet.new(result.map do |name, text, markup, attrs, ns, definitions, line, type|
+        if type == 3 || type == 8
+          node = (type == 8 ? XML::Comment : XML::Text).new(self, text)
+        elsif type == 2
+          node = XML::Attr.new(self, name)
+          node.value = text
+        else
+          values = attrs.to_h { |key, value, _| [key, value] }
+          node = XML::Node.new({"Name"=>name, "Text"=>text, "Markup"=>markup, "Attrs"=>values}, @format)
+          node.instance_variable_set(:@attribute_ns, attrs.to_h { |key, _, info| [key, info] })
+        end
+        node.instance_variable_set(:@line, line)
+        node.instance_variable_set(:@namespace, XML::Namespace.new(self, *ns)) if ns
+        node.instance_variable_set(:@definitions, definitions.map { |info| XML::Namespace.new(self, *info) })
         node.instance_variable_set(:@document, self)
         decorate(node)
         node

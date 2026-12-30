@@ -31,6 +31,13 @@ raise unless page.css("p").map(&:text) == %w[first second]
   end
   raise unless Nokogiri::XML("<ok/>").errors.empty?
 end
+comment = Nokogiri::XML("<r><!--hello--></r>").at_xpath("//comment()")
+raise unless comment.is_a?(Nokogiri::XML::Comment) && comment.to_xml == "<!--hello-->"
+namespaced = Nokogiri::XML('<root xmlns:p="urn:sample" p:id="abc"/>')
+raise unless namespaced.root.namespace_definitions.first.href == "urn:sample"
+attr = namespaced.root.attribute("id")
+raise unless attr.value == "abc" && attr.namespace.prefix == "p"
+raise unless namespaced.at_xpath("//@*").value == "abc"
 reader = Nokogiri::XML::Reader.new("<root><child/></root>")
 raise unless reader.map { |r| [r.name, r.depth, r.self_closing?] } ==
   [["root", 0, false], ["child", 1, true], ["root", 0, false]]
