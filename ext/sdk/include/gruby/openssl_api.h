@@ -15,7 +15,7 @@ VALUE gr_ssl_bool(int);
 void gr_ssl_register(const char *, void (*)(void));
 #define GR_SSL_METHOD(c, n, f, a)                                              \
   do {                                                                         \
-    if (!strcmp(#f, "ossl_get_errors") ||                                    \
+    if (!strcmp(#f, "ossl_debug_get") || !strcmp(#f, "ossl_get_errors") ||                                    \
         !strcmp(#f, "ossl_crypto_fixed_length_secure_compare") ||              \
         !strcmp(#f, "ossl_rand_bytes") || !strcmp(#f, "kdf_pbkdf2_hmac") ||    \
         !strcmp(#f, "kdf_scrypt") || !strcmp(#f, "kdf_hkdf") || !strcmp(#f, "ossl_hmac_initialize") ||      \

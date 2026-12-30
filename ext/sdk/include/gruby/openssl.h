@@ -186,6 +186,10 @@ word gr_ssl_push(word ary, word value) {
   rb_ary_push((VALUE)ary, (VALUE)value);
   return ary;
 }
+static ssl_fn1 call_ossl_debug_get;
+static VALUE g_ssl_debug(VALUE self) {
+  return (VALUE)call_ossl_debug_get((word)self);
+}
 static ssl_fn1 call_ossl_get_errors;
 static VALUE g_ssl_errors(VALUE self) {
   return (VALUE)call_ossl_get_errors((word)self);
@@ -292,6 +296,8 @@ static VALUE kdf_scrypt(int n, VALUE *args, VALUE owner) {
   return g_kdf(call_kdf_scrypt, n, args, owner);
 }
 void gr_ssl_register(const char *name, void (*fn)(void)) {
+  if (!strcmp(name, "ossl_debug_get"))
+    call_ossl_debug_get = (ssl_fn1)fn;
   if (!strcmp(name, "ossl_get_errors"))
     call_ossl_get_errors = (ssl_fn1)fn;
   if (!strcmp(name, "ossl_cipher_encrypt"))
@@ -459,6 +465,7 @@ void Init_gruby_openssl(void) {
   mOSSL = rb_define_module("OpenSSL");
   eOSSLError = rb_define_class_under(mOSSL, "OpenSSLError", rb_cObject);
   rb_define_singleton_method(mOSSL, "__versions", g_ssl_versions, 0);
+  rb_define_singleton_method(mOSSL, "debug", g_ssl_debug, 0);
   rb_define_singleton_method(mOSSL, "errors", g_ssl_errors, 0);
   rb_define_singleton_method(mOSSL, "fips_mode", g_fips_mode, 0);
   rb_define_singleton_method(rb_define_module_under(mOSSL, "PKey"),
@@ -468,6 +475,8 @@ void Init_gruby_openssl(void) {
   g_init_asn1();
   g_init_cert();
   VALUE pkey = rb_define_module_under(mOSSL, "PKey");
+  rb_define_singleton_method(pkey, "__export", g_key_export, 4);
+  rb_define_singleton_method(pkey, "__rsa_public", g_rsa_public, 1);
   rb_define_singleton_method(pkey, "__derive", g_key_derive, 2);
   rb_define_singleton_method(pkey, "__param", g_key_param, 3);
   rb_define_singleton_method(pkey, "__operate", g_key_operation, 4);

@@ -5,10 +5,12 @@ extern EVP_PKEY *ossl_pkey_read_generic(BIO *, word);
 struct gr_ssl_pass {
   const char *data;
   long len;
+  int requested;
 };
 int gr_ssl_password(char *dst, int cap, int writing, void *data) {
-  const struct gr_ssl_pass *pass = data;
-  if (writing || !pass || pass->len > cap)
+  struct gr_ssl_pass *pass = data;
+  if (pass) pass->requested = 1;
+  if (!pass || !pass->data || pass->len > cap)
     return -1;
   memcpy(dst, pass->data, pass->len);
   return (int)pass->len;
@@ -30,8 +32,12 @@ static VALUE g_key_read(VALUE mod, VALUE source, VALUE password) {
   BIO *bio = BIO_new_mem_buf(RSTRING_PTR(source), (int)RSTRING_LEN(source));
   if (!bio)
     gr_ssl_fail(0);
-  EVP_PKEY *key = ossl_pkey_read_generic(bio, pass.data ? (word)&pass : 0);
+  EVP_PKEY *key = ossl_pkey_read_generic(bio, (word)&pass);
   BIO_free(bio);
+  if (!key && pass.requested && !pass.data) {
+    ERR_clear_error();
+    return Qnil;
+  }
   if (!key)
     gr_ssl_fail(0);
   return g_key_snapshot(state, key);
@@ -284,4 +290,53 @@ static VALUE g_key_param(VALUE mod, VALUE der, VALUE private_key, VALUE name) {
   }
   gr_ssl_reset();
   return result;
+}
+
+// The generic decoder can mistake a PKCS#1 RSAPublicKey sequence for
+// parameters of another algorithm. Mirror RSA.new's type-specific probe.
+static VALUE g_rsa_public(VALUE mod, VALUE source) {
+  Check_Type(source, T_STRING);
+  gr_ssl_reset();
+  const unsigned char *ptr = (const unsigned char *)RSTRING_PTR(source);
+  EVP_PKEY *key = d2i_PublicKey(EVP_PKEY_RSA, NULL, &ptr, RSTRING_LEN(source));
+  ERR_clear_error();
+  if (!key) return Qnil;
+  if (ptr != (const unsigned char *)RSTRING_END(source)) {
+    EVP_PKEY_free(key);
+    return Qnil;
+  }
+  return g_key_snapshot(g_crypto_state(), key);
+}
+
+extern word gr_pkey_export(EVP_PKEY *, int, const EVP_CIPHER *, void *);
+static VALUE g_key_export(VALUE mod, VALUE der, VALUE kind, VALUE cipher, VALUE password) {
+  Check_Type(der, T_STRING);
+  int op = NUM2INT(kind);
+  struct gr_ssl_pass pass = {0};
+  const EVP_CIPHER *enc = NULL;
+  if (op != 3) {
+    Check_Type(password, T_STRING);
+    pass.data = RSTRING_PTR(password);
+    pass.len = RSTRING_LEN(password);
+    const char *name = StringValueCStr(cipher);
+    if (!strcasecmp(name, "aes-128-cbc")) enc = EVP_aes_128_cbc();
+    else if (!strcasecmp(name, "aes-192-cbc")) enc = EVP_aes_192_cbc();
+    else if (!strcasecmp(name, "aes-256-cbc")) enc = EVP_aes_256_cbc();
+    else gr_ssl_fail(0);
+  }
+  gr_ssl_reset();
+  ERR_clear_error();
+  const unsigned char *p = (const unsigned char *)RSTRING_PTR(der);
+  EVP_PKEY *key = d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(der));
+  if (!key && op == 3) {
+    ERR_clear_error();
+    p = (const unsigned char *)RSTRING_PTR(der);
+    key = d2i_PUBKEY(NULL, &p, RSTRING_LEN(der));
+  }
+  if (!key) gr_ssl_fail(0);
+  g_crypto_state()->key = key;
+  VALUE out = (VALUE)gr_pkey_export(key, op, enc, &pass);
+  gr_ssl_reset();
+  ERR_clear_error();
+  return out;
 }

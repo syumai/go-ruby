@@ -36,9 +36,9 @@ module OpenSSL
     def num_bits = @number.abs.bit_length
     def num_bytes = (num_bits + 7) / 8
     def bit_set?(bit) = @number.abs[bit] == 1
-    def get_flags(mask) = @flags & mask
+    def get_flags(mask) = @flags & mask.to_int
     def set_flags(mask)
-      @flags |= mask & CONSTTIME
+      @flags |= mask.to_int & CONSTTIME
       nil
     end
 
@@ -84,6 +84,8 @@ module OpenSSL
         flags |= 1 << i unless bn.get_flags(CONSTTIME).zero?
         bn.to_s(16)
       end
+      bits = Integer.try_convert(bits) or raise TypeError, "expected integer bit count"
+      raise BNError, "bit count outside SDK limits" unless (0..16_384).cover?(bits)
       result = OpenSSL.__bn(operation.to_s, hex, bits, flags)
       case result
       when Array then result.map { |n| new(n, 16) }

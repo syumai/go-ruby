@@ -35,6 +35,7 @@ if name == "openssl"
              OpenSSL::PKey.method(:__signature), OpenSSL.method(:__config),
              OpenSSL.method(:__bn), OpenSSL::PKey.method(:__derive),
              OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__generate),
+             OpenSSL::PKey.method(:__export), OpenSSL::PKey.method(:__rsa_public),
              OpenSSL::PKey.method(:__generate_progress), OpenSSL::PKey.method(:__operate)]
   abort "wrong OpenSSL bindings" unless methods.all? { |m| m.source_location&.first == origin }
 end

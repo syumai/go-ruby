@@ -134,3 +134,24 @@ VALUE gr_key_get_param(EVP_PKEY *key, VALUE name) {
 #else
 VALUE gr_key_get_param(EVP_PKEY *key, VALUE name) { gr_ssl_fail(0); }
 #endif
+
+// Only g_key_export can create these arguments. No console password
+// prompt or provider lookup is performed by the upstream exporter.
+VALUE gr_ssl_output(BIO *);
+#define ossl_membio2str gr_ssl_output
+#define ossl_evp_cipher_fetch(v, holder) ((const EVP_CIPHER *)(v))
+#define ossl_pem_passwd_value(v) (v)
+static VALUE ossl_pkey_private_to_pem(int, VALUE *, VALUE);
+static VALUE ossl_pkey_private_to_der(int, VALUE *, VALUE);
+static VALUE ossl_pkey_to_text(VALUE);
+VALUE gr_pkey_export(EVP_PKEY *key, int op, const EVP_CIPHER *cipher, void *password) {
+  struct gr_key_view view = {key, 1};
+  VALUE args[] = {(VALUE)cipher, (VALUE)password};
+  switch (op) {
+  case 0: return ossl_pkey_private_to_pem(2, args, (VALUE)&view);
+  case 1: return ossl_pkey_private_to_der(2, args, (VALUE)&view);
+  case 2: return ossl_pkey_export_traditional(2, args, (VALUE)&view, 0);
+  case 3: return ossl_pkey_to_text((VALUE)&view);
+  default: gr_ssl_fail(0);
+  }
+}

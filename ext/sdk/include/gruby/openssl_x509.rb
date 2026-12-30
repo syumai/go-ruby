@@ -81,6 +81,22 @@ module OpenSSL::X509
     rescue ArgumentError => error
       raise ExtensionError, error.message
     end
+    def oid=(name)
+      replace_field(0, name)
+    end
+    def value=(data)
+      replace_field(1, data.respond_to?(:to_der) ? data.to_der : data)
+    end
+    def critical=(flag)
+      replace_field(2, !!flag)
+      flag
+    end
+    private def replace_field(index, data)
+      load_fields(OpenSSL::X509.__extension(@der, index, data))
+      data
+    rescue ArgumentError => error
+      raise ExtensionError, error.message
+    end
     def oid = @oid.dup
     def value = @value.dup
     def value_der = @value_der.dup
@@ -155,8 +171,9 @@ module OpenSSL::X509
     def extensions = @extensions.map { |der| Extension.new(der) }
     def signature_algorithm = @algorithm&.dup
     def version=(value)
-      raise CertificateError, "negative version" if value < 0
-      update(:@version, value.to_int)
+      number = value.to_int
+      raise CertificateError, "negative version" if number < 0
+      update(:@version, number)
     end
     def serial=(value)
       update(:@serial, value.to_int)
@@ -192,6 +209,7 @@ module OpenSSL::X509
     def verify(key) = !!@der && operation(@der, 2, key.public_to_der)
     def check_private_key(key) = operation(to_der, 3, key.private_to_der)
     def tbs_bytes = operation(to_der, 4)
+    def to_text = operation(to_der, 5)
     def to_der = @der&.dup || raise(CertificateError, "certificate requires signing")
     def to_pem = "-----BEGIN CERTIFICATE-----\n" + [to_der].pack("m48") + "-----END CERTIFICATE-----\n"
     alias to_s to_pem

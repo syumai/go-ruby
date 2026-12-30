@@ -3,6 +3,7 @@ require_relative "../../../openssl"
 OpenSSL.send(:remove_const, :HMAC)
 OpenSSL.send(:remove_const, :Digest)
 require "gruby_openssl"
+require_relative "openssl/version"
 class OpenSSL::Digest < ::Digest::Class
   class DigestError < OpenSSL::OpenSSLError; end
   attr_reader :name, :digest_length, :block_length
@@ -281,8 +282,20 @@ module OpenSSL::PKey
     rescue ArgumentError => error
       raise PKeyError, error.message
     end
-    def private_to_der
+    def to_text = OpenSSL::PKey.__export(@private_der || public_to_der, 3, nil, nil)
+    private def encrypted_key(format, cipher, password = nil)
       raise PKeyError, "private key unavailable" unless private?
+      cipher = cipher.name if OpenSSL::Cipher === cipher
+      raise PKeyError, "cipher required" unless String === cipher
+      password = yield(true) if password.nil? && block_given?
+      raise PKeyError, "password required" unless String === password
+      OpenSSL::PKey.__export(@private_der, format, cipher, password)
+    rescue ArgumentError => error
+      raise PKeyError, error.message
+    end
+    def private_to_der(*args, &block)
+      raise PKeyError, "private key unavailable" unless private?
+      return encrypted_key(1, *args, &block) unless args.empty?
       @private_der.dup
     end
     def public_to_der
@@ -291,8 +304,15 @@ module OpenSSL::PKey
     end
     def to_der = (@traditional || @public_der || private_to_der).dup
     def public_to_pem = pem("PUBLIC KEY", public_to_der)
-    def private_to_pem = pem("PRIVATE KEY", private_to_der)
-    def to_pem
+    def private_to_pem(*args, &block)
+      return encrypted_key(0, *args, &block) unless args.empty?
+      pem("PRIVATE KEY", private_to_der)
+    end
+    def to_pem(*args, &block)
+      unless args.empty?
+        traditional = @traditional && %w[RSA EC DSA].include?(@type_name)
+        return encrypted_key(traditional ? 2 : 0, *args, &block)
+      end
       return public_to_pem unless private?
       return private_to_pem unless @traditional && %w[RSA EC DSA].include?(@type_name)
       pem("#{@type_name} PRIVATE KEY", @traditional)
@@ -342,8 +362,12 @@ module OpenSSL::PKey
   class DH < PKey; end
 
   module KeyConstructor
-    def new(source, password = nil)
-      key = OpenSSL::PKey.read(source, password)
+    def new(source, password = nil, &block)
+      if self == RSA && String === source && source.getbyte(0) == 0x30
+        fields = OpenSSL::PKey.__rsa_public(source)
+        return allocate.send(:load_der, fields) if fields
+      end
+      key = OpenSSL::PKey.read(source, password, &block)
       raise PKeyError, "unexpected key type" unless self === key
       key
     end
@@ -352,7 +376,14 @@ module OpenSSL::PKey
 
   def self.read(source, password = nil)
     source = source.read if source.respond_to?(:read)
-    from_fields(__native_read(source, password))
+    source = source.to_der if source.respond_to?(:to_der)
+    fields = __native_read(source, password)
+    if fields.nil? && password.nil? && block_given?
+      supplied = yield(false)
+      fields = __native_read(source, supplied) if String === supplied
+    end
+    raise PKeyError, "password required" unless fields
+    from_fields(fields)
   rescue ArgumentError
     raise PKeyError, "could not parse key"
   end

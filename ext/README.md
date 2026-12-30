@@ -244,18 +244,38 @@ The input must fit one SDK call. For scrypt the SDK limits `N * r` to
 262,144 and `N * r * p` to 1,048,576. The linked provider may enforce
 lower limits.
 
-The package reads PEM and DER keys. Supply a password explicitly for
-encrypted keys. It supports signing and verification, named-curve EC key
+The BN adapter uses upstream `ossl_bn.c` for arithmetic, shifts, modular
+operations, random values and primality checks. The guest stores signed
+integers and handles coercion, formatting, comparison and marshaling.
+The native call accepts up to three 16,384-bit arguments as signed hex.
+Each call frees its BIGNUMs and BN_CTX before returning to Ruby. The
+CONSTTIME flag is forwarded to libcrypto for operands that request it.
+Guest conversions and the complete Ruby call have no constant-time
+guarantee. Prime generation is capped at 1,024 bits. Congruence options
+require an ordinary prime of at least 32 bits, a power-of-two step from
+2 through 256 and an odd residue below that step.
+
+The package reads PEM and DER keys. Supply a password as a string or
+a block for encrypted keys. Password callbacks never prompt on the host.
+The upstream PKCS#8 and traditional PEM exporters accept AES-128-CBC,
+AES-192-CBC and AES-256-CBC. A cipher argument requires a password.
+Calling `private_to_pem` or `private_to_der` without arguments returns
+unencrypted key material. The upstream PKey methods support RSA generation (default
+2,048 bits), generation progress blocks, provider parameters, signatures,
+verification, public-key encryption, decryption and shared-secret derivation.
+The adapter accepts only `rsa_padding_mode`, `rsa_pss_saltlen`, `rsa_mgf1_md`
+and `rsa_oaep_md` as operation controls. It also supports named-curve EC key
 generation and selected raw keys, subject to the linked OpenSSL provider.
 The guest holds DER copies, including private bytes for private keys.
 The SDK also handles ASN.1, X.509 names, attributes, selected extensions,
-certificates and signing requests. Verifying a signature with a supplied
+certificates and signing requests. X.509 extension setters update a
+temporary native extension and return fresh DER to the guest. Verifying a signature with a supplied
 public key does not validate a certificate chain or a hostname.
 
 Config reads files and resolves includes in the guest. The native parser
 receives bounded in-memory data. The bundled default config has an empty
 custom OID section and loads no host configuration modules. This adapter
-does not implement TLS, a trust store, encrypted key export or persistent
+does not implement TLS, a trust store or persistent
 native streaming contexts. Select it explicitly with `-ext`. It remains
 excluded from lockfile auto-selection.
 

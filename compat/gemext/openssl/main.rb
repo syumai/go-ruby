@@ -105,10 +105,18 @@ raise unless OpenSSL::OPENSSL_VERSION_NUMBER >= 0x30000000
 raise unless OpenSSL::OPENSSL_LIBRARY_VERSION.include?("OpenSSL")
 [OpenSSL::X509.method(:__native_name), OpenSSL::X509.method(:__certificate),
  OpenSSL::X509.method(:__request), OpenSSL::ASN1.method(:__decode),
+ OpenSSL::PKey.method(:__export), OpenSSL::PKey.method(:__rsa_public),
  OpenSSL::PKey.method(:__operate), OpenSSL.method(:__bn), OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__derive),
  OpenSSL::PKey.method(:__generate_progress), OpenSSL::PKey.method(:__signature)].each do |method|
   raise method.inspect unless method.source_location.first.include?("/gruby_entry_")
 end
+raise unless OpenSSL::VERSION == "4.1.0" && OpenSSL.debug == false
+extension = OpenSSL::X509::Extension.new("1.2.3.4", "abc")
+extension.oid = "1.2.3.5"
+extension.value = "abc\0def"
+extension.critical = true
+copy = OpenSSL::X509::Extension.new(extension.to_der)
+raise unless copy.critical? && copy.oid == "1.2.3.5" && copy.value_der == "abc\0def"
 large = OpenSSL::BN.new(2**129 + 13)
 raise unless (large.sqr / large) == [large, 0]
 raise unless Marshal.load(Marshal.dump(-large)) == -large
@@ -123,6 +131,22 @@ rsa = OpenSSL::PKey::RSA.new(2048)
 raise unless rsa.n.num_bits == 2048 && rsa.e == 65537 && rsa.public_key.d.nil?
 raise unless rsa.public_key.verify("SHA256", rsa.sign("SHA256", "test"), "test")
 raise unless OpenSSL::PKey::RSA.generate(2048) { break :stopped } == :stopped
+password = "pass\0word"
+encrypted = rsa.private_to_pem("aes-256-cbc", password)
+raise unless encrypted.start_with?("-----BEGIN ENCRYPTED PRIVATE KEY-----")
+raise unless OpenSSL::PKey.read(encrypted) { |writing| raise if writing; password }.n == rsa.n
+begin
+  OpenSSL::PKey.read(encrypted, "pass")
+  raise "password truncated at NUL"
+rescue OpenSSL::PKey::PKeyError
+end
+[nil, "unsupported"].each do |cipher|
+  begin
+    rsa.private_to_der(cipher, password)
+    raise "unexpected unencrypted export"
+  rescue OpenSSL::PKey::PKeyError
+  end
+end
 opts = {rsa_padding_mode: "oaep", rsa_oaep_md: "SHA256"}
 wrapped = rsa.public_key.encrypt("payload", opts)
 raise unless rsa.decrypt(wrapped, opts) == "payload"

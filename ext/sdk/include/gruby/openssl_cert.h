@@ -2,6 +2,7 @@ extern void gr_cert_identity(X509 *, word, X509_NAME *, X509_NAME *);
 extern void gr_cert_add(X509 *, X509_EXTENSION *);
 extern word gr_cert_op(X509 *, int, EVP_PKEY *, word);
 extern word gr_cert_ext_der(X509_EXTENSION *);
+extern void gr_ext_set(X509_EXTENSION *, int, word);
 extern void gr_cert_ext_fields(X509_EXTENSION *, word *);
 
 static const unsigned char *g_cert_bytes(VALUE v) {
@@ -179,6 +180,14 @@ static VALUE g_cert_extension(VALUE mod, VALUE input, VALUE subject, VALUE issue
   X509_EXTENSION *ext;
   if (TYPE(input) == T_STRING) {
     ext = g_cert_ext_read(input);
+    // For DER input the two optional arguments select a field and
+    // its new value. The factory path below takes subject and issuer.
+    if (!NIL_P(subject)) {
+      int field = NUM2INT(subject);
+      if (field == 0) g_cert_text(issuer);
+      if (field == 1) Check_Type(issuer, T_STRING);
+      gr_ext_set(ext, field, (word)issuer);
+    }
   } else {
     Check_Type(input, T_ARRAY);
     const char *oid = g_cert_text(rb_ary_entry(input, 0));

@@ -125,7 +125,11 @@ Minitest runs serially on WASI. The `loaded_all` field requires a marker after
 all Test::Unit or Minitest files load, or evidence that RSpec visited every expected
 file and reported no errors outside examples. The nio4r suite also checks
 that ByteBuffer operations and selector backend discovery share the
-generated native entry point.
+generated native entry point. The OpenSSL runner verifies that the BN,
+PKey and other native methods share the same generated entry point.
+[openssl-gems.txt](gemext/openssl-gems.txt) adds the optional `prime`
+dependency so the upstream suite defines `OpenSSL::TestBN#test_prime`.
+The runner fails if that test is missing.
 Minitest may print a partial summary after a load failure. A missing summary, zero tests, a nonzero exit,
 a pending or skipped test, a failure or an error all keep the suite incomplete.
 

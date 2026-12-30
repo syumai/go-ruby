@@ -18,6 +18,9 @@ static VALUE ossl_x509_add_extension(VALUE, VALUE);
 static VALUE ossl_x509_sign(VALUE, VALUE, VALUE);
 static VALUE ossl_x509_verify(VALUE, VALUE);
 static VALUE ossl_x509_check_private_key(VALUE, VALUE);
+VALUE gr_ssl_output(BIO *);
+#define ossl_membio2str gr_ssl_output
+static VALUE ossl_x509_to_text(VALUE);
 static VALUE ossl_x509_to_der(VALUE);
 static VALUE ossl_x509_tbs_bytes(VALUE);
 void gr_cert_identity(X509 *cert, VALUE version, X509_NAME *subject, X509_NAME *issuer) {
@@ -38,6 +41,7 @@ VALUE gr_cert_op(X509 *cert, int op, EVP_PKEY *key, VALUE digest) {
     case 2: return ossl_x509_verify(self, (VALUE)key);
     case 3: return ossl_x509_check_private_key(self, (VALUE)key);
     case 4: return ossl_x509_tbs_bytes(self);
+    case 5: return ossl_x509_to_text(self);
     default: gr_ssl_fail(0);
   }
 }
@@ -78,6 +82,19 @@ VALUE gr_ssl_asn1_string(const ASN1_STRING *);
 #define ossl_membio2str gr_ssl_output
 #define ossl_asn1obj_to_string gr_ssl_oid
 #define asn1str_to_str gr_ssl_asn1_string
+// Values with a to_der method are converted in the guest before dispatch.
+#define ossl_to_der_if_possible(v) (v)
+static VALUE ossl_x509ext_set_oid(VALUE, VALUE);
+static VALUE ossl_x509ext_set_value(VALUE, VALUE);
+static VALUE ossl_x509ext_set_critical(VALUE, VALUE);
+void gr_ext_set(X509_EXTENSION *ext, int field, VALUE value) {
+  switch (field) {
+    case 0: ossl_x509ext_set_oid((VALUE)ext, value); break;
+    case 1: ossl_x509ext_set_value((VALUE)ext, value); break;
+    case 2: ossl_x509ext_set_critical((VALUE)ext, value); break;
+    default: gr_ssl_fail(0);
+  }
+}
 static VALUE ossl_x509ext_get_oid(VALUE);
 static VALUE ossl_x509ext_get_value(VALUE);
 static VALUE ossl_x509ext_get_value_der(VALUE);
