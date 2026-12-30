@@ -182,4 +182,16 @@ begin
 rescue Nokogiri::XML::SyntaxError => error
   raise unless error.message.include?("external schema")
 end
+tree = Nokogiri.XML('<r xmlns:p="urn:p" id="a" p:id="b"><x/>text<y/></r>')
+root = tree.root
+raise unless root.attribute_with_ns("id", "urn:p").value == "b"
+raise unless root["id"] == "a" && root["p:id"] == "b"
+raise unless root.at_xpath("x").next_element.name == "y"
+raise unless root.at_xpath("y").previous_element.name == "x"
+reader = Nokogiri::XML::Reader.from_memory("<r><a/></r>")
+raise unless reader.read && reader.outer_xml == "<r><a/></r>" && reader.inner_xml == "<a/>"
+raise unless reader.read && reader.name == "a"
+large = Nokogiri::HTML4("<p>" + "x" * 70000 + "</p>")
+raise unless large.text.size == 70000
+
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} nokogiri 1.20.0 readers"

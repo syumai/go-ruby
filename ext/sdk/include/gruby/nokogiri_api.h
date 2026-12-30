@@ -217,6 +217,24 @@ VALUE gr_encoding_lookup(VALUE key) {
   ((ptr) = &(type){.reader = (xmlTextReaderPtr)(uintptr_t)(obj)})
 #undef INT2NUM
 #define INT2NUM gr_xml_num
+// The reader consumes in-memory bytes. No Ruby IO callbacks can run
+// during inner_xml and outer_xml. Errors use its per-reader handler.
+#define noko_io_read_reset_exception() ((void)0)
+#define noko_io_read_take_exception() Qnil
+#define noko_io_read_raise_exception(e) gr_xml_fail(Qnil)
+#define noko__structured_error_func_save_and_set(...) ((void)0)
+#define noko__structured_error_func_restore(...) ((void)0)
+#undef rb_funcall
+#define rb_funcall(...) Qnil
+#undef RB_TEST
+#define RB_TEST(v) ((v) != Qnil)
+VALUE gr_reader_text(const char *);
+#undef NOKOGIRI_STR_NEW2
+#define NOKOGIRI_STR_NEW2(p) gr_reader_text((const char *)(p))
+static VALUE inner_xml(VALUE), outer_xml(VALUE);
+VALUE gr_xml_fragment(xmlTextReaderPtr reader, int outer) {
+  return (outer ? outer_xml : inner_xml)((VALUE)(uintptr_t)reader);
+}
 static VALUE name(VALUE), local_name(VALUE), namespace_uri(VALUE), prefix(VALUE),
     node_type(VALUE), depth(VALUE), empty_element_p(VALUE), value(VALUE),
     value_eh(VALUE), lang(VALUE), attribute_count(VALUE), default_eh(VALUE),

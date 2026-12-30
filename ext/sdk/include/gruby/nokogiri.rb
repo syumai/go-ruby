@@ -405,7 +405,6 @@ module Nokogiri::XML
   class Reader
     def self.from_memory(source, url = nil, encoding = nil, options = 0)
       raise ArgumentError, "input cannot be nil" if source.nil?
-      raise ArgumentError, "only UTF-8 supported" if encoding && Encoding.find(encoding) != Encoding::UTF_8
       raise ArgumentError, "unsupported XML reader options" unless options.zero?
       allocate.tap { |reader| reader.send(:initialize, source, url, encoding) }
     end
@@ -414,10 +413,28 @@ module Nokogiri::XML
       alias from_io from_memory
     end
 
+    def encoding = @detected_encoding || @encoding
+    def outer_xml = reader_markup(1)
+    def inner_xml = reader_markup(-1)
+
+    def reader_markup(direction)
+      return unless @current
+      Nokogiri::Native.reader_rows(@input, @encoding, direction * @position)
+    end
+    private :reader_markup
+
     def read
-      @rows ||= Nokogiri::Native.reader_rows(@source.respond_to?(:read) ? @source.read : @source)
+      unless @rows
+        @input = (@source.respond_to?(:read) ? @source.read : @source).dup.freeze
+        @rows = Nokogiri::Native.reader_rows(@input, @encoding, 0)
+        @position = 0
+      end
       @current = @rows.shift
-      self if @current
+      if @current
+        @position += 1
+        @detected_encoding = @current[17] || @encoding || "UTF-8"
+        self
+      end
     rescue SyntaxError => error
       raise TypeError, "expected an error array" unless Array === errors
       errors << error
@@ -902,9 +919,22 @@ module Nokogiri
     end
 
     def self.read_memory(source, url, encoding, options)
-      raise ArgumentError, "only UTF-8 supported" unless encoding.nil? || Encoding.find(encoding) == Encoding::UTF_8
-      html = self == HTML4::Document
-      markup, text, errors = Native.read_memory(html, source, options.nil? || (Integer(options) & 1) != 0)
+      html = self <= HTML4::Document
+      recover = options.nil? || (Integer(options) & 1) != 0
+      markup = text = errors = nil
+      charset = encoding&.to_s
+      buffer = "\0".b * [source.bytesize * 2, 1_048_576].min if source.bytesize >= 32_768
+      2.times do |attempt|
+        markup, text, errors = Native.read_memory(html, source, recover, [charset, buffer])
+        break unless Integer === markup
+        if buffer && buffer.bytesize >= markup + text
+          text = buffer.byteslice(markup, text).force_encoding("UTF-8")
+          markup = buffer.byteslice(0, markup).force_encoding("UTF-8")
+          break
+        end
+        raise XML::SyntaxError, "snapshot size changed during parse" if attempt > 0
+        buffer = "\0".b * (markup + text)
+      end
       doc = new({"Markup" => markup, "Text" => text, "Attrs" => {}}, html ? "html" : "xml")
       doc.encoding = encoding
       if html || source.include?("<!DOCTYPE")

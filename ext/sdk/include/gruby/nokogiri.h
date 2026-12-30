@@ -93,8 +93,10 @@ static int g_html_dump(xmlBufferPtr out, xmlDocPtr doc, xmlNodePtr node) {
   return xmlOutputBufferClose(writer) < 0 ? -1 : (int)xmlBufferLength(out);
 }
 
-static VALUE g_snapshot(VALUE klass, xmlDocPtr doc) {
-  (void)klass;
+// Large snapshots cannot fit in a single 64 KiB result. The caller
+// lends a mutable guest string for this synchronous parse only.
+static _Thread_local VALUE g_snapshot_buffer;
+static VALUE g_snapshot(xmlDocPtr doc) {
   xmlNodePtr root = xmlDocGetRootElement(doc);
   if (!root && (doc->intSubset || doc->type == XML_DOCUMENT_NODE)) {
     xmlFreeDoc(doc);
@@ -123,17 +125,31 @@ static VALUE g_snapshot(VALUE klass, xmlDocPtr doc) {
   }
   xmlChar *text = n >= 0 ? xmlNodeGetContent(root) : NULL;
   xmlFreeDoc(doc);
-  if (!text || gruby_sdk_state.count > 4080 || gruby_sdk_state.used > 4080 ||
-      (size_t)n + xmlStrlen(text) + gruby_sdk_state.offset + 16 >=
-          sizeof(gruby_sdk_state.strings)) {
+  size_t len = text ? (size_t)xmlStrlen(text) : 0;
+  size_t total = (n < 0 ? 0 : (size_t)n) + len;
+  if (!text || total > 1024 * 1024 || gruby_sdk_state.count > 4080 ||
+      gruby_sdk_state.used > 4080) {
     if (output)
       xmlBufferFree(output);
     if (text)
       xmlFree(text);
     rb_raise(g_syntax, "invalid or oversized document or unsupported XML DTD");
   }
-  VALUE markup = rb_utf8_str_new(xmlBufferContent(output), n);
-  VALUE content = rb_utf8_str_new((char *)text, xmlStrlen(text));
+  VALUE markup, content;
+  if (total + gruby_sdk_state.offset + 2048 >= sizeof(gruby_sdk_state.strings)) {
+    // Return lengths even if the buffer is too small so the guest can
+    // retry with the exact size. No host pointers survive the call.
+    VALUE buf = g_snapshot_buffer;
+    if (buf && total <= buf->len) {
+      memcpy(buf->ptr, xmlBufferContent(output), n);
+      memcpy(buf->ptr + n, text, len);
+    }
+    markup = INT2NUM(n);
+    content = INT2NUM((int)len);
+  } else {
+    markup = rb_utf8_str_new(xmlBufferContent(output), n);
+    content = rb_utf8_str_new((char *)text, len);
+  }
   xmlBufferFree(output);
   xmlFree(text);
   return rb_ary_new_from_args(2, markup, content);
@@ -167,7 +183,7 @@ _Noreturn void gr_xml_fail(word msg) {
 word gr_xml_snapshot(xmlDocPtr doc, word errors) {
   gr_doc = NULL;
   doc->_private = NULL;
-  VALUE out = g_snapshot(Qnil, doc);
+  VALUE out = g_snapshot(doc);
   rb_ary_push(out, (VALUE)errors);
   return (word)out;
 }
@@ -310,7 +326,22 @@ static VALUE g_element_xml(VALUE self, VALUE name, VALUE attrs, VALUE children) 
   return data;
 }
 
-static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover) {
+static const char *g_input_encoding(VALUE value) {
+  if (NIL_P(value)) return NULL;
+  const char *name = StringValueCStr(value);
+  if (!*name || strlen(name) > 100 ||
+      name[strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-")])
+    rb_raise(rb_eArgError, "invalid input encoding");
+  return name;
+}
+static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover, VALUE options) {
+  VALUE encoding = rb_ary_entry(options, 0);
+  VALUE buffer = rb_ary_entry(options, 1);
+  if (!NIL_P(buffer)) {
+    rb_str_modify(buffer);
+    if (!buffer->borrowed || buffer == input || buffer == encoding)
+      rb_raise(rb_eArgError, "expected a separate guest output buffer");
+  }
   // Never accept arbitrary libxml flags or caller-supplied paths.
   // Reserve room for the error handler before libxml owns a document.
   if (gruby_sdk_state.count > 4060 || gruby_sdk_state.used > 4060 ||
@@ -319,9 +350,12 @@ static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover) {
     rb_raise(g_syntax, "document exceeds SDK limits");
   VALUE flags =
       INT2NUM(XML_PARSE_NONET | (RTEST(recover) ? XML_PARSE_RECOVER : 0));
-  VALUE utf8 = rb_str_new_cstr("UTF-8");
-  return (VALUE)read_doc[!!RTEST(html)]((word)owner, (word)input, 0, (word)utf8,
+  if (!g_input_encoding(encoding)) encoding = rb_str_new_cstr("UTF-8");
+  g_snapshot_buffer = buffer;
+  VALUE result = (VALUE)read_doc[!!RTEST(html)]((word)owner, (word)input, 0, (word)encoding,
                                         (word)flags);
+  g_snapshot_buffer = Qnil;
+  return result;
 }
 static VALUE g_xml_versions(VALUE owner) {
   (void)owner;
@@ -352,7 +386,25 @@ void gr_xml_push(word row, word field) {
   rb_ary_push((VALUE)row, (VALUE)field);
 }
 
-static VALUE g_reader_rows(VALUE owner, VALUE input) {
+// Let the upstream getter free its xmlChar* before reporting overflow.
+static _Thread_local int g_reader_overflow;
+word gr_reader_text(const char *p) {
+  if (gruby_sdk_state.count >= 4096 ||
+      strlen(p) + gruby_sdk_state.offset + 32 >= sizeof(gruby_sdk_state.strings)) {
+    g_reader_overflow = 1;
+    return (word)Qnil;
+  }
+  return gr_xml_text(p);
+}
+extern word gr_xml_fragment(xmlTextReaderPtr, int);
+// Fetch fragments on demand. Materializing inner and outer markup for
+// every cursor position would duplicate subtrees in the same SDK frame.
+static VALUE g_reader_rows(VALUE owner, VALUE input, VALUE encoding, VALUE fragment) {
+  const char *charset = g_input_encoding(encoding);
+  g_reader_overflow = 0;
+  int requested = NUM2INT(fragment);
+  if (requested < -128 || requested > 128)
+    rb_raise(rb_eArgError, "invalid reader position");
   (void)owner;
   const char *source = StringValueCStr(input);
   long n = RSTRING_LEN(input);
@@ -364,7 +416,7 @@ static VALUE g_reader_rows(VALUE owner, VALUE input) {
   if (!s->source)
     rb_raise(g_syntax, "failed to allocate XML input");
   memcpy(s->source, source, n + 1);
-  s->reader = xmlReaderForMemory(s->source, (int)n, NULL, "UTF-8",
+  s->reader = xmlReaderForMemory(s->source, (int)n, NULL, charset,
                                 XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
   g_diagnostic[0] = 0;
   if (s->reader)
@@ -375,8 +427,16 @@ static VALUE g_reader_rows(VALUE owner, VALUE input) {
   while (s->reader && (status = xmlTextReaderRead(s->reader)) == 1) {
     if (++count > 128 || xmlTextReaderNodeType(s->reader) == XML_READER_TYPE_DOCUMENT_TYPE)
       break;
+    if (requested) {
+      if ((unsigned)abs(requested) != count) continue;
+      VALUE data = (VALUE)gr_xml_fragment(s->reader, requested > 0);
+      g_xpath_clear(s);
+      if (g_reader_overflow) rb_raise(g_syntax, "oversized reader fragment");
+      return data;
+    }
     VALUE row = rb_ary_new();
     gr_xml_fields(s->reader, gr_xml_push, (word)row);
+    if (g_reader_overflow) break;
     const xmlChar *base = xmlTextReaderConstBaseUri(s->reader);
     rb_ary_push(row, base ? NOKOGIRI_STR_NEW2(base) : Qnil);
     VALUE attrs = rb_ary_new();
@@ -391,12 +451,14 @@ static VALUE g_reader_rows(VALUE owner, VALUE input) {
       xmlTextReaderMoveToElement(s->reader);
     }
     rb_ary_push(row, attrs);
+    const xmlChar *enc = xmlTextReaderConstEncoding(s->reader);
+    rb_ary_push(row, enc ? NOKOGIRI_STR_NEW2(enc) : Qnil);
     rb_ary_push(rows, row);
   }
   g_xpath_clear(s);
   if (status)
     rb_raise(g_syntax, "%s", g_diagnostic[0] ? g_diagnostic : "invalid or oversized XML reader input");
-  return rows;
+  return requested ? Qnil : rows;
 }
 
 static word (*g_pi_new)(int, word *, word);
@@ -449,7 +511,7 @@ void Init_gruby_nokogiri(void) {
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "xpath",
                              g_xpath, 3);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "reader_rows",
-                             g_reader_rows, 1);
+                             g_reader_rows, 3);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "encoding_name",
                              g_encoding, 1);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "versions",
@@ -462,5 +524,5 @@ void Init_gruby_nokogiri(void) {
                              g_html_element, 1);
   g_syntax = rb_define_class_under(xml, "SyntaxError", rb_cObject);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"),
-                             "read_memory", g_read, 3);
+                             "read_memory", g_read, 4);
 }
