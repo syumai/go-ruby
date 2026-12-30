@@ -168,6 +168,14 @@ def compile(root, name, ext)
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
       if name == "openssl"
         file.puts %Q{ossl.o ossl_cipher.o ossl_hmac.o ossl_kdf.o ossl_rand.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_api.h"}
+        file.puts %Q{ossl_digest.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_digest_api.h"}
+        file.puts %Q{ossl_config.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_config_api.h"}
+        file.puts %Q{ossl_asn1.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_asn1_api.h"}
+        file.puts %Q{ossl_x509cert.o ossl_x509ext.o ossl_x509attr.o ossl_x509req.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_cert_api.h"}
+        file.puts "ossl_x509attr.o: override CPPFLAGS += -DGR_OSSL_ATTR"
+        file.puts "ossl_x509req.o: override CPPFLAGS += -DGR_OSSL_REQ"
+        file.puts "ossl_x509cert.o: override CPPFLAGS += -DGR_OSSL_CERT"
+        file.puts %Q{ossl_x509name.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_name_api.h"}
         file.puts %Q{ossl_pkey.o: override CPPFLAGS += -include "#{SDK}/include/gruby/openssl_pkey_api.h"}
         file.puts "ossl.o: override CPPFLAGS += -DGR_OSSL_INIT"
         file.puts "ossl_cipher.o: override CPPFLAGS += -DGR_OSSL_CIPHER"
@@ -846,8 +854,12 @@ def openssl_subset(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == OPENSSL_SOURCE_SHA
     abort "native OpenSSL subset requires the 4.1.0 source gem"
   end
-  warn "OpenSSL native subset: KDF, HMAC, AES, random bytes and fixed length comparison (system libcrypto)"
+  warn "OpenSSL native subset: KDF, HMAC, AES, random bytes, PKey, ASN.1 and X.509 (system libcrypto)"
   FileUtils.cp("#{SDK}/include/gruby/openssl.rb", "#{lib}/openssl.rb")
+  %w[asn1 config x509].each do |part|
+    FileUtils.cp("#{SDK}/include/gruby/openssl_#{part}.rb", "#{lib}/openssl/gruby_#{part}.rb")
+  end
+  File.write("#{lib}/openssl/openssl.cnf", "# Guest defaults. No host providers or configuration files.\n[default]\n")
   ["ext/openssl/extconf.rb"]
 end
 

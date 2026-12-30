@@ -1,14 +1,69 @@
 require_relative "../../../openssl"
 # Replace the compatibility module before registering native class methods.
 OpenSSL.send(:remove_const, :HMAC)
+OpenSSL.send(:remove_const, :Digest)
 require "gruby_openssl"
+class OpenSSL::Digest < ::Digest::Class
+  class DigestError < OpenSSL::OpenSSLError; end
+  attr_reader :name, :digest_length, :block_length
+  def self.digests = OpenSSL.__digests
+
+  def initialize(name, data = nil)
+    @algorithm = name.dup.freeze
+    @name, @digest_length, @block_length = OpenSSL.__digest(@algorithm, nil, nil)
+    reset
+    update(data) unless data.nil?
+  rescue ArgumentError => error
+    raise DigestError, error.message
+  end
+
+  def initialize_copy(other)
+    super
+    @input = @input.dup
+  end
+
+  def reset
+    @input = +"".b
+    @offset = 0
+    self
+  end
+
+  def update(data)
+    raise DigestError, "cannot update after squeeze" if @offset > 0
+    @input << data.b
+    self
+  end
+  alias << update
+
+  def squeeze(length)
+    raise ArgumentError, "invalid length" if length < 0
+    bytes = OpenSSL.__digest(@algorithm, @input, @offset + length)
+    @offset += length
+    bytes.byteslice(@offset - length, length)
+  rescue ArgumentError => error
+    raise DigestError, error.message
+  end
+
+  private
+  def finish
+    OpenSSL.__digest(@algorithm, @input, nil)
+  rescue ArgumentError => error
+    raise DigestError, error.message
+  end
+end
+require_relative "openssl/digest"
 require_relative "openssl/hmac"
 require_relative "openssl/pkcs5"
 require_relative "openssl/buffering"
 
 module OpenSSL
+  remove_const(:OPENSSL_VERSION)
+  remove_const(:OPENSSL_VERSION_NUMBER)
+  OPENSSL_VERSION, OPENSSL_LIBRARY_VERSION, OPENSSL_VERSION_NUMBER = __versions.each(&:freeze)
+
   def self.__gruby_digest_name(hash)
     return hash if String === hash
+    return hash.name if OpenSSL::Digest === hash
     klass = Class === hash ? hash : hash.class
     raise TypeError, "expected a digest" unless klass < OpenSSL::Digest
     klass.name.split("::").last
@@ -58,12 +113,29 @@ end
 
 class OpenSSL::Cipher
   CIPHERS = %w[aes-128-gcm aes-192-gcm aes-256-gcm aes-128-cbc aes-192-cbc aes-256-cbc aes-128-ctr aes-192-ctr aes-256-ctr].map(&:freeze).freeze
-  def self.ciphers = CIPHERS.dup
+  ALIASES = %w[128 192 256].to_h { |bits| ["aes#{bits}", "aes-#{bits}-cbc".freeze] }.freeze
+  def self.ciphers = CIPHERS + ALIASES.keys
   def initialize(name)
-    @mode = name.downcase
+    raise TypeError, "already initialized" if @mode
+    normalized = name.downcase
+    @mode = ALIASES.fetch(normalized, normalized).freeze
     raise CipherError unless CIPHERS.include?(@mode)
     @size = authenticated? ? 12 : 16
     encrypt
+  end
+  def name = @mode.upcase
+  def key=(bytes)
+    raise ArgumentError, "key must be #{key_len} bytes" unless bytes.bytesize == key_len
+    @key = bytes.b
+  end
+  def iv=(bytes)
+    raise ArgumentError, "iv must be #{iv_len} bytes" unless bytes.bytesize == iv_len
+    @iv = bytes.b
+  end
+  def random_key = self.key = OpenSSL::Random.random_bytes(key_len)
+  def final
+    raise RuntimeError, "cipher uninitialized" unless @mode
+    "".b
   end
   def key_len = @mode.split("-")[1].to_i / 8
   def authenticated? = @mode.end_with?("-gcm")
@@ -79,10 +151,39 @@ end
 module OpenSSL::PKey
   # Portable copies of DER data. No host key pointer lives in a Ruby object.
   module EncodedKey
+    def raw_public_key
+      OpenSSL::PKey.__raw_key(nil, public_to_der, 2)
+    rescue ArgumentError => error
+      raise PKeyError, error.message
+    end
+    def raw_private_key
+      OpenSSL::PKey.__raw_key(nil, private_to_der, 3)
+    rescue ArgumentError => error
+      raise PKeyError, error.message
+    end
+    def get_param(name)
+      raise PKeyError, "unsupported parameter" unless name == "seed"
+      OpenSSL::PKey.__raw_key(nil, private_to_der, 4)
+    rescue ArgumentError => error
+      raise PKeyError, error.message
+    end
     attr_reader :oid
     def inspect = "#<#{self.class} oid=#{@oid} type_name=#{@type_name}>"
     def private? = !@private_der.nil?
     def public? = !@public_der.nil?
+    def sign(digest, data)
+      digest = OpenSSL.__gruby_digest_name(digest) unless digest.nil?
+      OpenSSL::PKey.__signature(private_to_der, digest, data, nil)
+    rescue ArgumentError => error
+      raise PKeyError, error.message
+    end
+    def verify(digest, signature, data)
+      raise TypeError, "expected signature bytes" unless String === signature
+      digest = OpenSSL.__gruby_digest_name(digest) unless digest.nil?
+      OpenSSL::PKey.__signature(public_to_der, digest, data, signature)
+    rescue ArgumentError => error
+      raise PKeyError, error.message
+    end
     def private_to_der
       raise PKeyError, "private key unavailable" unless private?
       @private_der.dup
@@ -117,22 +218,70 @@ module OpenSSL::PKey
   end
   class RSA
     include EncodedKey
+    def n = public_components[0].value
+    def e = public_components[1].value
+    def public_components
+      bits = OpenSSL::ASN1.decode(public_to_der).value.fetch(1)
+      OpenSSL::ASN1.decode(bits.value).value
+    end
+    private :public_components
     def public_key = OpenSSL::PKey.read(public_to_der)
   end
   class EC
     include EncodedKey
+    def self.generate(curve) = OpenSSL::PKey.generate_key("EC", "ec_paramgen_curve" => curve)
   end
   class DSA < PKey
     def public_key = OpenSSL::PKey.read(public_to_der)
   end
   class DH < PKey; end
 
+  module KeyConstructor
+    def new(source, password = nil)
+      key = OpenSSL::PKey.read(source, password)
+      raise PKeyError, "unexpected key type" unless self === key
+      key
+    end
+  end
+  [RSA, EC, DSA, DH].each { |klass| klass.extend(KeyConstructor) }
+
   def self.read(source, password = nil)
     source = source.read if source.respond_to?(:read)
-    fields = __native_read(source, password)
-    klass = {"RSA"=>RSA, "EC"=>EC, "DSA"=>DSA, "DH"=>DH}.fetch(fields.first, PKey)
-    klass.allocate.send(:load_der, fields)
+    from_fields(__native_read(source, password))
   rescue ArgumentError
     raise PKeyError, "could not parse key"
   end
+
+  def self.new_raw_public_key(type, bytes)
+    from_fields(__raw_key(type, bytes, 0))
+  rescue ArgumentError => error
+    raise PKeyError, error.message
+  end
+
+  def self.new_raw_private_key(type, bytes)
+    from_fields(__raw_key(type, bytes, 1))
+  rescue ArgumentError => error
+    raise PKeyError, error.message
+  end
+
+  def self.generate_key(kind, options = {})
+    raise PKeyError, "expected key algorithm" unless String === kind
+    allowed = kind.upcase == "EC" ? ["ec_paramgen_curve"] : []
+    raise PKeyError, "unsupported key options" unless (options.keys - allowed).empty?
+    option = options["ec_paramgen_curve"]
+    raise PKeyError, "expected named curve" if kind.upcase == "EC" && !(String === option)
+    from_fields(__generate(kind.upcase, option))
+  rescue ArgumentError
+    raise PKeyError, "could not generate key"
+  end
+
+  def self.from_fields(fields)
+    klass = {"RSA"=>RSA, "EC"=>EC, "DSA"=>DSA, "DH"=>DH}.fetch(fields.first, PKey)
+    klass.allocate.send(:load_der, fields)
+  end
+  private_class_method :from_fields
 end
+
+require_relative "openssl/gruby_asn1"
+require_relative "openssl/gruby_config"
+require_relative "openssl/gruby_x509"

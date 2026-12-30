@@ -28,6 +28,13 @@ when "nokogiri" then Nokogiri::Native.method(:read_memory)
 when "sqlite3" then SQLite3::NativeMemory.method(:open)
 end
 origin = entry.source_location.first
+if name == "openssl"
+  methods = [OpenSSL.method(:__digest), OpenSSL::PKey.method(:__raw_key),
+             OpenSSL::ASN1.method(:__decode), OpenSSL::ASN1.method(:__encode),
+             OpenSSL::X509.method(:__certificate), OpenSSL::X509.method(:__request),
+             OpenSSL::PKey.method(:__signature), OpenSSL.method(:__config)]
+  abort "wrong OpenSSL bindings" unless methods.all? { |m| m.source_location&.first == origin }
+end
 abort "wrong extension" unless origin.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 if name == "nio4r"
   %i[get << flip reset compact __native_read_from __native_write_to __native_inspect].each do |method|
@@ -74,5 +81,12 @@ else
   require "helper" if %w[bigdecimal date io-console].include?(name)
   files.each { |file| require file }
   puts "UPSTREAM_LOADED #{name} #{mode} #{files.size}"
-  exit(Test::Unit::AutoRunner.run(false, nil, ["--no-use-color"]) ? 0 : 1)
+  options = ["--no-use-color"]
+  # OpenSSL defines tests conditionally based on the linked library.
+  # Record the selected cases so version changes can be audited by name.
+  if name == "openssl"
+    puts "UPSTREAM_OPENSSL #{OpenSSL::OPENSSL_VERSION} / #{OpenSSL::OPENSSL_LIBRARY_VERSION}"
+    options << "--verbose"
+  end
+  exit(Test::Unit::AutoRunner.run(false, nil, options) ? 0 : 1)
 end

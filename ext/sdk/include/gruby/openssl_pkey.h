@@ -14,6 +14,7 @@ int gr_ssl_password(char *dst, int cap, int writing, void *data) {
   return (int)pass->len;
 }
 
+static VALUE g_key_snapshot(g_crypto *, EVP_PKEY *);
 static VALUE g_key_read(VALUE mod, VALUE source, VALUE password) {
   (void)mod;
   Check_Type(source, T_STRING);
@@ -33,6 +34,9 @@ static VALUE g_key_read(VALUE mod, VALUE source, VALUE password) {
   BIO_free(bio);
   if (!key)
     gr_ssl_fail(0);
+  return g_key_snapshot(state, key);
+}
+static VALUE g_key_snapshot(g_crypto *state, EVP_PKEY *key) {
   state->key = key;
 
   int type = EVP_PKEY_base_id(key);
@@ -43,6 +47,8 @@ static VALUE g_key_read(VALUE mod, VALUE source, VALUE password) {
   const char *name = type == EVP_PKEY_RSA ? "RSA" : type == EVP_PKEY_EC ? "EC" :
                      type == EVP_PKEY_DSA ? "DSA" : type == EVP_PKEY_DH ? "DH" : oid;
 #endif
+  if (type == NID_undef || type < 0)
+    oid = name;
   if (!oid || !name)
     gr_ssl_fail(0);
   VALUE pub = Qnil, priv = Qnil, traditional = Qnil;
@@ -73,4 +79,99 @@ static VALUE g_key_read(VALUE mod, VALUE source, VALUE password) {
                                    rb_utf8_str_new_cstr(oid), pub, priv, traditional);
   g_crypto_free(state);
   return row;
+}
+
+extern word gr_pkey_signature(EVP_PKEY *, word, word, word);
+static VALUE g_key_signature(VALUE mod, VALUE der, VALUE digest, VALUE data, VALUE signature) {
+  Check_Type(der, T_STRING);
+  Check_Type(data, T_STRING);
+  if (!NIL_P(digest)) {
+    Check_Type(digest, T_STRING);
+  }
+  if (!NIL_P(signature)) {
+    Check_Type(signature, T_STRING);
+  }
+  gr_ssl_reset();
+  ERR_clear_error();
+  const unsigned char *p = (const unsigned char *)RSTRING_PTR(der);
+  EVP_PKEY *key = NIL_P(signature) ? d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(der))
+                                 : d2i_PUBKEY(NULL, &p, RSTRING_LEN(der));
+  if (!key)
+    gr_ssl_fail(0);
+  g_crypto_state()->key = key;
+  VALUE result = (VALUE)gr_pkey_signature(key, (word)digest, (word)data, (word)signature);
+  gr_ssl_reset();
+  ERR_clear_error();
+  return result;
+}
+
+static VALUE g_key_generate(VALUE mod, VALUE kind, VALUE option) {
+  gr_ssl_reset();
+  ERR_clear_error();
+  Check_Type(kind, T_STRING);
+  VALUE algorithm = rb_str_new(RSTRING_PTR(kind), RSTRING_LEN(kind));
+  const char *name = StringValueCStr(algorithm);
+  EVP_PKEY *key = NULL;
+  if (!strcmp(name, "ED25519") || !strcmp(name, "ED448") ||
+      !strcmp(name, "X25519") || !strcmp(name, "X448")) {
+    if (!NIL_P(option))
+      gr_ssl_fail(0);
+    key = EVP_PKEY_Q_keygen(NULL, NULL, name);
+  } else if (!strcmp(name, "ML-DSA-44") || !strcmp(name, "ML-DSA-65") ||
+             !strcmp(name, "ML-DSA-87")) {
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, name, NULL);
+    if (ctx && EVP_PKEY_keygen_init(ctx) > 0 && EVP_PKEY_keygen(ctx, &key) <= 0) {
+      EVP_PKEY_free(key);
+      key = NULL;
+    }
+    EVP_PKEY_CTX_free(ctx);
+  } else if (!strcmp(name, "EC")) {
+    Check_Type(option, T_STRING);
+    VALUE named = rb_str_new(RSTRING_PTR(option), RSTRING_LEN(option));
+    const char *curve = StringValueCStr(named);
+    key = EVP_PKEY_Q_keygen(NULL, NULL, "EC", curve);
+  }
+  if (!key)
+    gr_ssl_fail(0);
+  return g_key_snapshot(g_crypto_state(), key);
+}
+
+extern word gr_raw_key(EVP_PKEY *, int);
+static VALUE g_raw_key(VALUE mod, VALUE type, VALUE data, VALUE operation) {
+  gr_ssl_reset();
+  ERR_clear_error();
+  Check_Type(data, T_STRING);
+  const unsigned char *p = (const unsigned char *)RSTRING_PTR(data);
+  long size = RSTRING_LEN(data);
+  int op = NUM2INT(operation);
+  if (op == 0 || op == 1) {
+    Check_Type(type, T_STRING);
+    VALUE copy = rb_str_new(RSTRING_PTR(type), RSTRING_LEN(type));
+    const char *name = StringValueCStr(copy);
+    EVP_PKEY *key = op ? EVP_PKEY_new_raw_private_key_ex(NULL, name, NULL, p, size)
+                       : EVP_PKEY_new_raw_public_key_ex(NULL, name, NULL, p, size);
+    if (!key)
+      gr_ssl_fail(0);
+    return g_key_snapshot(g_crypto_state(), key);
+  }
+  EVP_PKEY *key = op == 2 ? d2i_PUBKEY(NULL, &p, size)
+                          : d2i_AutoPrivateKey(NULL, &p, size);
+  if (!key)
+    gr_ssl_fail(0);
+  g_crypto_state()->key = key;
+  VALUE value;
+  if (op == 2 || op == 3) {
+    value = (VALUE)gr_raw_key(key, op == 3);
+  } else if (op == 4) {
+    size_t n;
+    if (!EVP_PKEY_get_octet_string_param(key, "seed", NULL, 0, &n) || n > 65535)
+      gr_ssl_fail(0);
+    value = (VALUE)gr_ssl_new(NULL, n);
+    if (!EVP_PKEY_get_octet_string_param(key, "seed", (unsigned char *)RSTRING_PTR(value), n, &n))
+      gr_ssl_fail(0);
+  } else {
+    gr_ssl_fail(0);
+  }
+  gr_ssl_reset();
+  return value;
 }

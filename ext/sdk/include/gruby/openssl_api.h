@@ -75,7 +75,7 @@ int gr_ssl_scan(int, VALUE *, const char *, VALUE **);
 #define rb_str_capacity gr_ssl_len
 #define rb_str_modify(...) gr_ssl_fail(1)
 #define rb_str_modify_expand(...) gr_ssl_fail(1)
-#ifdef GR_OSSL_INIT
+#if defined(GR_OSSL_INIT) || defined(GR_OSSL_DIGEST)
 VALUE gr_ssl_array(void);
 VALUE gr_ssl_push(VALUE, VALUE);
 #undef rb_ary_new
@@ -87,6 +87,8 @@ VALUE gr_ssl_push(VALUE, VALUE);
 static inline VALUE gr_ssl_cstr(const char *s) {
   return gr_ssl_new(s, strlen(s));
 }
+#endif
+#ifdef GR_OSSL_INIT
 #define rb_eArgError Qnil
 #define rb_exc_raise(...) gr_ssl_fail(0)
 #define rb_vsprintf(...) Qnil

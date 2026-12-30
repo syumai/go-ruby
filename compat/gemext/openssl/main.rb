@@ -9,6 +9,13 @@ raise unless OpenSSL::Cipher.ciphers.include?("aes-128-gcm")
  OpenSSL::HMAC.method(:__native_digest), OpenSSL::PKey.method(:__native_read)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
+raise unless OpenSSL::Digest.digests.include?("sha256")
+digest = OpenSSL::Digest.new("SHA256") << "abc"
+raise unless digest.dup.hexdigest == OpenSSL::Digest::SHA256.hexdigest("abc")
+if OpenSSL::OPENSSL_VERSION_NUMBER >= 0x30300000
+  shake = OpenSSL::Digest.new("SHAKE128") << "abc"
+  raise unless shake.dup.squeeze(16) == shake.squeeze(5) + shake.squeeze(11)
+end
 raise unless OpenSSL::Random.random_bytes(31).bytesize == 31
 raise unless OpenSSL.fixed_length_secure_compare("abc", "abc")
 raise if OpenSSL.fixed_length_secure_compare("abc", "abd")
@@ -64,4 +71,66 @@ begin
   raise "invalid key accepted"
 rescue OpenSSL::PKey::PKeyError
 end
+raise unless OpenSSL::OPENSSL_VERSION_NUMBER >= 0x30000000
+raise unless OpenSSL::OPENSSL_LIBRARY_VERSION.include?("OpenSSL")
+[OpenSSL::X509.method(:__native_name), OpenSSL::X509.method(:__certificate),
+ OpenSSL::X509.method(:__request), OpenSSL::ASN1.method(:__decode),
+ OpenSSL::PKey.method(:__signature)].each do |method|
+  raise method.inspect unless method.source_location.first.include?("/gruby_entry_")
+end
+name = OpenSSL::X509::Name.parse("/C=JP/CN=guest")
+raise unless name.to_utf8 == "CN=guest,C=JP"
+key = OpenSSL::PKey::EC.generate("prime256v1")
+other = OpenSSL::PKey::EC.generate("prime256v1")
+pub = OpenSSL::PKey.read(key.public_to_der)
+sig = key.sign("SHA256", "message")
+raise unless pub.verify("SHA256", sig, "message")
+raise if pub.verify("SHA256", sig, "modified") || other.verify("SHA256", sig, "message")
+begin
+  pub.sign("SHA256", "message")
+  raise "public key accepted for signing"
+rescue OpenSSL::PKey::PKeyError
+end
+
+cert = OpenSSL::X509::Certificate.new
+cert.version = 2
+cert.serial = 2**80 + 17
+cert.subject = cert.issuer = name
+cert.not_before = Time.at(1)
+cert.not_after = Time.at(2_000_000_000)
+cert.public_key = pub
+cert.add_extension(OpenSSL::X509::ExtensionFactory.new.create_extension("basicConstraints", "CA:FALSE", true))
+cert.sign(key, "SHA256")
+copy = OpenSSL::X509::Certificate.new(cert.to_pem)
+raise unless copy == cert && copy.serial == cert.serial && copy.verify(pub)
+raise if copy.verify(other) || copy.check_private_key(other)
+raise unless copy.extensions.first.critical? && copy.extensions.first.value == "CA:FALSE"
+cert.serial += 1
+raise if cert.verify(pub)
+request = OpenSSL::X509::Request.new
+request.subject = name
+request.public_key = pub
+request.sign(key, "SHA256")
+raise unless OpenSSL::X509::Request.new(request.to_der).verify(pub)
+request.subject = OpenSSL::X509::Name.parse("/CN=changed")
+raise if request.verify(pub)
+nested = OpenSSL::ASN1.Sequence([OpenSSL::ASN1.Integer(-129), OpenSSL::ASN1.UTF8String("茶")])
+raise unless OpenSSL::ASN1.decode(nested.to_der).to_der == nested.to_der
+events = []
+begin
+  OpenSSL::ASN1.traverse("\x30\x02\x30\x03".b) { |event| events << event }
+  raise "invalid DER accepted"
+rescue OpenSSL::ASN1::ASN1Error
+  raise unless events == [[0, 0, 2, 2, true, :UNIVERSAL, 16]]
+end
+config = OpenSSL::Config.parse("[guest]\nbase=example.org\nname=www.$base\n")
+raise unless config["guest"]["name"] == "www.example.org"
+[".include /etc/hosts", "foo=\u0024ENV::HOME", ".pragma abspath:on", "x=a\\\n.include other"].each do |text|
+  begin
+    OpenSSL.__config(text)
+    raise "host config directive accepted"
+  rescue ArgumentError
+  end
+end
+raise unless OpenSSL.errors.empty?
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} openssl 4.1.0 kdf hmac aes"

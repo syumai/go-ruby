@@ -4,6 +4,7 @@
 #include <openssl/evp.h>
 #include <openssl/x509.h>
 #include <openssl/err.h>
+#include <openssl/conf.h>
 #include <openssl/rand.h>
 
 static VALUE mOSSL, eOSSLError, eRandomError, eHMACError, eCipherError;
@@ -45,16 +46,41 @@ static int rb_get_kwargs(VALUE hash, const ID *keys, int required, int optional,
 // or VM close releases it. No EVP pointer enters the guest.
 typedef struct {
   void *md;
+  EVP_MD *fetched;
   void *cipher;
   EVP_PKEY *key;
+  X509_NAME *names[2];
+  X509 *certs[2];
+  X509_EXTENSION *extension;
+  X509_ATTRIBUTE *attribute;
+  X509_REQ *request;
+  CONF *config;
+  STACK_OF(OPENSSL_CSTRING) *sections;
+  VALUE events;
+  ASN1_OBJECT *oid;
+  BIO *output;
+  char *line;
   PKCS8_PRIV_KEY_INFO *pkcs8;
   bool key_set;
 } g_crypto;
 static void g_crypto_free(void *storage) {
   g_crypto *state = storage;
   EVP_PKEY_free(state->key);
+  X509_free(state->certs[0]);
+  X509_free(state->certs[1]);
+  X509_EXTENSION_free(state->extension);
+  X509_ATTRIBUTE_free(state->attribute);
+  X509_REQ_free(state->request);
+  sk_OPENSSL_CSTRING_free(state->sections);
+  NCONF_free(state->config);
+  X509_NAME_free(state->names[0]);
+  X509_NAME_free(state->names[1]);
+  ASN1_OBJECT_free(state->oid);
+  BIO_free(state->output);
+  OPENSSL_free(state->line);
   PKCS8_PRIV_KEY_INFO_free(state->pkcs8);
   EVP_MD_CTX_free(state->md);
+  EVP_MD_free(state->fetched);
   EVP_CIPHER_CTX_free(state->cipher);
   memset(state, 0, sizeof(*state));
 }
@@ -301,17 +327,40 @@ static VALUE g_crypt(int argc, VALUE *args, VALUE owner) {
   g_crypto_free(g_crypto_state());
   return rb_ary_new_from_args(3, data, final, tag);
 }
-static VALUE g_hash(VALUE owner, VALUE hash, VALUE data) {
-  (void)owner;
+// Recreate an upstream EVP context from guest bytes on each operation.
+extern const EVP_MD *ossl_evp_md_fetch_native(word, word *);
+extern word gr_digest_finish(EVP_MD_CTX *, word, word);
+EVP_MD **gr_digest_slot(void) { return &g_crypto_state()->fetched; }
+extern word gr_digests(void);
+static VALUE g_digests(VALUE owner) {
+  return (VALUE)gr_digests();
+}
+static VALUE g_hash(VALUE owner, VALUE hash, VALUE data, VALUE length) {
+  gr_ssl_reset();
+  ERR_clear_error();
   Check_Type(hash, T_STRING);
-  Check_Type(data, T_STRING);
-  VALUE holder;
-  const EVP_MD *md = ossl_evp_md_fetch(hash, &holder);
-  unsigned char result[EVP_MAX_MD_SIZE];
-  unsigned int length;
-  if (!EVP_Digest(RSTRING_PTR(data), RSTRING_LEN(data), result, &length, md, NULL))
-    gr_ssl_fail(0);
-  return rb_str_new((const char *)result, length);
+  VALUE copy = rb_str_new(RSTRING_PTR(hash), RSTRING_LEN(hash));
+  StringValueCStr(copy);
+  word holder;
+  const EVP_MD *md = ossl_evp_md_fetch_native((word)copy, &holder);
+  VALUE result;
+  if (NIL_P(data)) {
+    int nid = EVP_MD_get_type(md);
+    const char *name = nid ? OBJ_nid2sn(nid) : EVP_MD_get0_name(md);
+    result = rb_ary_new_from_args(3, rb_str_new_cstr(name), INT2NUM(EVP_MD_get_size(md)),
+                                  INT2NUM(EVP_MD_get_block_size(md)));
+  } else {
+    Check_Type(data, T_STRING);
+    if (!NIL_P(length) && (NUM2LONG(length) < 0 || NUM2LONG(length) > 65535))
+      gr_ssl_fail(0);
+    EVP_MD_CTX *ctx = g_crypto_state()->md = EVP_MD_CTX_new();
+    if (!ctx || !EVP_DigestInit_ex(ctx, md, NULL))
+      gr_ssl_fail(0);
+    result = (VALUE)gr_digest_finish(ctx, (word)data, (word)length);
+  }
+  gr_ssl_reset();
+  ERR_clear_error();
+  return result;
 }
 static VALUE g_digest(VALUE owner, VALUE hash, VALUE key, VALUE data) {
   ossl_hmac_initialize(owner, key, hash);
@@ -320,10 +369,17 @@ static VALUE g_digest(VALUE owner, VALUE hash, VALUE key, VALUE data) {
   gr_ssl_reset();
   return result;
 }
+static VALUE g_ssl_versions(VALUE self) {
+  return rb_ary_new_from_args(3, rb_str_new_cstr(OPENSSL_VERSION_TEXT),
+      rb_str_new_cstr(OpenSSL_version(OPENSSL_VERSION)), LONG2NUM(OPENSSL_VERSION_NUMBER));
+}
 static VALUE g_fips_mode(VALUE self) {
   return EVP_default_properties_is_fips_enabled(NULL) ? Qtrue : Qfalse;
 }
 #include <gruby/openssl_pkey.h>
+#include <gruby/openssl_name.h>
+#include <gruby/openssl_asn1.h>
+#include <gruby/openssl_cert.h>
 extern void Init_openssl(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_openssl
@@ -331,17 +387,26 @@ void Init_gruby_openssl(void) {
   Init_openssl();
   mOSSL = rb_define_module("OpenSSL");
   eOSSLError = rb_define_class_under(mOSSL, "OpenSSLError", rb_cObject);
+  rb_define_singleton_method(mOSSL, "__versions", g_ssl_versions, 0);
   rb_define_singleton_method(mOSSL, "errors", g_ssl_errors, 0);
   rb_define_singleton_method(mOSSL, "fips_mode", g_fips_mode, 0);
   rb_define_singleton_method(rb_define_module_under(mOSSL, "PKey"),
                              "__native_read", g_key_read, 2);
+  g_init_x509_name();
+  g_init_asn1();
+  g_init_cert();
+  VALUE pkey = rb_define_module_under(mOSSL, "PKey");
+  rb_define_singleton_method(pkey, "__signature", g_key_signature, 4);
+  rb_define_singleton_method(pkey, "__raw_key", g_raw_key, 3);
+  rb_define_singleton_method(pkey, "__generate", g_key_generate, 2);
   VALUE random = rb_define_module_under(mOSSL, "Random");
   eRandomError = rb_define_class_under(random, "RandomError", eOSSLError);
   rb_define_module_function(random, "random_bytes", ossl_rand_bytes, 1);
   rb_define_singleton_method(mOSSL, "fixed_length_secure_compare",
                              ossl_crypto_fixed_length_secure_compare, 2);
   eHMACError = rb_define_class_under(mOSSL, "HMACError", eOSSLError);
-  rb_define_singleton_method(rb_define_module_under(mOSSL, "Digest"), "digest", g_hash, 2);
+  rb_define_singleton_method(mOSSL, "__digests", g_digests, 0);
+  rb_define_singleton_method(mOSSL, "__digest", g_hash, 3);
   VALUE hmac = rb_define_class_under(mOSSL, "HMAC", rb_cObject);
   rb_define_singleton_method(hmac, "__native_digest", g_digest, 3);
   VALUE cipher = rb_define_class_under(mOSSL, "Cipher", rb_cObject);
