@@ -99,7 +99,10 @@ module GuestProcess
     preload = []
     # Bundler propagates setup through RUBYOPT. Only honor preload
     # options that refer to files inside the guest.
-    if env["RUBYOPT"]
+    # The base reactor boots without RubyGems or diagnostic plugins.
+    # --disable=all additionally suppresses inherited Ruby options.
+    switches = args.take_while { |arg| String === arg && arg.start_with?("-") && arg != "--" }
+    if env["RUBYOPT"] && !switches.intersect?(%w[--disable=all --disable=rubyopt])
       require "shellwords"
       options = Shellwords.split(env["RUBYOPT"])
       options.each do |option|
@@ -118,7 +121,7 @@ module GuestProcess
       when "-", "--" then break
       when "-w" then setup << "$VERBOSE = true\n"
       when "-W0" then setup << "$VERBOSE = nil\n"
-      when "--disable=gems", "--disable-gems" then next
+      when "--disable=gems", "--disable-gems", "--disable=all", "--disable=rubyopt" then next
       when "-v"
         setup << "puts RUBY_DESCRIPTION; $VERBOSE = true\n"
         source << "nil" if args.empty?
@@ -163,14 +166,25 @@ module GuestProcess
     raise ArgumentError, "unsupported redirection" if extra.size > 1
     dest = opts[extra.first]
     snapshot = temporary_tree(cwd)
+    source = input.take_child_end if IO::GuestPipe === input
+    streams = [[opts[:out] || $stdout, "stdout"], [opts[:err] || $stderr, "stderr"], [dest, "extra"]]
+    copies = {}
+    streams.each do |io, _|
+      copies[io] ||= io.take_child_end if IO::GuestPipe === io
+    end
     pid = serial
     @pending[pid] = lambda do
-      result = execute(args, input ? input.string : "", dest&.fileno, cwd, snapshot: snapshot)
-      [[opts[:out] || $stdout, "stdout"], [opts[:err] || $stderr, "stderr"], [dest, "extra"]].each do |io, key|
+      data = source ? source.read : input ? input.string : ""
+      result = execute(args, data, dest&.fileno, cwd, snapshot: snapshot)
+      streams.each do |io, key|
+        io = copies.fetch(io, io)
         next unless io
-        StringIO === io ? io.string << result[key] : io.write(result[key])
+        defined?(StringIO) && StringIO === io ? io.string << result[key] : io.write(result[key])
       end
       Status.new(pid, result["status"])
+    ensure
+      source&.close
+      copies.each_value(&:close)
     end
     if input
       writer = input.instance_variable_get(:@guest_writer)
@@ -229,8 +243,8 @@ end
 
 class << IO
   alias guest_pipe pipe
-  def pipe
-    reader, writer = guest_pipe
+  def pipe(*args, **opts)
+    reader, writer = guest_pipe(*args, **opts)
     reader.instance_variable_set(:@guest_writer, writer)
     [reader, writer].each do |io|
       fd = GuestProcess.serial
@@ -238,7 +252,7 @@ class << IO
     end
     return reader, writer unless block_given?
     begin
-      yield reader, writer
+      yield [reader, writer]
     ensure
       reader.close
       writer.close
@@ -281,7 +295,14 @@ class << IO
     else
       $stderr.write(result["stderr"])
     end
-    io = StringIO.new(data, "r")
+    io, output = pipe
+    begin
+      output.write(data)
+    ensure
+      output.close
+    end
+    pid = GuestProcess.serial
+    io.define_singleton_method(:pid) { pid }
     return io unless block_given?
     begin
       yield io

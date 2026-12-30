@@ -4,16 +4,63 @@ ENV["HOME"] ||= "/tmp"
 # CRuby normally loads this through RubyGems before application startup.
 require "rbconfig" if defined?(GRUBY_NATIVE_GEMS) && GRUBY_NATIVE_GEMS.key?("bootsnap")
 
-# Single-threaded WASI cannot block waiting for a writer. A pipe holds
-# bytes until consumed. Empty reads with an open writer would block.
+# WASI lacks pipe(2). Independent descriptors on an unlinked guest file
+# provide a byte stream while retaining CRuby's IO and io/nonblock methods.
 class IO
-  def self.pipe
-    require 'stringio'
-    data = +''.b
-    reader = StringIO.new(data, 'r')
-    writer = StringIO.new(data, 'a')
-    class << reader
-      undef_method :size, :length, :seek, :rewind
+  module GuestPipe
+    def closed_read? = closed? || @writing
+    def closed_write? = closed? || !@writing
+
+    def close
+      @child_end&.close
+      super
+    end
+
+    def take_child_end
+      io, @child_end = @child_end, nil
+      io || raise(IOError, "pipe already redirected")
+    end
+
+    def wait_priority(timeout = nil)
+      super
+    rescue Errno::ENOSYS
+      # A byte stream has no out-of-band data.
+      raise if timeout.nil?
+      sleep(timeout) if timeout > 0
+      nil
+    end
+
+    def seek(*) = raise(Errno::ESPIPE)
+    def rewind = raise(Errno::ESPIPE)
+    def pos = raise(Errno::ESPIPE)
+    alias tell pos
+  end
+
+  def self.pipe(*encodings, **opts)
+    raise ArgumentError if encodings.size > 2
+    path = "/tmp/.pipe-#{Random.urandom(16).unpack1('H*')}"
+    writer = IO.open(IO.sysopen(path, File::CREAT | File::EXCL | File::WRONLY, 0600), "w")
+    begin
+      reader = IO.open(IO.sysopen(path, File::RDONLY), "r")
+      writer.sync = true
+      [reader, writer].each do |io|
+        io.extend(GuestPipe)
+        io.instance_variable_set(:@writing, io == writer)
+      end
+      if defined?(GuestProcess)
+        # Child streams must remain usable after the parent closes its end.
+        reader.instance_variable_set(:@child_end, File.open(path, "rb"))
+        writer.instance_variable_set(:@child_end, File.open(path, "ab"))
+      end
+      reader.binmode if opts.delete(:binmode)
+      opts.delete(:textmode)
+      reader.set_encoding(*encodings, **opts) unless encodings.empty?
+    rescue Exception
+      reader&.close
+      writer.close
+      raise
+    ensure
+      File.unlink(path)
     end
     reader.define_singleton_method(:writer_closed?) { writer.closed? }
     reader.define_singleton_method(:read_nonblock) do |length, buffer = nil, exception: true|
@@ -29,7 +76,7 @@ class IO
     end
     return reader, writer unless block_given?
     begin
-      yield reader, writer
+      yield [reader, writer]
     ensure
       reader.close
       writer.close
@@ -67,3 +114,25 @@ module WASIFileOperations
   end
 end
 File.prepend(WASIFileOperations)
+
+# Blocking port waits enter an unreachable WASI thread primitive. Preserve
+# the distinction between a queued nil and an empty port via Ractor.select.
+module WASIPortReceive
+  def receive(timeout: nil)
+    return super if timeout.nil? || timeout == 0
+    raise ArgumentError, "negative timeout" if timeout < 0
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    loop do
+      pair = Ractor.select(self, timeout: 0)
+      return pair.last if pair
+      remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      return nil if remaining <= 0
+      if defined?(GuestProcess::Task) && (task = GuestProcess::Task.ready.first)
+        task.join
+      else
+        sleep remaining
+      end
+    end
+  end
+end
+Ractor::Port.prepend(WASIPortReceive)

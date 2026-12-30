@@ -192,3 +192,38 @@ func TestGuestHome(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestPortDeadline(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+		port = Ractor::Port.new
+		port << nil
+		port << 42
+		p port.receive(timeout: 1), port.receive(timeout: 1), port.receive(timeout: 0.01)
+	`, ruby.Config{})
+	if err != nil || r.Status != 0 || r.Stdout != "nil\n42\nnil\n" {
+		t.Fatal(r, err)
+	}
+}
+
+func TestGuestPipe(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+		require "io/nonblock"
+		old = Dir.children("/tmp")
+		IO.pipe do |ends|
+		  r, w = ends
+		  raise unless r.is_a?(IO) && w.is_a?(IO)
+		  raise unless Dir.children("/tmp") == old
+		  raise unless r.read_nonblock(1, exception: false) == :wait_readable
+		  original = r.nonblock?
+		  raise unless r.nonblock { r.nonblock? } && r.nonblock? == original
+		  w.write("a")
+		  raise unless r.read(1) == "a"
+		  w.write("b")
+		  w.close
+		  raise unless r.read == "b" && r.read(1).nil?
+		end
+	`, ruby.Config{})
+	if err != nil || r.Status != 0 {
+		t.Fatal(r, err)
+	}
+}

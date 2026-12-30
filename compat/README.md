@@ -167,6 +167,13 @@ use the packaged RDoc library in the calling VM so its index is visible on
 the guest filesystem. This loads RDoc in the caller and does not isolate
 library state. Shell expansion and pipelines are unsupported.
 
+Guest pipes use separate CRuby IO descriptors on an unlinked file in the
+private filesystem. Bytes written remain buffered until the descriptors
+close. There is no OS pipe capacity or backpressure. Empty reads before
+the writer closes can raise EAGAIN. Nonblocking reads can return
+`:wait_readable`. Timed Ractor port receives poll the CRuby port without
+entering an unsupported WASI thread wait.
+
 This mode supports a subset of Ruby argv, buffered pipe redirection, tasks
 that run on join or while waiting for a condition variable, and one-shot
 Ractors using retained source and marshalled arguments. A condition wait

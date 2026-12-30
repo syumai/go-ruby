@@ -12,7 +12,7 @@ module NIO
     def empty? = @monitors.empty?
     def registered?(io) = @monitors.key?(io)
     def register(io, interests)
-      raise TypeError, "expected StringIO or IO.pipe" unless io.is_a?(StringIO)
+      raise TypeError, "expected StringIO or IO.pipe" unless io.is_a?(StringIO) || io.is_a?(IO::GuestPipe)
       raise IOError if closed? || io.closed?
       raise ArgumentError if registered?(io) || ![:r, :w, :rw].include?(interests)
       @monitors[io] = Monitor.new(io, interests, self)
