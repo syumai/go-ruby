@@ -871,6 +871,10 @@ module Nokogiri
     end
   end
 
+  XML::XML_C14N_1_0 = 0
+  XML::XML_C14N_EXCLUSIVE_1_0 = 1
+  XML::XML_C14N_1_1 = 2
+
   class XML::Document
     attr_reader :url
     attr_accessor :namespace_inheritance
@@ -917,6 +921,54 @@ module Nokogiri
       io
     end
 
+    def canonicalize(mode = nil, prefixes = nil, comments = false, &visible)
+      mode = 0 if mode.nil?
+      raise TypeError, "expected integer mode" unless Integer === mode
+      unless prefixes.nil?
+        raise TypeError, "expected array of prefixes" unless Array === prefixes
+        raise RuntimeError, "prefixes require exclusive C14N" unless mode == 1
+      end
+      names = (prefixes || []).map { |p| String.try_convert(p) || raise(TypeError, "expected prefix") }
+      source = @markup
+      if visible
+        paths = []
+        canonical_paths(self, "", paths, &visible)
+        raise RuntimeError, "document changed during canonicalization" unless source.equal?(@markup)
+        return "" if paths.empty?
+        filter = paths.join(" | ")
+      end
+      Native.canonicalize(source, [mode, names, !!comments], filter)
+    end
+
+    # Build a node-set in the original document so inherited namespaces
+    # and xml:lang remain visible to libxml even for a filtered subtree.
+    def canonical_paths(parent, path, paths, &visible)
+      parent.children.each_with_index do |child, i|
+        current = "#{path}/node()[#{i + 1}]"
+        selected = visible.call(child, parent)
+        paths << current if selected
+        next unless child.element?
+        # libxml checks the parent of a visible element when deciding
+        # whether the element is an apex of the selected subtree.
+        visible.call(parent, parent.document? ? nil : parent.parent) if selected
+        scopes = child.namespace_scopes
+        included = scopes.select { |ns| visible.call(ns, child) }
+        if included.size == scopes.size
+          paths << "#{current}/namespace::*" unless included.empty?
+        else
+          included.each do |ns|
+            raise ArgumentError, "invalid namespace prefix" if ns.prefix&.include?("'")
+            paths << "#{current}/namespace::*[name()='#{ns.prefix}']"
+          end
+        end
+        child.attribute_nodes.each_with_index do |attr, j|
+          paths << "#{current}/@*[#{j + 1}]" if visible.call(attr, child)
+        end
+        canonical_paths(child, current, paths, &visible)
+      end
+    end
+    private :canonical_paths
+
     def evaluate_xpath(expression, context, namespaces, variables, tree)
       source = tree.instance_variable_get(:@markup)
       if tree.fragment?
@@ -935,6 +987,7 @@ module Nokogiri
       cache = tree.instance_variable_get(:@nodes) || tree.instance_variable_set(:@nodes, {})
       detached = !tree.equal?(self)
       nodes = result.map do |name, text, markup, attrs, ns, definitions, line, type, location, position|
+        markup = source.byteslice(*markup) if Array === markup
         next self if type == 9 || type == 13
         next XML::Namespace.new(self, *ns) if type == 18
         wrapper = tree.fragment? ? (@format == "html" ? "/html/body/div" : "/root") : nil

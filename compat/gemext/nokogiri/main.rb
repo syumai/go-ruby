@@ -214,6 +214,11 @@ require "stringio"
 html_io = StringIO.new('<html><head><meta charset="UTF-8"><title>Tea</title></head></html>'.b)
 html_doc = Nokogiri.HTML4(html_io)
 raise unless html_doc.meta_encoding == "UTF-8" && html_doc.title == "Tea"
+canonical = Nokogiri.XML('<r xmlns:p="urn:p"><p:a z="2" a="1"/><!--x--></r>')
+raise unless canonical.canonicalize == '<r xmlns:p="urn:p"><p:a a="1" z="2"></p:a></r>'
+raise unless canonical.canonicalize(nil, nil, true).include?("<!--x-->")
+raise unless canonical.at_xpath("//p:a").canonicalize == '<p:a xmlns:p="urn:p" a="1" z="2"></p:a>'
+raise unless canonical.canonicalize { false }.empty?
 large = Nokogiri::HTML4("<p>" + "x" * 70000 + "</p>")
 raise unless large.text.size == 70000
 

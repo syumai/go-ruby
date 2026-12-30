@@ -6,6 +6,7 @@
 #include <libxml/xpathInternals.h>
 #include <libxml/xmlreader.h>
 typedef struct {
+  VALUE xpath_input;
   xmlTextReaderPtr reader;
   char *source;
   xmlDocPtr doc;
@@ -137,7 +138,20 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
              ? g_html_dump(s->buffer, doc, node)
              : xmlNodeDump(s->buffer, doc, node, 0, 0)) < 0)
       rb_raise(g_syntax, "cannot serialize XPath node");
-    VALUE markup = NOKOGIRI_STR_NEW2(xmlBufferContent(s->buffer));
+    // A large root can contain the same bytes twice (markup plus text,
+    // attributes or namespace declarations). Reuse the guest input when
+    // its bytes exactly match, keeping the response within the ABI limit.
+    VALUE markup = Qnil;
+    const xmlChar *bytes = xmlBufferContent(s->buffer);
+    int length = xmlBufferLength(s->buffer);
+    if (length >= 16384 && node == xmlDocGetRootElement(doc) && s->xpath_input) {
+      const char *input = StringValueCStr(s->xpath_input);
+      const char *match = strstr(input, (const char *)bytes);
+      if (match)
+        markup = rb_ary_new_from_args(2, LONG2NUM(match - input), INT2NUM(length));
+    }
+    if (NIL_P(markup))
+      markup = NOKOGIRI_STR_NEW2(bytes);
     xmlBufferFree(s->buffer);
     s->buffer = NULL;
     s->text = xmlGetNodePath(node);
@@ -237,10 +251,54 @@ static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {
   if (!s->result)
     rb_raise(g_syntax, "%s",
              g_diagnostic[0] ? g_diagnostic : "invalid XPath expression");
+  s->xpath_input = input;
   VALUE result = (VALUE)gr_xml_convert(s->result, s->ctx);
   // Upstream takes ownership of stringval only on successful conversion.
   if (s->result->type == XPATH_STRING)
     s->result->stringval = NULL;
   g_xpath_clear(s);
   return result;
+}
+
+// Canonicalize a memory snapshot. The optional XPath selects visible nodes
+// after the guest has finished running its filter. Never enter Ruby from
+// libxml's visibility callback, which may run with live native allocations.
+#include <libxml/c14n.h>
+static VALUE g_canonicalize(VALUE self, VALUE input, VALUE options, VALUE filter) {
+  Check_Type(input, T_STRING);
+  Check_Type(options, T_ARRAY);
+  int mode = NUM2INT(rb_ary_entry(options, 0));
+  VALUE prefixes = rb_ary_entry(options, 1);
+  int comments = RTEST(rb_ary_entry(options, 2));
+  Check_Type(prefixes, T_ARRAY);
+  long count = RARRAY_LEN(prefixes);
+  if (mode < 0 || mode > 2 || count > 256 || (count && mode != 1))
+    rb_raise(rb_eArgError, "unsupported canonicalization options");
+  xmlChar *names[257] = {0};
+  for (long i = 0; i < count; i++) {
+    VALUE name = rb_ary_entry(prefixes, i);
+    Check_Type(name, T_STRING);
+    names[i] = BAD_CAST StringValueCStr(name);
+  }
+  g_xpath_state *s = g_xpath_data();
+  g_xpath_clear(s);
+  s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 0);
+  if (!s->doc || s->doc->intSubset)
+    rb_raise(rb_eRuntimeError, "expected XML without DTD");
+  xmlNodeSetPtr nodes = NULL;
+  if (!NIL_P(filter)) {
+    Check_Type(filter, T_STRING);
+    s->ctx = xmlXPathNewContext(s->doc);
+    if (!s->ctx ||
+        !(s->result = xmlXPathEvalExpression(BAD_CAST StringValueCStr(filter), s->ctx)) ||
+        s->result->type != XPATH_NODESET || !(nodes = s->result->nodesetval))
+      rb_raise(rb_eRuntimeError, "invalid canonicalization filter");
+  }
+  int len = xmlC14NDocDumpMemory(s->doc, nodes, mode, count ? names : NULL,
+                                 comments, &s->text);
+  if (len < 0)
+    rb_raise(rb_eRuntimeError, "XML canonicalization failed");
+  VALUE out = NOKOGIRI_STR_NEW2(len ? s->text : BAD_CAST "");
+  g_xpath_clear(s);
+  return out;
 }

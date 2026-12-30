@@ -195,6 +195,14 @@ HTML4 uses the gem's Document and EncodingReader classes for metadata and
 encoding detection. The SDK buffers IO input in the guest before passing
 the bytes to the native memory reader.
 
+XML canonicalization uses libxml2 C14N 1.0, exclusive 1.0 or 1.1 on
+the in-memory XML snapshot. Exclusive mode accepts up to 256 inclusive
+prefixes. A Ruby visibility block runs in the guest before canonicalization
+and selects nodes by position. It must leave the document unchanged.
+Large selections may exceed XPath or SDK limits. Callback order and
+repeated visibility checks can differ from a live libxml2 document.
+The adapter rejects snapshots containing a DTD.
+
 The XSD and Relax NG adapters call the upstream C schema constructors
 and document validators. Each call parses an in-memory grammar and, for
 validation, a document snapshot (each up to 65,535 bytes). They return
