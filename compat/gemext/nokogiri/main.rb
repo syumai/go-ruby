@@ -101,6 +101,10 @@ reader = Nokogiri::XML::Reader.from_memory('<root xmlns:p="urn:example" id="3"/>
 raise unless reader.depth.zero? && reader.node_type.zero? && reader.attribute_count.zero?
 raise unless reader.read && reader.namespaces == {"xmlns:p" => "urn:example"}
 raise unless reader.attribute("id") == "3" && reader.attribute_hash == {"id" => "3"}
+mutable = +"<r>#{'<x/>' * 200}</r>"
+reader = Nokogiri::XML::Reader.from_memory(mutable)
+mutable.replace("<broken>")
+raise unless reader.source.equal?(mutable) && reader.count == 202
 reader = Nokogiri::XML::Reader.from_memory("<root></broken>")
 begin
   reader.read

@@ -402,20 +402,28 @@ extern word gr_xml_fragment(xmlTextReaderPtr, int);
 static VALUE g_reader_rows(VALUE owner, VALUE input, VALUE encoding, VALUE fragment) {
   const char *charset = g_input_encoding(encoding);
   g_reader_overflow = 0;
-  int requested = NUM2INT(fragment);
-  if (requested < -128 || requested > 128)
+  int page = RB_TYPE_P(fragment, T_ARRAY);
+  int requested = page ? 0 : NUM2INT(fragment);
+  int offset = page ? NUM2INT(rb_ary_entry(fragment, 0)) : 0;
+  if (requested < -1048576 || requested > 1048576 || offset < 0 || offset > 1048576)
     rb_raise(rb_eArgError, "invalid reader position");
   (void)owner;
-  const char *source = StringValueCStr(input);
+  Check_Type(input, T_STRING);
   long n = RSTRING_LEN(input);
-  if (n <= 0 || n > 64000 || strstr(source, "<!DOCTYPE"))
+  if (n <= 0 || n > 1048576)
+    rb_raise(g_syntax, "unsupported XML input");
+  const char *source = RSTRING_PTR(input);
+  if (memchr(source, 0, n))
     rb_raise(g_syntax, "unsupported XML input");
   g_xpath_state *s = g_xpath_data();
   g_xpath_clear(s);
   s->source = malloc(n + 1);
   if (!s->source)
     rb_raise(g_syntax, "failed to allocate XML input");
-  memcpy(s->source, source, n + 1);
+  memcpy(s->source, source, n);
+  s->source[n] = 0;
+  if (strstr(s->source, "<!DOCTYPE"))
+    rb_raise(g_syntax, "unsupported XML input");
   s->reader = xmlReaderForMemory(s->source, (int)n, NULL, charset,
                                 XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
   g_diagnostic[0] = 0;
@@ -425,16 +433,22 @@ static VALUE g_reader_rows(VALUE owner, VALUE input, VALUE encoding, VALUE fragm
   int status = -1;
   unsigned count = 0;
   while (s->reader && (status = xmlTextReaderRead(s->reader)) == 1) {
-    if (++count > 128 || xmlTextReaderNodeType(s->reader) == XML_READER_TYPE_DOCUMENT_TYPE)
-      break;
+    if (xmlTextReaderNodeType(s->reader) == XML_READER_TYPE_DOCUMENT_TYPE)
+      rb_raise(g_syntax, "unsupported XML input");
+    if (++count <= (unsigned)offset) continue;
+    if (!page && !requested && count > 128) break;
     if (requested) {
       if ((unsigned)abs(requested) != count) continue;
+      if (!xmlTextReaderExpand(s->reader))
+        rb_raise(g_syntax, "FATAL: %s", g_diagnostic[0] ? g_diagnostic : "invalid XML fragment");
       VALUE data = (VALUE)gr_xml_fragment(s->reader, requested > 0);
       g_xpath_clear(s);
       if (g_reader_overflow) rb_raise(g_syntax, "oversized reader fragment");
       return data;
     }
-    VALUE row = rb_ary_new();
+    // Preallocate all 18 fields. Geometric growth would consume 60
+    // slots per row in the fixed-size SDK arena before returning a page.
+    VALUE row = rb_ary_new2(18);
     gr_xml_fields(s->reader, gr_xml_push, (word)row);
     if (g_reader_overflow) break;
     const xmlChar *base = xmlTextReaderConstBaseUri(s->reader);
@@ -454,8 +468,19 @@ static VALUE g_reader_rows(VALUE owner, VALUE input, VALUE encoding, VALUE fragm
     const xmlChar *enc = xmlTextReaderConstEncoding(s->reader);
     rb_ary_push(row, enc ? NOKOGIRI_STR_NEW2(enc) : Qnil);
     rb_ary_push(rows, row);
+    // Replay the immutable source on the next page instead of retaining
+    // a cursor or a guest memory pointer between native calls.
+    if (page && (count - offset == 96 || gruby_sdk_state.used > 3400 ||
+                 gruby_sdk_state.count > 3400 || gruby_sdk_state.offset > 32000)) {
+      g_xpath_clear(s);
+      return rb_ary_new_from_args(3, rows, Qtrue, Qnil);
+    }
   }
   g_xpath_clear(s);
+  if (page && !g_reader_overflow) {
+    VALUE error = status ? NOKOGIRI_STR_NEW2(g_diagnostic[0] ? g_diagnostic : "invalid XML input") : Qnil;
+    return rb_ary_new_from_args(3, rows, Qfalse, error);
+  }
   if (status)
     rb_raise(g_syntax, "%s", g_diagnostic[0] ? g_diagnostic : "invalid or oversized XML reader input");
   return requested ? Qnil : rows;

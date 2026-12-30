@@ -209,13 +209,16 @@ validation, a document snapshot (each up to 65,535 bytes). They return
 up to 32 structured diagnostics. The guest retains the grammar bytes.
 External schema references, includes and DTDs are unsupported.
 
-The XML reader snapshots at most 128 nodes from up to 64,000 bytes of
-input with strict options and no DTD. It supports libxml2 encoding
-detection and an explicit encoding. It uses upstream C getters on a
-libxml2 cursor and captures attributes and namespace declarations before
-moving on. For `inner_xml` and `outer_xml` it replays the frozen input
-to the current position and runs the upstream getter. Repeated fragment
-reads can take quadratic time. The XML reader does not stream IO. HTML5 with Gumbo and XSLT
+The XML reader accepts up to 1 MiB of input without a DTD. It snapshots
+strings at creation and buffers IO in chunks on demand. A native call
+replays the buffered bytes and returns up to 96 cursor positions. This
+keeps libxml2 pointers local to the call. Reading long documents or
+repeatedly requesting fragments can take quadratic time. Individual
+fields, attribute sets and fragments must fit the SDK response limit.
+The reader supports libxml2 encoding detection and explicit encoding.
+It always uses NONET and suppresses warnings. DTDATTR is accepted for
+documents without a DTD. Other parser options remain unsupported.
+HTML5 with Gumbo and XSLT
 remain unsupported.
 
 The XML and HTML4 SAX adapters compile Nokogiri's original C callbacks.

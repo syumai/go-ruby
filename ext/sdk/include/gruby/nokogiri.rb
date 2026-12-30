@@ -404,14 +404,50 @@ require_relative "nokogiri/xml/parse_options"
 module Nokogiri::XML
   class Reader
     def self.from_memory(source, url = nil, encoding = nil, options = 0)
-      raise ArgumentError, "input cannot be nil" if source.nil?
-      raise ArgumentError, "unsupported XML reader options" unless options.zero?
-      allocate.tap { |reader| reader.send(:initialize, source, url, encoding) }
+      reader = create(source, url, encoding, options)
+      bytes = String.try_convert(source) || raise(TypeError, "expected XML string")
+      reader.instance_variable_set(:@input, bytes.dup.freeze)
+      reader
     end
 
-    class << self
-      alias from_io from_memory
+    def self.from_io(source, url = nil, encoding = nil, options = 0)
+      reader = create(source, url, encoding, options)
+      reader.instance_variable_set(:@input, "".b)
+      reader.send(:read_chunk, 4)
+      reader
     end
+
+    def self.create(source, url, encoding, options)
+      raise ArgumentError, "input cannot be nil" if source.nil?
+      # DTDs are always rejected, so DTDATTR cannot load external data.
+      allowed = ParseOptions::NONET | ParseOptions::NOWARNING | ParseOptions::DTDATTR
+      raise ArgumentError, "unsupported XML reader options" unless (options & ~allowed).zero?
+      allocate.tap do |reader|
+        reader.send(:initialize, source, url, encoding)
+        reader.instance_variable_set(:@position, 0)
+      end
+    end
+    private_class_method :create
+
+    def read_chunk(size = 4096)
+      return false if @input.frozen?
+      begin
+        chunk = @source.read(size)
+      rescue Errno::EAGAIN
+        raise unless IO === @source
+        IO.select([@source])
+        retry
+      end
+      unless String === chunk && !chunk.empty?
+        @input.freeze
+        return false
+      end
+      raise SyntaxError, "oversized reader input" if @input.bytesize + chunk.bytesize > 1048576
+      @input << chunk.b
+      @rows = nil
+      true
+    end
+    private :read_chunk
 
     def encoding = @detected_encoding || @encoding
     def outer_xml = reader_markup(1)
@@ -419,32 +455,47 @@ module Nokogiri::XML
 
     def reader_markup(direction)
       return unless @current
-      Nokogiri::Native.reader_rows(@input, @encoding, direction * @position)
+      begin
+        Nokogiri::Native.reader_rows(@input, @encoding, direction * @position)
+      rescue SyntaxError => error
+        retry if read_chunk
+        errors << error
+        raise
+      end
     end
     private :reader_markup
 
     def read
-      unless @rows
-        @input = (@source.respond_to?(:read) ? @source.read : @source).dup.freeze
-        @rows = Nokogiri::Native.reader_rows(@input, @encoding, 0)
-        @position = 0
+      loop do
+        if !@rows || (@rows.empty? && @more)
+          @rows, @more, @parse_error = Nokogiri::Native.reader_rows(@input, @encoding, [@position])
+        end
+        break unless @rows.empty?
+        next if read_chunk
+        raise SyntaxError, "FATAL: #{@parse_error}" if @parse_error
+        return @current = nil
       end
       @current = @rows.shift
-      if @current
-        @position += 1
-        @detected_encoding = @current[17] || @encoding || "UTF-8"
-        self
-      end
+      @position += 1
+      @detected_encoding = @current[17] || @encoding || "UTF-8"
+      self
     rescue SyntaxError => error
       raise TypeError, "expected an error array" unless Array === errors
       errors << error
       raise
     end
 
+    def expanded_attributes
+      return [] unless @current
+      reader_markup(1) if @parse_error || !@input.frozen?
+      @current[16]
+    end
+    private :expanded_attributes
+
     def attribute(name) = @current && @current[16].assoc(name)&.last
     def attribute_at(index) = @current && index >= 0 && @current[16][index]&.last
-    def namespaces = (@current ? @current[16] : []).select { |k, _| k == "xmlns" || k.start_with?("xmlns:") }.to_h
-    def attribute_hash = (@current ? @current[16] : []).reject { |k, _| k == "xmlns" || k.start_with?("xmlns:") }.to_h
+    def namespaces = expanded_attributes.select { |k, _| k == "xmlns" || k.start_with?("xmlns:") }.to_h
+    def attribute_hash = expanded_attributes.reject { |k, _| k == "xmlns" || k.start_with?("xmlns:") }.to_h
 
     %i[name local_name namespace_uri prefix node_type depth empty_element? value
        value? lang attribute_count default? xml_version attributes? state base_uri].each_with_index do |field, index|
