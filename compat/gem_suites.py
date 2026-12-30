@@ -236,6 +236,8 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
                         run_rbs(row, root, pattern, binary, log, timeout, rbs_jobs)
                         continue
                     args = [binary, name, version, mode, pattern]
+                    if name == "bootsnap":
+                        args.append("--verbose")
                     if seed is not None and name in ("sqlite3", "bootsnap", "nokogiri"):
                         args.extend(["--seed", str(seed)])
                         row["seed"] = seed
