@@ -40,3 +40,22 @@ module MessagePack
     end
   end
 end
+
+# Recursive extensions call back into Ruby and then re-enter the C unpacker.
+# Bound these crossings before the Wasm stack traps. Ordinary container
+# nesting still uses the upstream unpacker's own stack.
+module MessagePack
+  module WasmReadDepth
+    def read
+      depth = Thread.current[:gruby_msgpack_read_depth].to_i
+      begin
+        raise StackError, "stack level too deep" if depth >= 32
+        Thread.current[:gruby_msgpack_read_depth] = depth + 1
+        super
+      ensure
+        Thread.current[:gruby_msgpack_read_depth] = depth.zero? ? nil : depth
+      end
+    end
+  end
+  Unpacker.prepend(WasmReadDepth)
+end

@@ -121,7 +121,9 @@ Use the same build tools and GRUBY_RUBY as the individual native extension tests
 and expected file count. The runner embeds the original test or spec tree and
 loads the packaged gem in a standalone Wasm CRuby app. It checks the package
 version, mode and native entry point before running the upstream tests.
-Minitest runs serially on WASI. A missing summary, zero tests, a nonzero exit,
+Minitest runs serially on WASI. The `loaded_all` field requires a marker after
+all Test::Unit or Minitest files load, or an RSpec summary without load errors.
+Minitest may print a partial summary after a load failure. A missing summary, zero tests, a nonzero exit,
 a pending or skipped test, a failure or an error all keep the suite incomplete.
 
 Per-mode logs, build logs and per-gem JSON reports are in `bin/gemtests`.

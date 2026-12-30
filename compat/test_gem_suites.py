@@ -1,6 +1,6 @@
 import unittest
 
-from gem_suites import RELEASES, summary
+from gem_suites import RELEASES, loaded_all, summary
 
 
 class UpstreamReports(unittest.TestCase):
@@ -20,6 +20,14 @@ class UpstreamReports(unittest.TestCase):
         self.assertEqual(summary("12 examples, 1 failure, 2 pending"),
                          dict(tests=12, failures=1, pending=2, errors=0))
         self.assertEqual(summary("0 examples, 0 failures, 3 errors occurred outside of examples")["errors"], 3)
+
+    def test_incomplete_load(self):
+        line = "3 runs, 5 assertions, 0 failures, 0 errors, 0 skips"
+        args = ("nokogiri", "load", 101, "test/**/test_*.rb")
+        self.assertFalse(loaded_all(line, *args))
+        self.assertTrue(loaded_all("UPSTREAM_LOADED nokogiri load 101\n" + line, *args))
+        self.assertFalse(loaded_all("0 examples, 0 failures, 3 errors occurred outside of examples",
+                                    "nio4r", "link", 3, "spec/**/*_spec.rb"))
 
     def test_minitest(self):
         line = "465 runs, 528 assertions, 28 failures, 135 errors, 44 skips"

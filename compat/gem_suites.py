@@ -68,6 +68,15 @@ def summary(output):
     return {}
 
 
+def loaded_all(output, name, mode, count, pattern):
+    # Minitest autorun can print a successful partial summary at exit even
+    # after an exception during require. RSpec reports failed loads itself.
+    if pattern.startswith("spec/"):
+        result = summary(output)
+        return bool(result) and result.get("errors", 0) == 0
+    return output.splitlines().count(f"UPSTREAM_LOADED {name} {mode} {count}") == 1
+
+
 def run(name, vendor, timeout):
     repo, tag, pattern, digest, count = RELEASES[name]
     rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
@@ -108,8 +117,9 @@ def run(name, vendor, timeout):
             marker = f"UPSTREAM {name} {version} {mode} {count} "
             row["native"] = any(line.startswith(marker) and "/gruby_entry_" in line
                                 for line in output.splitlines())
+            row["loaded_all"] = loaded_all(output, name, mode, count, pattern)
             row.update(summary(output))
-            row["passed"] = (row["native"] and row.get("exit") == 0 and row.get("tests", 0) > 0
+            row["passed"] = (row["native"] and row["loaded_all"] and row.get("exit") == 0 and row.get("tests", 0) > 0
                              and not any(row.get(k, 0) for k in ("failures", "errors", "pending", "skipped")))
     return rows
 

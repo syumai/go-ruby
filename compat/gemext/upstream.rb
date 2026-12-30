@@ -34,10 +34,12 @@ if pattern.start_with?("spec/")
 elsif %w[sqlite3 nokogiri bootsnap].include?(name)
   require "minitest/autorun"
   files.each { |file| require file }
+  puts "UPSTREAM_LOADED #{name} #{mode} #{files.size}"
 else
   require "test/unit"
   Test::Unit::AutoRunner.need_auto_run = false
   require "helper" if %w[bigdecimal date io-console].include?(name)
   files.each { |file| require file }
+  puts "UPSTREAM_LOADED #{name} #{mode} #{files.size}"
   exit(Test::Unit::AutoRunner.run(false, nil, ["--no-use-color"]) ? 0 : 1)
 end
