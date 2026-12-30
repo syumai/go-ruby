@@ -37,7 +37,7 @@ def prepare(name, root):
     tree = pattern.split("/")[0]
     trees = {tree}
     if name == "rbs":
-        trees.update(("schema", "core", "stdlib", "sig", "exe"))
+        trees.update(("schema", "core", "stdlib", "sig", "exe", "README.md"))
     with tarfile.open(archive, "r:gz") as tar:
         for item in tar:
             parts = Path(item.name).parts[1:]
