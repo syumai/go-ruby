@@ -128,7 +128,10 @@ copies the root markup, text and first diagnostic into the guest and frees
 the native document before returning. Inputs are UTF-8. The adapter always
 sets NONET and honors only the recovery bit in parser options. XML documents
 with a DTD are rejected. The output must fit the 64 KiB SDK frame.
-The Ruby and Go adapters still handle DOM nodes, XPath and CSS. HTML5
+Document XPath reparses the snapshot with libxml2 and uses Nokogiri's
+XPath conversion for numbers, booleans, strings and node sets. Returned
+nodes are copies. Node-relative queries, CSS and DOM edits still use the
+compatibility adapters. HTML5
 parsing with Gumbo, XSLT and full Nokogiri API compatibility are outstanding.
 
 Run `sh scripts/test-nokogiri.sh` from the repository root after `make gruby`.
@@ -148,8 +151,8 @@ GRUBYNATIVE=load gruby build -ext crypto.grubyext -o shared main.rb
 
 The adapter compiles upstream KDF code and selected HMAC, cipher, random
 and comparison functions. It supports PBKDF2, HKDF, HMAC.digest, random
-bytes, fixed-length comparison and one-shot AES-128-GCM, AES-256-GCM,
-AES-256-CBC and AES-256-CTR within the SDK frame limit. GCM decryption
+bytes, fixed-length comparison and one-shot AES in GCM, CBC and CTR modes
+with 128, 192 or 256-bit keys within the SDK frame limit. GCM decryption
 requires a 16-byte tag. The Ruby wrapper normalizes digest names and
 finishes authentication before returning plaintext. Other APIs retain
 the built-in compatibility layer. This package does not provide native TLS,
@@ -166,7 +169,9 @@ in-memory ByteBuffer operations. The adapter uses inline storage in Wasm
 linear memory and validates offsets on each call. Capacity is limited to
 16384 bytes. The wrapper iterates through native indexed reads, keeping
 block execution in Ruby. Selector and Monitor use the gem's Ruby sources.
-The package does not expose host descriptors, read_from, write_to or libev.
+The read_from and write_to methods retain the extension's buffer position
+checks and use guest read_nonblock and write_nonblock for IO. The package
+does not expose host descriptors or libev.
 Use `sh scripts/test-nio4r.sh` to check both modes.
 
 ### Prism parser
@@ -177,6 +182,8 @@ result to the gem's Ruby deserializer. The MRI bindings are omitted.
 The parser supports default options and freezing the result. File helpers
 read bytes in the guest. Filepath metadata and custom parser options are
 unavailable. Serialized output must fit the SDK frame.
+The parse_success? and parse_failure? predicates use libprism directly
+without allocating a serialized tree.
 
 Run `sh scripts/test-prism.sh` for ASTs, tokens, comments, syntax errors
 and serialization in both modes.
@@ -189,7 +196,8 @@ also needs the logger and tsort gems. The package compiles RBS's parser,
 lexer and serialization sources together with its C wrapper for WebAssembly.
 The wrapper runs natively and stores its result per VM. The gem's JRuby
 deserializer and location implementation run in the guest. The MRI
-extension and Java runtime are not loaded. Results must fit the SDK frame.
+extension and Java runtime are not loaded. Inputs must fit the SDK frame.
+The guest drains results up to 8 MiB in chunks of at most 60000 bytes.
 The package includes the gem's core and standard library type definitions.
 
 Run `sh scripts/test-rbs.sh` to exercise signatures, types, method types,
@@ -202,6 +210,8 @@ calendar functions from date_core.c. Integer arguments with years from
 -9999 through 9999 and the default reform date use native civil, ordinal,
 ISO week and leap-year checks for ordinary field ranges. Other cases,
 including explicit reform dates, retain the built-in Wasm date_core.
+The native weekday, ordinal and ISO week accessors support Julian day
+numbers 0 through 5373484 with the Italian or English reform date.
 `sh scripts/test-date.sh` compares both modes with the Wasm implementation.
 
 ### MessagePack writer
@@ -210,7 +220,8 @@ including explicit reform dates, retain the built-in Wasm date_core.
 integer, float, container and header writers. The SDK adapter handles
 type dispatch and bounded storage. `MessagePack.pack` and `dump` use this
 path for simple values, UTF-8 and binary strings, arrays and hashes.
-IO, options, registered types and unpacking retain the Wasm implementation.
+The guest can write packed bytes to IO and StringIO. Options, registered
+types and unpacking retain the Wasm implementation.
 Run `sh scripts/test-msgpack.sh` for byte comparisons and round trips.
 
 ### JSON generator
@@ -220,8 +231,9 @@ gem's UTF-8 escape code, literal, number and container writers, including
 fpconv and jeaiii. The SDK supplies bounded storage and type dispatch.
 The default `JSON.generate` path handles plain arrays, hashes with uniform
 string or symbol keys, UTF-8 strings, symbols, small integers, finite
-floats, booleans and nil. The built-in Wasm extension handles parsing,
-options and other input types. Run `sh scripts/test-json.sh` for both modes.
+floats, booleans and nil. The upstream writers also accept short nonempty
+ASCII strings for indent, space, space_before, object_nl and array_nl.
+Parsing, other options and other input types use Wasm. Run `sh scripts/test-json.sh` for both modes.
 
 ### BigDecimal arithmetic
 
@@ -229,7 +241,7 @@ options and other input types. Run `sh scripts/test-json.sh` for both modes.
 VpComp and VpNmlz. The SDK converts split components to bounded native
 operands and returns the exact product as decimal text. Finite BigDecimal
 pairs with up to 1143 significant digits per operand and absolute exponents
-up to one million use native comparison and unlimited-precision multiplication.
+up to one million use native ordering, equality and unlimited-precision multiplication.
 Other cases and precision-limited multiplication stay in Wasm. The
 [regression test](../scripts/test-bigdecimal.sh) compares both modes against
 Wasm, including signed zero and multi-batch carry propagation.
@@ -237,7 +249,7 @@ Wasm, including signed zero and multi-batch carry propagation.
 ### Console output
 
 `gruby ext build -o terminal.grubyext io-console@0.9.6` compiles the
-upstream ANSI cursor, erase and scroll methods. Resumable calls send
+upstream ANSI cursor (including cursor=), erase and scroll methods. Resumable calls send
 output to the guest IO receiver. No host terminal descriptor is shared.
 `IO.console` returns nil and `io/console/size` uses the gem's fallback.
 Input, raw mode and restoration of terminal attributes remain unsupported.
@@ -249,7 +261,8 @@ Run `sh scripts/test-io-console.sh` for both modes with GC in the receiver.
 load path cache. The guest enumerates directories and passes names and
 directory flags to the C scanner in batches. The SDK uses the upstream
 classification logic without opening host paths. The cache store uses
-MessagePack. ISeq and YAML compilation caches remain disabled.
+MessagePack. The SDK also tests the upstream FNV-1a cache path helper
+in isolation. ISeq and YAML compilation caches remain disabled.
 Run `sh scripts/test-bootsnap.sh` for cache reloads and repeated require.
 
 ### Fixed FFI signatures
@@ -258,6 +271,7 @@ Run `sh scripts/test-bootsnap.sh` for cache reloads and repeated require.
 pkg-config. The adapter uses upstream Library.attach_function, selected
 argument converters from Call.c and its libffi dispatcher. The C entry point
 accepts only libc strlen(string), strcmp(string, string),
+strspn(string, string), strcspn(string, string), strncmp(string, string, size_t),
 memcmp(buffer_in, buffer_in, size_t) and abs(int). Strings must be
 NUL-free and at most 32000 bytes. The signed minimum integer is rejected.
 No addresses, external library paths or function pointers cross the API.
@@ -279,6 +293,7 @@ use this path. Files, custom VFS, extensions, strict mode and unrecognized
 options retain the Wasm VFS. Native queries are limited to 30000 SQL bytes,
 256 columns and one SDK frame per row. ATTACH, DETACH and virtual tables
 are disabled. User-defined SQL functions and busy callbacks are unsupported.
+The memory adapter supports errmsg, errcode and busy_timeout=.
 The host library version can differ from SQLite in Wasm.
 
 Run `sh scripts/test-sqlite3.sh` for binding, GC, constraints, transaction

@@ -30,20 +30,20 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | bcrypt_pbkdf 1.1.2 | ✅ | ✅ | 既知の入力と出力の一致 |
 | ed25519 1.4.0 | ✅ | ✅ | 上流の起動時自己テスト、署名と検証 |
 | puma 8.2.1 | ✅ | ✅ | HTTP パーサーのみ。分割入力、GC、本文、リセット、例外。SSL 無効 |
-| bigdecimal 4.1.4 | 部分 | 部分 | 有限値の比較と精度制限なしの乗算に VpComp と VpMult を使用。丸め、異種型、特殊値は上流 Wasm 版 |
-| json 3.3.2 | 部分 | 部分 | JSON.generate の UTF-8、整数・浮動小数点、配列、Hash。解析、オプション指定は上流 Wasm 版 |
-| date 3.7.1 | 部分 | 部分 | 上流 date_core.c の暦日・通日・ISO 週日・うるう年判定。Date の生成、解析、特殊な引数は上流 Wasm 版 |
+| bigdecimal 4.1.4 | 部分 | 部分 | 有限値の比較（<=>、大小・等値演算子）と精度制限なしの乗算に VpComp と VpMult を使用。丸め、異種型、特殊値は上流 Wasm 版 |
+| json 3.3.2 | 部分 | 部分 | JSON.generate の UTF-8、整数・浮動小数点、配列、Hash、字下げ・改行・区切りの空白指定。解析、その他のオプションは上流 Wasm 版 |
+| date 3.7.1 | 部分 | 部分 | 上流 date_core.c の暦日・通日・ISO 週日・うるう年判定、曜日・年内通算日・ISO 週の取得。Date の生成、解析、特殊な引数は上流 Wasm 版 |
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
-| msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。復号、IO、拡張型は上流 Wasm 版 |
-| sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクションと制約違反。ファイル DB は Wasm の VFS で再読込 |
-| nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込みと実体参照。CSS・XPath・DOM は互換層。HTML5・XSLT は未対応 |
-| openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、HMAC、AES、乱数、固定長比較に上流 C と libcrypto を使用。TLS、証明書、ストリーミングは対象外 |
-| nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、GC と例外。Selector は上流 Ruby、libev と FD 操作は未対応 |
-| bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。ホストのディレクトリを開かずゲストで列挙。ISeq・YAML は未対応 |
-| ffi 1.17.4 | 部分 | 部分 | libffi 経由で libc の strlen、strcmp、memcmp、abs。バッファ長を検査。任意の関数、ライブラリ、ポインタは対象外 |
-| prism 2.3.0 | 部分 | 部分 | 上流 libprism で構文木、トークン、コメント、エラーを生成。Gem の Ruby デシリアライザーを使用。MRI 用バインディングと詳細オプションは対象外 |
-| rbs 4.4.1 | 部分 | 部分 | 上流 C パーサーと JRuby 向け Ruby デシリアライザー。型、メソッド、クラス、位置、エラー、標準型定義を確認。MRI 用バインディングは対象外 |
-| io-console 0.9.6 | 部分 | 部分 | カーソル移動、表示・消去、スクロールをゲスト IO に出力。実端末の入力、raw、端末状態の復元は対象外 |
+| msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |
+| sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=。ファイル DB は Wasm の VFS で再読込 |
+| nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込みと実体参照。文書 XPath は libxml2 と上流の結果変換を使用。ノード単位の検索、CSS と DOM 編集には互換層が残る。HTML5・XSLT は未対応 |
+| openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、HMAC、AES（128/192/256 ビットの GCM・CBC・CTR）、乱数、固定長比較に上流 C と libcrypto を使用。TLS、証明書、ストリーミングは対象外 |
+| nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby、libev と FD 操作は未対応 |
+| bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流のキャッシュパス計算を単体で検証。ホストのディレクトリを開かずゲストで列挙。ISeq・YAML は未対応 |
+| ffi 1.17.4 | 部分 | 部分 | libffi 経由で libc の strlen、strcmp、memcmp、abs、strspn、strcspn、strncmp。バッファ長を検査。任意の関数、ライブラリ、ポインタは対象外 |
+| prism 2.3.0 | 部分 | 部分 | 上流 libprism で構文木、トークン、コメント、エラーを生成。parse_success? は構文木の転送なしで直接判定。Gem の Ruby デシリアライザーを使用。MRI 用バインディングと詳細オプションは対象外 |
+| rbs 4.4.1 | 部分 | 部分 | 上流 C パーサーと JRuby 向け Ruby デシリアライザー。型、メソッド、クラス、位置、エラー、標準型定義を確認。解析結果は最大 8 MiB まで分割転送。MRI 用バインディングは対象外 |
+| io-console 0.9.6 | 部分 | 部分 | カーソル移動（cursor= を含む）、表示・消去、スクロールをゲスト IO に出力。実端末の入力、raw、端末状態の復元は対象外 |
 
 追加依存の bcrypt 3.1.22 も両モードで確認済み。
 再現手順はリポジトリ直下で以下を実行する。ビルドにはホスト CRuby と C コンパイラが必要。
@@ -201,5 +201,6 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 | 2026-12-30 | bootsnap 1.27.1 | fe99e26 link / load | ロードパスのキャッシュ再読込と require、17 拡張の走査試験 | ISeq と YAML は除外 |
 | 2026-12-30 | ffi 1.17.4 | 9313aca link / load | 18 拡張の統合試験、バッファ長・シグネチャの拒否 | 許可した libc 4 関数のみ |
 | 2026-12-30 | sqlite3 2.12.0 | ab69716 link / load | 公開コミットから go install した gruby で 19 件、Active Support、Active Record の統合試験に合格 | ネイティブ版はインメモリのみ。ファイル DB は Wasm 版 |
+| 2026-12-30 | 部分対応 13 件 | 4d524b8 link / load | 各 Gem の追加試験と 19 件の同時組み込み、Active Support、Active Record に合格 | 対応範囲は上表を参照。自動選択は引き続き対象外 |
 
 関連資料は [Rails 全体の互換性](rails-coverage.md) と [ランタイムの制約](runtime.md) を参照。
