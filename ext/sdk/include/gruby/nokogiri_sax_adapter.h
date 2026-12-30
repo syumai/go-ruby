@@ -67,6 +67,7 @@ static VALUE g_sax_parse(VALUE self, VALUE html, VALUE encoding, VALUE recover, 
   unsigned id = NUM2INT(rb_ary_entry(state, 0));
   int last = RTEST(rb_ary_entry(state, 1));
   int is_html = RTEST(html);
+  q->replace = !is_html && RTEST(rb_ary_entry(state, 2));
   xmlCharEncoding enc = XML_CHAR_ENCODING_NONE;
   if (!NIL_P(encoding)) {
     const char *name = StringValueCStr(encoding);
@@ -140,6 +141,9 @@ static VALUE g_sax_parse(VALUE self, VALUE html, VALUE encoding, VALUE recover, 
 // supplies indices or pointers into the native event queue.
 static VALUE g_sax_decode(gr_sax_queue *q, uint32_t i) {
   gr_sax_item *item = &q->items[i];
+  // All ordinary event values are strings, arrays or nil. An integer
+  // identifies a large string in this page, never a native address.
+  if (item->length >= 16384) return UINT2NUM(i);
   if (item->length >= 0)
     return rb_utf8_str_new(q->text + item->first, item->length);
   if (item->length == -1)
@@ -148,6 +152,18 @@ static VALUE g_sax_decode(gr_sax_queue *q, uint32_t i) {
   for (uint32_t j = item->first; j; j = q->items[j].next)
     rb_ary_push(array, g_sax_decode(q, j));
   return array;
+}
+
+static VALUE g_sax_text(VALUE self, VALUE index, VALUE offset) {
+  gr_sax_queue *q = g_xml_data()->sax;
+  int i = NUM2INT(index), start = NUM2INT(offset);
+  if (!q || i <= 0 || (unsigned)i > q->count || start < 0 ||
+      q->items[i].length < 16384 || start > q->items[i].length)
+    rb_raise(g_syntax, "invalid SAX text slice");
+  gr_sax_item *item = &q->items[i];
+  int length = item->length - start;
+  if (!length) return Qnil;
+  return rb_str_new(q->text + item->first + start, length < 32768 ? length : 32768);
 }
 
 static VALUE g_sax_read(VALUE self) {

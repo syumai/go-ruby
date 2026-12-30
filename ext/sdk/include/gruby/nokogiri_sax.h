@@ -11,9 +11,11 @@ typedef struct {
 typedef struct {
   unsigned char source[1024 * 1024];
   size_t size;
-  char text[1024 * 1024];
-  uint32_t used, count, cursor;
-  int overflow;
+  // Callbacks may report both the characters and their enclosing
+  // reference, with separate event names and location metadata.
+  char text[3 * 1024 * 1024];
+  uint32_t used, count, cursor, inspected;
+  int overflow, replace;
   gr_sax_item items[65536];
 } gr_sax_queue;
 
@@ -68,8 +70,56 @@ static VALUE gr_sax_message(const char *fmt, va_list args) {
   return gr_sax_new(message, (int)strlen(message));
 }
 
+// Expand plain internal general entities in SAX attributes only when
+// requested. No recursive decoding, parameter entities or resource loader.
+// Source and destination occupy disjoint slices of the bounded event arena.
+static void gr_sax_attribute_text(xmlParserCtxtPtr ctx, gr_sax_item *item) {
+  gr_sax_queue *q = gr_sax_current;
+  if (item->length <= 0 || !memchr(q->text + item->first, '&', item->length)) return;
+  const char *p = q->text + item->first, *end = p + item->length;
+  uint32_t start = q->used;
+  while (p < end) {
+    const char *part = p;
+    size_t len = 1;
+    if (*p++ == '&') {
+      const char *semi = memchr(p, ';', end - p < 256 ? end - p : 256);
+      if (semi && semi > p && semi - p < 256 && *p != '#') {
+        xmlChar name[256];
+        memcpy(name, p, semi - p);
+        name[semi - p] = 0;
+        xmlEntityPtr e = xmlSAX2GetEntity(ctx, name);
+        if (e && e->etype == XML_INTERNAL_GENERAL_ENTITY && e->content) {
+          if (e->length < 0 || (size_t)e->length > sizeof(q->text) - q->inspected) {
+            q->overflow = 1;
+            return;
+          }
+          q->inspected += e->length;
+        }
+        if (e && e->etype == XML_INTERNAL_GENERAL_ENTITY && e->content &&
+            !xmlStrchr(e->content, '&') && !xmlStrchr(e->content, '<')) {
+          part = (const char *)e->content;
+          len = xmlStrlen(e->content);
+          p = semi + 1;
+        }
+      }
+    }
+    if (len > sizeof(q->text) - q->used) {
+      q->overflow = 1;
+      return;
+    }
+    memcpy(q->text + q->used, part, len);
+    q->used += len;
+  }
+  item->first = start;
+  item->length = q->used - start;
+}
+
 static void gr_sax_event(xmlParserCtxtPtr ctx, const char *name, int n, const VALUE *args) {
   gr_sax_queue *q = gr_sax_current;
+  if (q->replace && !q->overflow && n == 5 && !strcmp(name, "start_element_namespace")) {
+    for (uint32_t a = q->items[args[1]].first; a && !q->overflow; a = q->items[a].next)
+      gr_sax_attribute_text(ctx, &q->items[q->items[a].last]);
+  }
   VALUE event = gr_sax_new(NULL, -2);
   gr_sax_append(event, gr_sax_new(name, (int)strlen(name)));
   char location[48];

@@ -1129,6 +1129,7 @@ module Nokogiri
       detached = !tree.equal?(self)
       nodes = result.map do |name, text, markup, attrs, ns, definitions, line, type, location, position|
         markup = source.byteslice(*markup) if Array === markup
+        text = source.byteslice(*text) if Array === text
         next XML::EntityReference.new(self, name) if type == 5
         next self if type == 9 || type == 13
         next XML::Namespace.new(self, *ns) if type == 18
@@ -1280,7 +1281,7 @@ module Nokogiri::XML::SAX
     end
     private :initialize_native
 
-    def parse_events(data, html, encoding, recovery, stream, last)
+    def parse_events(data, html, encoding, recovery, stream, last, replace)
       raise ArgumentError, "SAX input exceeds 1 MiB" if data.bytesize > 1_048_576
       offset = 0
       loop do
@@ -1289,13 +1290,30 @@ module Nokogiri::XML::SAX
         offset += chunk.bytesize
         break if offset == data.bytesize
       end
-      id, error = @native_parser.call(html, encoding, recovery, [stream, last])
+      id, error = @native_parser.call(html, encoding, recovery, [stream, last, replace])
       events = []
       while (page = Nokogiri::Native.sax_read)
-        events.concat(page)
+        # Resolve all slices while the queue still belongs to this call.
+        events.concat(decode_sax_values(page))
       end
       [id, error, events]
     end
+
+    def decode_sax_values(value)
+      case value
+      when Array
+        value.map! { |v| decode_sax_values(v) }
+      when Integer
+        data = "".b
+        while (chunk = Nokogiri::Native.sax_text(value, data.bytesize))
+          data << chunk
+        end
+        data.force_encoding("UTF-8")
+      else
+        value
+      end
+    end
+    private :decode_sax_values
 
     def dispatch_events(events, replace)
       events.each do |event, position, args|
@@ -1361,7 +1379,7 @@ module Nokogiri::XML::SAX
           chunk = @source.read(8192) || ""
           last = chunk.empty?
         end
-        stream, error, events = parser.parse_events(chunk, html, @encoding, recovery, stream, last)
+        stream, error, events = parser.parse_events(chunk, html, @encoding, recovery, stream, last, replace_entities)
         parser.dispatch_events(events, replace_entities) do |position|
           @line, @column = position.split(":").map!(&:to_i)
         end
@@ -1412,7 +1430,7 @@ module Nokogiri::XML::SAX
       raise Nokogiri::XML::SyntaxError, "parser already finished" if @finished
       html = Nokogiri::HTML4::SAX::PushParser === self
       recovery = (options & Nokogiri::XML::ParseOptions::RECOVER) != 0
-      @stream, message, events = @sax_parser.parse_events(chunk || "", html, @native_encoding, recovery, @stream, last)
+      @stream, message, events = @sax_parser.parse_events(chunk || "", html, @native_encoding, recovery, @stream, last, replace_entities)
       @finished = last
       @error = Nokogiri::XML::SyntaxError.new(message) if message
       @sax_parser.dispatch_events(events, replace_entities)

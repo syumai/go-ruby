@@ -73,7 +73,16 @@ static g_xpath_state *g_xpath_data(void) {
 static VALUE g_xpath_text(xmlNodePtr node) {
   g_xpath_state *s = g_xpath_data();
   s->text = xmlNodeGetContent(node);
-  VALUE value = NOKOGIRI_STR_NEW2(s->text ? s->text : BAD_CAST "");
+  VALUE value = Qnil;
+  if (s->text && s->xpath_input && node->type == XML_ELEMENT_NODE &&
+      node == xmlDocGetRootElement(s->doc) && xmlStrlen(s->text) >= 16384) {
+    const char *input = StringValueCStr(s->xpath_input);
+    const char *match = strstr(input, (const char *)s->text);
+    if (match)
+      value = rb_ary_new_from_args(2, LONG2NUM(match - input), INT2NUM(xmlStrlen(s->text)));
+  }
+  if (NIL_P(value))
+    value = NOKOGIRI_STR_NEW2(s->text ? s->text : BAD_CAST "");
   if (s->text)
     xmlFree(s->text);
   s->text = NULL;
@@ -231,7 +240,7 @@ static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {
   g_xpath_state *s = g_xpath_data();
   g_xpath_clear(s);
   s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), RTEST(html));
-  size_t remaining = sizeof(gruby_sdk_state.strings);
+  size_t remaining = g_entity_limit(RSTRING_LEN(input));
   if (!s->doc || (!RTEST(html) && s->doc->intSubset &&
                   (s->doc->extSubset ||
                    !g_inline_entities(xmlDocGetRootElement(s->doc), &remaining, 0, 1))))

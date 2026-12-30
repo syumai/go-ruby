@@ -145,11 +145,14 @@ Document readers default to UTF-8 and accept an explicit libxml2 input
 encoding. Output is UTF-8. Native parsing always uses NONET.
 The SDK keeps entity references in the DOM by default. With NOENT it
 copies simple internal replacements already parsed by libxml2. Nested
-references are unsupported. Both the replacement budget
-and the SDK string buffer are 64 KiB. For larger results the parser
-writes markup and text directly into a mutable guest buffer, up to 1 MiB
-combined. When the buffer is too small the guest retries once using the
-reported lengths. Other operations such as XPath still have their own
+references are unsupported. The replacement budget is twice the input
+size, with a minimum of 64 KiB and a maximum of 1 MiB. Recovery mode
+discards references from the partial tree if libxml2 reports an entity
+loop or the SDK cannot safely perform a requested expansion. Check
+`Document#errors` for diagnostics. Strict parsing raises an exception.
+For results larger than the SDK string buffer, the parser writes markup
+and text directly into a mutable guest buffer, up to 1 MiB each. If
+necessary, the guest retries using the reported lengths. Other operations such as XPath still have their own
 result limits.
 
 The SDK retains the guest input for HTML4 and for XML with a DOCTYPE.
@@ -234,10 +237,12 @@ call. Ruby handlers run after the call returns. PushParser retains a native
 context per open stream in the VM. Call `finish` to release it. Abandoned
 streams count toward the 32-stream limit until VM shutdown. File input
 comes from the guest filesystem. External entity loading is disabled even
-when `replace_entities` is set. Entity substitution and parser options
-are partial. Input is limited to 1 MiB per document. Each native call
-can buffer 1 MiB of event text and 65,535 entries including metadata.
-Individual events must also fit the SDK response limits.
+when `replace_entities` is set. XML attribute substitution supports
+plain internal entity values without nested references. Input is limited
+to 1 MiB per document. Each native call can buffer 3 MiB of event text
+and 65,535 entries including metadata. The guest reassembles large SAX
+strings from slices of up to 32 KiB before invoking Ruby callbacks.
+The remaining event metadata must fit the SDK response limits.
 
 Encoding aliases and error observers are VM-local. The adapter delivers
 libxml2 notifications after native calls return.

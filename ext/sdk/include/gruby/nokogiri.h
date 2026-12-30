@@ -15,12 +15,15 @@ static VALUE g_syntax;
 // libxml can invoke this callback while it owns buffers. Never longjmp
 // out of its error handler. Collect the first diagnostic in bounded storage.
 static _Thread_local char g_diagnostic[512];
+static _Thread_local int g_entity_loop;
 #if LIBXML_VERSION >= 21200
 static void g_xml_error(void *context, const xmlError *error) {
 #else
 static void g_xml_error(void *context, xmlError *error) {
 #endif
   (void)context;
+  if (error && error->code == XML_ERR_ENTITY_LOOP)
+    g_entity_loop = 1;
   if (!g_diagnostic[0] && error && error->message &&
       error->code == XML_WAR_UNDECLARED_ENTITY) {
     snprintf(g_diagnostic, sizeof(g_diagnostic), "%d:%d: %s: %s",
@@ -36,7 +39,7 @@ static _Thread_local void *g_context;
 static _Thread_local VALUE g_errors;
 static void g_handler(VALUE errors) {
   if (errors) {
-    g_diagnostic[0] = 0;
+    g_diagnostic[0] = g_entity_loop = 0;
     g_errors = errors;
     g_previous = xmlStructuredError;
     g_context = xmlStructuredErrorContext;
@@ -50,11 +53,18 @@ static void g_handler(VALUE errors) {
   }
 }
 
-// The snapshot omits the DTD, so resolve references before serializing the
-// root. Only copy nodes already parsed by libxml. Never request DTD loading
+// Validate references before serializing the root. Only copy nodes
+// already parsed by libxml. Never request DTD loading
 // or XML_PARSE_NOENT, which could open files outside the guest. Bound the
 // sum of replacements and reject nested references, including in attributes.
-static _Thread_local int g_keep_references;
+static _Thread_local int g_keep_references, g_can_recover;
+static _Thread_local size_t g_replacement_limit;
+
+// Bound both the absolute output and amplification from short inputs.
+static size_t g_entity_limit(size_t input) {
+  if (input < 32768) return 65536;
+  return input > 524288 ? 1048576 : 2 * input;
+}
 static int g_inline_entities(xmlNodePtr first, size_t *remaining, int nested, int keep) {
   for (xmlNodePtr node = first, next; node; node = next) {
     next = node->next;
@@ -117,7 +127,23 @@ static int g_html_dump(xmlBufferPtr out, xmlDocPtr doc, xmlNodePtr node) {
 // Large snapshots cannot fit in a single 64 KiB result. The caller
 // lends a mutable guest string for this synchronous parse only.
 static _Thread_local VALUE g_snapshot_buffer;
-static VALUE g_snapshot(xmlDocPtr doc) {
+// In recovery mode libxml can return a partial tree after stopping a
+// recursive expansion. Never ask xmlNodeGetContent to follow those links.
+static void g_discard_entity_refs(xmlNodePtr first) {
+  for (xmlNodePtr p = first, next; p; p = next) {
+    next = p->next;
+    if (p->type == XML_ENTITY_REF_NODE) {
+      xmlUnlinkNode(p);
+      xmlFreeNode(p);
+    } else if (p->type == XML_ELEMENT_NODE) {
+      for (xmlAttrPtr attr = p->properties; attr; attr = attr->next)
+        g_discard_entity_refs(attr->children);
+      g_discard_entity_refs(p->children);
+    }
+  }
+}
+
+static VALUE g_snapshot(xmlDocPtr doc, int *discarded) {
   xmlNodePtr root = xmlDocGetRootElement(doc);
   if (!root && (doc->intSubset || doc->type == XML_DOCUMENT_NODE)) {
     xmlFreeDoc(doc);
@@ -126,7 +152,16 @@ static VALUE g_snapshot(xmlDocPtr doc) {
   xmlBufferPtr output = xmlBufferCreate();
   int html = doc->type == XML_HTML_DOCUMENT_NODE;
   int n = -1;
-  size_t remaining = sizeof(gruby_sdk_state.strings);
+  if (!html && doc->intSubset && g_can_recover) {
+    // Check the complete expansion before mutating the DOM. In recovery
+    // mode a rejected NOENT request must not leave half-expanded data.
+    size_t budget = g_replacement_limit;
+    if (g_entity_loop || (!g_keep_references && !g_inline_entities(root, &budget, 0, 1))) {
+      g_discard_entity_refs(root);
+      *discarded = 1;
+    }
+  }
+  size_t remaining = g_replacement_limit;
   if (root && output && (html || !doc->intSubset ||
                          (!doc->extSubset && g_inline_entities(root, &remaining, 0, g_keep_references)))) {
     if (html) {
@@ -148,7 +183,7 @@ static VALUE g_snapshot(xmlDocPtr doc) {
   xmlFreeDoc(doc);
   size_t len = text ? (size_t)xmlStrlen(text) : 0;
   size_t total = (n < 0 ? 0 : (size_t)n) + len;
-  if (!text || total > 1024 * 1024 || gruby_sdk_state.count > 4080 ||
+  if (!text || n > 1048576 || len > 1048576 || gruby_sdk_state.count > 4080 ||
       gruby_sdk_state.used > 4080) {
     if (output)
       xmlBufferFree(output);
@@ -204,7 +239,10 @@ _Noreturn void gr_xml_fail(word msg) {
 word gr_xml_snapshot(xmlDocPtr doc, word errors) {
   gr_doc = NULL;
   doc->_private = NULL;
-  VALUE out = g_snapshot(doc);
+  int discarded = 0;
+  VALUE out = g_snapshot(doc, &discarded);
+  if (discarded && !RARRAY_LEN((VALUE)errors))
+    rb_ary_push((VALUE)errors, rb_utf8_str_new_cstr("Unsupported or excessive XML entity expansion"));
   rb_ary_push(out, (VALUE)errors);
   return (word)out;
 }
@@ -266,7 +304,7 @@ static VALUE g_xml_save(VALUE owner, VALUE input, VALUE encoding) {
   g_xpath_state *s = g_xpath_data();
   g_xpath_clear(s);
   s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 0);
-  size_t remaining = sizeof(gruby_sdk_state.strings);
+  size_t remaining = g_entity_limit(RSTRING_LEN(input));
   if (!s->doc || (s->doc->intSubset &&
                   (s->doc->extSubset ||
                    !g_inline_entities(xmlDocGetRootElement(s->doc), &remaining, 0, 1))) ||
@@ -376,6 +414,9 @@ static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover, VALUE o
   VALUE flags =
       INT2NUM(XML_PARSE_NONET | (RTEST(recover) ? XML_PARSE_RECOVER : 0));
   if (!g_input_encoding(encoding)) encoding = rb_str_new_cstr("UTF-8");
+  Check_Type(input, T_STRING);
+  g_replacement_limit = g_entity_limit(RSTRING_LEN(input));
+  g_can_recover = RTEST(recover);
   g_keep_references = RTEST(rb_ary_entry(options, 2));
   g_snapshot_buffer = buffer;
   VALUE result = (VALUE)read_doc[!!RTEST(html)]((word)owner, (word)input, 0, (word)encoding,
@@ -562,6 +603,7 @@ void Init_gruby_nokogiri(void) {
   rb_define_singleton_method(native, "sax_parse", g_sax_parse, 4);
   rb_define_singleton_method(native, "sax_close", g_sax_close, 1);
   rb_define_singleton_method(native, "sax_read", g_sax_read, 0);
+  rb_define_singleton_method(native, "sax_text", g_sax_text, 2);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "attribute_xml",
                              g_attribute_xml, 4);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "element_xml",

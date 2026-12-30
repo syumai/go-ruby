@@ -175,6 +175,21 @@ raise unless left.document.text == "first" && right.document.text == "other"
 many = handler.new
 Nokogiri::XML::SAX::Parser.new(many).parse_memory("<r>" + ("<i>" + "x" * 160 + "</i>") * 500 + "</r>")
 raise unless many.tags.size == 501 && many.text.size == 80000
+nested = '<!DOCTYPE r [<!ENTITY a "hello"><!ENTITY b "&a;">]><r>before&b;after</r>'
+recovered = Nokogiri.XML(nested, &:noent)
+raise unless recovered.root.text == "beforeafter" && !recovered.errors.empty?
+begin
+  Nokogiri.XML(nested) { |cfg| cfg.strict.noent }
+  raise "strict parsing accepted unsupported expansion"
+rescue Nokogiri::XML::SyntaxError
+end
+payload = "雪" * 200_000
+large_entity = %Q{<!DOCTYPE r [<!ENTITY label "tea"><!ENTITY e "#{payload}">]><r id="&label;">&e;</r>}
+raise unless Nokogiri.XML(large_entity, &:noent).root.text == payload
+large_sax = handler.new
+Nokogiri::XML::SAX::Parser.new(large_sax).parse_memory(large_entity) { |ctx| ctx.replace_entities = true }
+raise unless large_sax.text == payload && large_sax.text.valid_encoding?
+raise unless large_sax.tags.first[1] == ["tea"]
 external = handler.new
 Nokogiri::XML::SAX::Parser.new(external).parse_memory(
   '<!DOCTYPE r [<!ENTITY ext SYSTEM "file:///etc/hosts">]><r>&ext;</r>'
