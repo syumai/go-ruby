@@ -409,6 +409,11 @@ Use `"records": {"vec": ["double", 2]}` to describe the native layout
 of a pointer-free record containing one to eight elements of uchar,
 ushort, uint, ulong_long, float or double. For example,
 `"swap": [["vec"], "vec"]` passes and returns a struct by value.
+Guest type, signature, library, struct, field and layout metadata use
+CRuby TypedData records. References are traced by the guest GC. The
+record's memory size includes its own field slots, excluding the separate
+objects they reference. This storage stays inside Wasm.
+
 The guest uses ffi's StructLayoutBuilder for Struct and Union offsets.
 For unions, choose the carrier type for the target ABI. Equal byte
 sizes alone do not guarantee the same register convention.

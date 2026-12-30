@@ -548,7 +548,56 @@ module GuestProcess
 end
 
 class Ractor
-  def self.new(*args, &block)
+  # Running the child inline at construction can deadlock the creator
+  # before it can send input. A one-shot child runs when joined.
+  class Guest
+    attr_reader :name
+    def initialize(name, &run)
+      @name, @run, @messages = name, run, []
+    end
+    def alive? = !@run.nil?
+    def send(message, move: false)
+      raise ClosedError unless alive?
+      raise NotImplementedError, "moving guest objects" if move && !Ractor.shareable?(message)
+      @messages << Marshal.dump(message)
+      self
+    end
+    alias << send
+    def join
+      if @run
+        run, @run = @run, nil
+        begin
+          @value = run.call(@messages)
+        rescue Exception => error
+          @error = error
+        ensure
+          @messages.clear
+        end
+      end
+      raise @error if @error
+      self
+    end
+    def value
+      raise Error, "The value was already taken" if @taken
+      join
+      @taken = true
+      @value
+    end
+  end
+
+  class << self
+    alias guest_original_select select
+    def select(*ports, **options)
+      return guest_original_select(*ports, **options) unless ports.any? { |p| Guest === p }
+      unless ports.all? { |p| Guest === p } && options.empty?
+        raise NotImplementedError, "mixed or timed guest Ractor selection"
+      end
+      first = ports.first
+      [first, first.value]
+    end
+  end
+
+  def self.new(*args, name: nil, &block)
     iseq = RubyVM::InstructionSequence.of(block)
     src = GuestProcess.retained_source(iseq)
     raise IsolationError unless src.start_with?("{", "do")
@@ -572,6 +621,13 @@ class Ractor
       result = value.call(*args)
       File.binwrite('/.rack-out', Marshal.dump([args, result]))
     RUBY
+    Guest.new(name) do |messages|
+      inbox = messages.map { |bytes| "Ractor.current.send(Marshal.load(#{bytes.dump}.b))\n" }.join
+      run_guest(inbox + setup, args)
+    end
+  end
+
+  def self.run_guest(setup, args)
     reply = GuestProcess.run(setup)
     $stdout.write(reply["stdout"])
     raise IsolationError, reply["stderr"] unless reply["status"].zero?
@@ -588,6 +644,6 @@ class Ractor
       obj.transform_values!(&restore) if Hash === obj
       obj
     end
-    GuestProcess::Task.new { restore.call(value) }
+    restore.call(value)
   end
 end

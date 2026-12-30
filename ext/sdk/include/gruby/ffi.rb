@@ -16,19 +16,46 @@ module FFI
     ulong: Platform::LONG_SIZE == 64 ? "Q" : "L",
     long_long: "q", ulong_long: "Q", float: "f", double: "d", bool: "C"
   }.freeze
-  class Type
-    attr_reader :size, :name, :alignment
-    def initialize(size, name = nil, alignment = size)
-      @size, @name, @alignment = size, name, alignment
+  # Metadata lives in CRuby's traced, fixed-length record storage. It
+  # contains Ruby values only and is never lent to a native function.
+  class Metadata < GrubyExtension::Record
+    def marshal_dump
+      [__record_fields, instance_variables.to_h { |key| [key, instance_variable_get(key)] }]
+    end
+    def marshal_load(data)
+      fields, variables = data
+      __record_init(fields) if fields
+      variables.each { |key, value| instance_variable_set(key, value) }
+    end
+  end
+  class Type < Metadata
+    def size = __record_field(0)
+    def alignment = __record_field(1)
+    def name = __record_field(2)
+    def initialize(size, name = nil, alignment = size, *metadata)
+      __record_init([size, alignment, name, *metadata])
       freeze
     end
-    class Builtin < Type; end
+    class Builtin < Type
+      # The receiving VM resolves these against its own ABI.
+      undef_method :marshal_dump, :marshal_load
+      def _dump(_level) = name.to_s
+      def self._load(name)
+        type = Type.const_get(name.upcase, false)
+        raise TypeError unless Type::Builtin === type
+        type
+      end
+      def abi = __record_field(3)
+      def format = __record_field(4)
+    end
     class Mapped < Type
-      attr_reader :converter, :native_type
+      def native_type = __record_field(2)
+      def name = native_type.name
+      def converter = __record_field(3)
       def initialize(converter)
-        @converter = converter
-        @native_type = FFI.find_type(converter.native_type)
-        super(@native_type.size, @native_type.name, @native_type.alignment)
+        native = FFI.find_type(converter.native_type)
+        __record_init([native.size, native.alignment, native, converter])
+        freeze
       end
     end
   end
@@ -40,7 +67,7 @@ module FFI
    void: nil, varargs: nil}.each do |name, abi|
     size = abi ? Platform.const_get("#{abi}_SIZE") / 8 : 0
     align = abi ? Platform.const_get("#{abi}_ALIGN") / 8 : 1
-    Type.const_set(name.upcase, Type::Builtin.new(size, name, align))
+    Type.const_set(name.upcase, Type::Builtin.new(size, name, align, abi, FORMATS[name]&.freeze))
   end
   {INT8: :CHAR, UINT8: :UCHAR, INT16: :SHORT, UINT16: :USHORT,
    INT32: :INT, UINT32: :UINT, INT64: :LONG_LONG, UINT64: :ULONG_LONG,
@@ -75,7 +102,7 @@ module FFI
   require_relative "gruby_ffi_guest"
   require_relative "gruby_ffi_dispatcher"
 
-  class DynamicLibrary
+  class DynamicLibrary < Metadata
     RTLD_LAZY = 1
     RTLD_NOW = 2
     RTLD_GLOBAL = 0x100
@@ -104,12 +131,12 @@ module FFI
       return (@libc ||= new("c")) if [nil, "c", :c, Platform::LIBC, CURRENT_PROCESS].include?(name)
       @libraries.fetch(name) { raise LoadError, "unsupported FFI library" }
     end
-    attr_reader :name
+    def name = __record_field(0)
     def initialize(name, functions = nil, variables = {})
-      @name, @functions, @variables = name, functions, variables
+      __record_init([name, functions, variables])
     end
     def find_variable(name)
-      pair = @variables[name]
+      pair = __record_field(2)[name]
       return unless pair
       return Variable.new(*pair) if pair.size == 2
       DynamicLibrary.cells[[self, name]] ||= PointerCell.new(pair.first)
@@ -154,7 +181,8 @@ module FFI
       end
     end
     def find_function(name)
-      binding = @functions ? @functions[name] : (name if Function::SIGNATURES.key?(name))
+      functions = __record_field(1)
+      binding = functions ? functions[name] : (name if Function::SIGNATURES.key?(name))
       return unless binding
       DynamicLibrary.symbols[[self, name]] ||= Function.remember(Symbol.new(self, name, binding))
     end
@@ -224,7 +252,7 @@ module FFI
           end
           next resolve(bytes, type) if [:pointer, :string].include?(type.name)
           next Function.extended_value(bytes) if type.name == :longdouble
-          value = bytes.unpack1(FORMATS.fetch(type.name))
+          value = bytes.unpack1(Type::Builtin === type ? type.format : FORMATS.fetch(type.name))
           value = !value.zero? if type.name == :bool
           Type::Mapped === type ? type.from_native(value, nil) : value
         end
@@ -244,7 +272,7 @@ module FFI
         return token(result) if type.name == :pointer
         result = result ? 1 : 0 if type.name == :bool
         return Function.extended_bytes(result) if type.name == :longdouble
-        [result].pack(FORMATS.fetch(type.name))
+        [result].pack(Type::Builtin === type ? type.format : FORMATS.fetch(type.name))
       end
     end
 

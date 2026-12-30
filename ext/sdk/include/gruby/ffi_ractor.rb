@@ -1,15 +1,4 @@
 module FFI
-  # Marshal preserves type identity for builtins in reconstituted call
-  # signatures. Their sizes and alignments come from the receiving ABI.
-  class Type::Builtin
-    def _dump(_level) = name.to_s
-    def self._load(name)
-      type = Type.const_get(name.upcase, false)
-      raise TypeError unless Type::Builtin === type
-      type
-    end
-  end
-
   # One-shot guest Ractors run in a separate VM. Import only the frozen
   # declaration tables referred to by the block, without evaluating the
   # parent file or copying open handles or the parent's callback registry.
@@ -36,8 +25,7 @@ module FFI
           # Anonymous classes cannot be marshalled by name. Preserve the
           # immutable scalar layout and a private copy of its storage.
           record = AnonymousRecord.allocate
-          record.instance_variable_set(:@layout, arg.layout)
-          record.instance_variable_set(:@pointer, arg.pointer.dup)
+          record.send(:__record_init, [arg.layout, arg.pointer.dup])
           next record
         end
         if Function === arg && Ractor.shareable?(arg)

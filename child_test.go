@@ -99,6 +99,10 @@ func TestGuestProcesses(t *testing.T) {
  require "/ractor_file"
  File.write("/ractor_file.rb", "raise 'reloaded'")
  p run_loaded`, "42\n"},
+		{`r = Ractor.new(name: "box") { Ractor.receive + 1 }
+ r.send(41)
+ p r.name, r.value, r.alive?`, "\"box\"\n42\nfalse\n"},
+		{`r = Ractor.new { sleep }; p r.alive?`, "true\n"},
 		{`a="foo".freeze; b,c=Ractor.new(a){|s| [s,s.reverse]}.value; p a.equal?(b),c`, "true\n\"oof\"\n"},
 		{`begin; IO.popen(["sh","-c","exit"]);rescue Errno::ENOENT;puts "denied";end`, "denied\n"},
 	} {

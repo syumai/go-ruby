@@ -211,7 +211,11 @@ the writer closes can raise EAGAIN. Nonblocking reads can return
 entering an unsupported WASI thread wait.
 
 This mode supports a subset of Ruby argv, buffered pipe redirection and
-one-shot Ractors using retained source and marshalled arguments. A child VM
+one-shot Ractors using retained source and marshalled arguments. Creating
+one returns a guest handle. Calling `join`, `value` or selecting the first
+of a list of guest handles runs the isolated VM once. Messages sent before
+execution are queued by value. No child runs concurrently with its parent.
+A child VM
 can reconstruct frozen FFI library definitions directly referenced by a
 block, including enums, callback signatures, scalar struct layouts and
 registered library paths. It resolves bindings against its own SDK. A
@@ -226,5 +230,5 @@ the guest mutex. An untimed blocking Queue pop or explicit Mutex lock can
 yield to another runnable task. Nonblocking and timed pops use CRuby's own
 queue operations. A timed sleep blocks the VM and yields after it returns.
 A timeout cannot preempt another task. There is no parallel scheduling,
-shared writable filesystem, general subprocess support, Ractor messaging
+shared writable filesystem, general subprocess support, live Ractor messaging
 or arbitrary block capture. Passing these tests does not establish parallelism or host terminal support.

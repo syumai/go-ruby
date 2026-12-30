@@ -20,12 +20,12 @@ module FFI
       end
     end
     class Function < Type
-      attr_reader :return_type, :param_types, :options
+      def return_type = __record_field(3)
+      def options = __record_field(4)
+      def param_types = __record_fields.drop(5).freeze
       def initialize(result, params, options = {})
-        @return_type = FFI.find_type(result)
-        @param_types = params.map { |t| FFI.find_type(t) }.freeze
-        @options = options.dup.freeze
-        super(POINTER.size, :function, POINTER.alignment)
+        params = params.map { |t| FFI.find_type(t) }
+        super(POINTER.size, :function, POINTER.alignment, FFI.find_type(result), options.dup.freeze, *params)
       end
     end
     class Mapped
@@ -36,25 +36,29 @@ module FFI
   StructByValue = Type::Struct
   FunctionType = CallbackInfo = Type::Function
 
-  class StructLayout
-    attr_reader :size, :alignment, :members, :fields
+  class StructLayout < Metadata
+    def size = __record_field(0)
+    def alignment = __record_field(1)
+    def members = __record_field(2)
+    def fields = __record_fields.drop(4).freeze
     def initialize(fields, size, alignment)
-      @size, @alignment = size, alignment
       if fields[0...-1].any? { |f| Type::Array === f.type && f.type.length.zero? }
         raise TypeError, "a flexible array must be the final field"
       end
-      @fields = fields.map(&:freeze).freeze
-      @by_name = fields.to_h { |field| [field.name, field] }.freeze
-      @members = @by_name.keys.freeze
+      fields.each(&:freeze)
+      by_name = fields.to_h { |field| [field.name, field] }.freeze
+      __record_init([size, alignment, by_name.keys.freeze, by_name, *fields])
     end
     def __union! = @union = true
-    def [](key) = @by_name[key.to_sym]
+    def [](key) = __record_field(3)[key.to_sym]
     def to_a = fields.dup
 
-    class Field
-      attr_reader :name, :offset, :type
+    class Field < Metadata
+      def name = __record_field(0)
+      def offset = __record_field(1)
+      def type = __record_field(2)
       def initialize(name, offset, type)
-        @name, @offset, @type = name.to_sym, offset, type
+        __record_init([name.to_sym, offset, type])
       end
       def alignment = type.alignment
       def size = type.size
@@ -104,23 +108,32 @@ module FFI
     end
   end
 
-  class Struct
+  class Struct < Metadata
     class << self
       alias alloc_in new
       alias alloc_out new
       alias alloc_inout new
     end
-    def layout = @layout ||= self.class.layout
-    def pointer = @pointer ||= MemoryPointer.new(layout.size)
+    # Some subclasses initialize fields directly without calling super.
+    def storage(index)
+      __record_field(index)
+    rescue IndexError
+      layout = self.class.layout
+      raise unless StructLayout === layout
+      __record_init([layout, MemoryPointer.new(layout.size)])
+      __record_field(index)
+    end
+    private :storage
+    def layout = storage(0)
+    def pointer = storage(1)
     def initialize(pointer = nil, *spec)
-      @layout = self.class.layout(*spec)
-      raise "Invalid Struct layout" unless StructLayout === @layout
+      layout = self.class.layout(*spec)
+      raise "Invalid Struct layout" unless StructLayout === layout
       raise TypeError unless pointer.nil? || AbstractMemory === pointer
-      @pointer = pointer || MemoryPointer.new(@layout.size)
+      __record_init([layout, pointer || MemoryPointer.new(layout.size)])
     end
     def initialize_copy(other)
-      super
-      @pointer = other.pointer.dup
+      __record_init([other.layout, other.pointer.dup])
     end
     def null? = pointer.null?
     def order(*args)
