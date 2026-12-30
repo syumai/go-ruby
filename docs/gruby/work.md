@@ -24,7 +24,7 @@
 
 番号は着手順。各行の右欄が完了の判定条件になる。
 
-- 14–15 [snapshot.go](../../internal/gruby/snapshot.go) がキャッシュを原子的に更新し、同名ファイルと親子衝突を拒否。破損・並行生成・内容変更をテスト。gems.txt 経路が対象。
+- 14–15 [snapshot.go](../../internal/gruby/snapshot.go) がキャッシュを原子的に更新し、同名ファイルと親子衝突を拒否。破損・並行生成・内容変更をテスト。gems.txtに加えて[ロック済みGem](../../internal/gruby/repository.go)の展開結果とゲスト生成のgemspecをRubyランタイムとアーカイブのダイジェスト別に保存。Rails URL Shortenerの88件でオフラインの build -list を比較。変更前4回の中央値1.62秒、初回2.91秒、再利用3回の中央値0.066秒、1件破損後の修復0.95秒。6,060行の一覧のSHA-256は全回一致。
 - 16 [MemFS の共有](https://github.com/syumai/rubywasm2go/commit/425bc69) と書き込み時の分離を導入。削除、切り詰め、別VMでの読み取りを race 検査。MountStdlib の3回平均は2.04 ms / 8.00 MBから0.94 ms / 0.74 MBへ変化。
 - 17 [初期化済みCRuby](../../internal/image.go) の復元を実装。アプリをマウントする前に保存し、復元ごとにWASI、ファイル、割り込み状態と乱数シードを分離。[テスト](../../template_test.go) でFD、GC、終了フック、キャンセルを検証。5回の生成・終了の平均は通常185.7 ms、テンプレート作成後16.6 ms。Goの割当量は18.4 MBと0.83 MB。マッピングとテンプレート保持分は別途必要。
 - 18 Rack の -snapshot 1 はプール内でCRubyを複製。[-snapshot 2](../packaging.md#rack-preloading) は検証したRack 3.2.9の5ファイルだけを追加し、RubyGemsとRack::Builderのロード後に保存。[実HTTPでの比較](../../scripts/test-rack-image.py) では2ワーカー、各2件で交替、合計12件。交換直後4件の中央値は2試行で582→75 ms、489→74 ms。各VMで別の乱数をファイルに保存し、同じVMで再読、交換後の分離を確認。config.ru の処理は各VMで実行する。アプリ初期化後の無条件の[複製実験](../../internal/snapshot_test.go)では乱数が一致し、FDが EBADF になるため、使用しない。

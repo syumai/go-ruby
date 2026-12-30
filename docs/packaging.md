@@ -133,7 +133,11 @@ requires manual verification, as do local replacements and missing notices.
 Check [distribution requirements](../DISTRIBUTION.md) separately.
 
 Project commands cache selected Ruby files from gems.txt in the private
-user cache under `gruby/expanded-v1`. Keep this cache trusted. Its checksum
+user cache under `gruby/expanded-v1`. Locked archives use
+`gruby/locked-v1` for selected files and guest-generated gemspecs,
+keyed by runtime module checksum, archive name and content digest.
+Local replacements without a pinned runtime and `GRUBY_NOCACHE=1`
+bypass the locked archive cache. Keep this cache trusted. Its checksum
 detects accidental corruption. The original archive is verified on every
 run, including offline runs. Delete the derived directory to regenerate it.
 Explicit `gem install` still produces a standalone directory.

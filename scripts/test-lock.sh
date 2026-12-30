@@ -36,6 +36,28 @@ grep -q "rack (3.2.9) sha256=" updated
 "$gruby" mod download
 echo "require 'rack'; abort unless Rack.release=='3.2.9' && Bundler::VERSION=='4.0.9'" >main.rb
 "$gruby" run main.rb
+# Exercise locked spec reuse in an isolated derived cache, with the
+# ordinary verified download cache preserved.
+python3 - "$gruby" <<'PYTEST'
+import os, pathlib, subprocess, sys
+cache = pathlib.Path.home() / "Library/Caches" if sys.platform == "darwin" else pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache"))
+home = pathlib.Path.cwd() / "private"
+env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(home),
+           GRUBY_GEM_CACHE=os.environ.get("GRUBY_GEM_CACHE") or str(cache / "gruby/gems"),
+           GRUBY_OFFLINE="1", GRUBY_NOCACHE="0")
+def listing():
+    return subprocess.check_output([sys.argv[1], "build", "-list", "main.rb"], env=env)
+expected = listing()
+entries = [p for p in home.glob("**/locked-v1/*/*") if p.is_file()]
+if len(entries) != 2 or listing() != expected:
+    raise RuntimeError("cache reuse failed", entries)
+entries[0].write_bytes(b"broken")
+if listing() != expected or entries[0].stat().st_size <= 32:
+    raise RuntimeError("cache repair failed")
+env["GRUBY_NOCACHE"] = "1"
+if listing() != expected:
+    raise RuntimeError("cache bypass changed inputs")
+PYTEST
 "$gruby" build -o app main.rb
 ./app
 mkdir test

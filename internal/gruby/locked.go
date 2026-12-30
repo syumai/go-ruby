@@ -7,10 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 
 	ruby "github.com/syumai/go-ruby"
 	"github.com/syumai/go-ruby/internal/mod"
@@ -176,54 +174,6 @@ STDOUT.write("\nGRUBY_SPECS\n", (Bundler.load.specs.map(&:full_name) | ["bundler
 	}
 	if actual != names {
 		return fmt.Errorf("Bundler selection changed after pruning")
-	}
-	return nil
-}
-func (s snapshot) repository(ctx context.Context, pins []mod.Pin) error {
-	cache := os.Getenv("GRUBY_GEM_CACHE")
-	if cache == "" {
-		home, e := os.UserCacheDir()
-		if e != nil {
-			return e
-		}
-		cache = filepath.Join(home, "gruby", "gems")
-	}
-	meta := snapshot{}
-	var mu sync.Mutex
-	err := mod.Fetch(ctx, pins, cache, os.Getenv("GRUBY_OFFLINE") == "1", func(key string, b []byte) error {
-		return readGem(b, "locked/gems", key, true, func(n string, r io.Reader) error {
-			data, err := io.ReadAll(r)
-			if err != nil {
-				return err
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			n = filepath.ToSlash(n)
-			if n == "locked/metadata/"+key {
-				return meta.add(key, data)
-			}
-			return s.add(n, data)
-		})
-	})
-	if err != nil {
-		return err
-	}
-	tree, err := meta.filesystem()
-	if err != nil {
-		return err
-	}
-	specs, err := specifications(ctx, tree)
-	if err != nil {
-		return err
-	}
-	for _, p := range pins {
-		spec := specs[p.Key]
-		if spec == "" {
-			return fmt.Errorf("missing gemspec %s", p.Key)
-		}
-		if err = s.add("locked/specifications/"+p.Key+".gemspec", []byte(spec)); err != nil {
-			return err
-		}
 	}
 	return nil
 }
