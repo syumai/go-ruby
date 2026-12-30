@@ -6,12 +6,33 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from gem_report import checklist, format_row, regressions
+from gem_report import checklist, compare_cases, format_row, regressions, verbose_cases
 
 from gem_suites import RELEASES, loaded_all, rbs_batches, run_rbs, summary
 
 
 class UpstreamReports(unittest.TestCase):
+    def test_verbose_cases(self):
+        log = "OpenSSL::TestCipher: \n  test_1: .: (0.1)\n  test_2: O\n"
+        row = dict(tests=2, skipped=1)
+        checks = verbose_cases("openssl", log, row)
+        self.assertEqual(checks, {"OpenSSL::TestCipher#test_1": ".", "OpenSSL::TestCipher#test_2": "O"})
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            verbose_cases("openssl", log + log, row)
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            verbose_cases("openssl", log, dict(tests=2, errors=1))
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            verbose_cases("bootsnap", "195 runs", dict(tests=195))
+
+    def test_changed_cases_with_equal_totals(self):
+        before = "Cache#test_a = 0.10 s = .\nCache#test_b = 0.11 s = S"
+        after = "Cache#test_b = 0.10 s = .\nCache#test_a = 0.11 s = S"
+        row = dict(tests=2, skipped=1)
+        a = verbose_cases("bootsnap", before, row)
+        b = verbose_cases("bootsnap", after, row)
+        self.assertEqual(list(compare_cases(a, b)), ["previously passed Cache#test_a -> S"])
+        self.assertEqual(list(compare_cases(a, {"Cache#test_a": "."})), ["missing Cache#test_b"])
+
     def test_release_set(self):
         self.assertEqual(set(RELEASES), set(
             "date bigdecimal json io-console openssl prism rbs msgpack nio4r ffi bootsnap nokogiri sqlite3".split()))

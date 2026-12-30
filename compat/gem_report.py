@@ -89,14 +89,86 @@ def regressions(directory, baseline):
                     yield f"{label}: {field} {old} -> {new}"
 
 
+def verbose_cases(gem, text, row):
+    """Parse individual results and reconcile them with the framework summary."""
+    cases = {}
+    suite = None
+    for line in text.splitlines():
+        if gem == "openssl":
+            group = re.fullmatch(r"\s*(OpenSSL::[\w:]+):\s*", line)
+            if group:
+                suite = group[1]
+            case = re.match(r"\s+(test_.+?):\s*([.FEOP])(?:$|:)", line)
+            if not case:
+                continue
+            if not suite:
+                raise ValueError("test outside a Test::Unit suite")
+            name = f"{suite}#{case[1]}"
+        elif gem == "bootsnap":
+            case = re.fullmatch(r"([\w:]+#.+?) = [0-9.]+ s = ([.FES])", line)
+            if not case:
+                continue
+            name = case[1]
+        else:
+            raise ValueError(f"no verbose parser for {gem}")
+        if name in cases:
+            raise ValueError(f"duplicate example {name}")
+        cases[name] = case[2]
+    outcomes = list(cases.values())
+    counts = dict(tests=len(cases), failures=outcomes.count("F"), errors=outcomes.count("E"),
+                  pending=outcomes.count("P"), skipped=outcomes.count("S") + outcomes.count("O"))
+    if not cases or any(row.get(k, 0) != v for k, v in counts.items()):
+        raise ValueError(f"verbose results disagree with summary {counts}")
+    return cases
+
+
+def compare_cases(before, after):
+    for name, status in sorted(before.items()):
+        if name not in after:
+            yield f"missing {name}"
+        elif status == "." and after[name] != ".":
+            yield f"previously passed {name} -> {after[name]}"
+
+
+def case_regressions(directory, previous):
+    def read(root, gem, mode):
+        modes = next(m for g, _, m in read_reports(root) if g == gem)
+        row = modes.get(mode)
+        if not row or not row.get("native") or not row.get("loaded_all") or abnormal_exit(row):
+            raise ValueError(f"incomplete native result in {root}")
+        log = (root / f"{gem}.{mode}.log").read_text(errors="replace")
+        return verbose_cases(gem, log, row)
+
+    for gem in ("bootsnap", "openssl"):
+        current = {}
+        for mode in ("link", "load"):
+            try:
+                current[mode] = read(directory, gem, mode)
+                before = read(previous, gem, mode)
+            except (OSError, ValueError) as error:
+                yield f"{gem} {mode}: {error}"
+                continue
+            for problem in compare_cases(before, current[mode]):
+                yield f"{gem} {mode}: {problem}"
+        if len(current) == 2:
+            for name in sorted(current["link"].keys() | current["load"].keys()):
+                if current["link"].get(name) != current["load"].get(name):
+                    yield f"{gem} link/load mismatch: {name}"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, nargs="?", default=REPORT)
     parser.add_argument("--compare", action="store_true", help="check for regressions against the published table")
+    parser.add_argument("--compare-cases", type=Path, metavar="PREVIOUS",
+                        help="compare verbose OpenSSL and Bootsnap test names and outcomes")
     args = parser.parse_args()
     print("\n".join(checklist(args.directory)))
+    problems = []
     if args.compare:
         path = Path(__file__).resolve().parents[1] / "docs/rails-c-extensions.md"
         problems = list(regressions(args.directory, path.read_text()))
-        if problems:
-            raise SystemExit("\n".join(problems))
+    if args.compare_cases:
+        problems.extend(case_regressions(args.directory, args.compare_cases))
+    if problems:
+        raise SystemExit("\n".join(problems))

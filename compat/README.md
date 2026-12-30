@@ -157,6 +157,13 @@ comparison only means the counts did not regress. Use the checkboxes and
 the exit status of `gem_suites.py` for the full pass criterion. Review
 failures individually because unchanged counts can hide different failures.
 
+For OpenSSL and Bootsnap, keep the previous JSON reports and verbose logs
+and run `python3 -B compat/gem_report.py --compare --compare-cases PREVIOUS`
+with that directory. This also checks for missing names, duplicate results,
+new failures or skips of previously passing cases, and mismatches between
+link and load. The parsed results must agree with each framework's totals.
+Both directories must contain verbose logs for both gems.
+
 To reproduce Minitest ordering in both modes, use the seed printed in the
 log, for example `python3 -B compat/gem_suites.py --seed 60866 sqlite3`.
 This option applies to sqlite3, bootsnap and nokogiri. It changes execution
