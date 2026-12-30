@@ -77,3 +77,31 @@ and checks. They exclude Go allocations and native buffer sizes.
 Most of the array speedup came from packing. Reuse reduced allocations
 further, but increased the link array-store time from 133.58 to 149.42 µs
 compared with packing alone. TypedData latency was essentially unchanged.
+
+### Historical comparisons
+
+The compatibility job downloads up to five earlier successful push reports
+from main. It compares only distinct revisions with the same operating
+system, architecture and Go version. A run's repeated startup measurements
+contribute their median. Changes in the CPU model, host load, network or
+build caches can still affect timings. Cold here means an empty gem archive
+cache, as described above.
+
+The job summary marks increases exceeding both 20% of the historical median
+and three median absolute deviations. This is an advisory threshold. At
+least three comparable measurements are required per metric. Older reports
+without allocation counts still contribute timing data. The gruby-compat
+artifact includes performance.json and trends.json with the baseline
+revisions and measurements. Missing or expired artifacts reduce the sample
+count.
+
+To reproduce with downloaded reports, list previous files newest first.
+
+```sh
+python3 -B bench/trends.py current/performance.json previous/performance.json older/performance.json oldest/performance.json
+```
+
+Use `--github` instead of local history files to query Actions with an
+authenticated gh CLI. Set GITHUB_RUN_ID to the measured run ID when
+replaying an older revision. The JSON comparison is written beside the
+current report.

@@ -39,7 +39,7 @@
 - 37 [load](../../internal/gruby/adapters/load.txt) はVMごとにライブラリを開いて終了時に解放。2ワーカーのC静的カウンターは link で 1,2,3,4、load で 1,1,2,2。[gruby_vm_data](../../ext/README.md#per-vm-native-state) のカウンターは両モードで 1,1,2,2。続く20件を4並列で送り、応答した全カウントとVMごとの終了値の一致、HTTP切断時と終了時の解放フックを検証。link の通常のCグローバルと外部依存ライブラリの状態は共有され得る。
 - 38 [gruby_return_call](../../ext/README.md) でネイティブ処理から戻った後にpublicメソッドを実行。[専用の登録](../../examples/ext/flags.c) では rb_funcall の戻り値をCで使える。link / load で同一呼び出し中の2回の再入、別拡張の呼び出し、GC、大量割当、例外後の再利用、SDK 7で同一拡張への再帰、内側の例外からの復帰、16段の上限を検証。呼び出しごとにSDK領域を持ち、VMごとに応答の順序を照合。[中断試験](../../ext/testdata/abort.c) はASanとUBSan付きで10回成功。待機中のCにはゲストのポインタを渡さない。[HTTP切断試験](../../scripts/test-callback.py) で両モードとも再帰中に別VMから同じモジュールを使用。Rubyでの待機中とCでの実行中に切断し、VM交換後に42応答を確認。Cの処理にはgruby_interruptedとrb_thread_check_intsによる協調的な中断を追加。
 - 39–41 [配布手順](../packaging.md#preview-files-and-package-linux-executables) にサイズ一覧、要確認ファイルの警告、静的Linux実行ファイルのOCI出力を追加。Linux arm64向けにクロスビルドし、Dockerでオフラインのライセンス検査とHTTP応答を確認。amd64実機、動的依存の同梱、自動ツールチェーン配備は未検証または未対応。
-- 42 [互換性CI](../../.github/workflows/compat.yml) が [計測結果](../../bench/compat.py) を同じ実行の成果物に保存する。ローカル実行済み。履歴を横断する集計と性能の判定閾値は未設定。
+- 42 [互換性CI](../../.github/workflows/compat.yml) が [計測結果](../../bench/compat.py) を同じ実行の成果物に保存する。[履歴比較](../../bench/trends.py) は同一OS・CPUアーキテクチャ・Go版のmain成功実行を最大5リビジョン集計。3件以上で中央値から20%かつ中央絶対偏差の3倍を超える増加に確認印を付ける。閾値は参考値でCIを失敗させない。8ac83ecのLinux実測を過去5件と比較し、旧形式のレポートにも対応。
 
 ### 評価条件
 
