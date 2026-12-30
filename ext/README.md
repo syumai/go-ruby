@@ -204,6 +204,15 @@ ISO week and leap-year checks for ordinary field ranges. Other cases,
 including explicit reform dates, retain the built-in Wasm date_core.
 `sh scripts/test-date.sh` compares both modes with the Wasm implementation.
 
+### MessagePack writer
+
+`gruby ext build -o pack.grubyext msgpack@1.8.8` compiles the upstream
+integer, float, container and header writers. The SDK adapter handles
+type dispatch and bounded storage. `MessagePack.pack` and `dump` use this
+path for simple values, UTF-8 and binary strings, arrays and hashes.
+IO, options, registered types and unpacking retain the Wasm implementation.
+Run `sh scripts/test-msgpack.sh` for byte comparisons and round trips.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),

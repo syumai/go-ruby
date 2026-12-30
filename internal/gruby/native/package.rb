@@ -15,6 +15,7 @@ SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
+MSGPACK_SOURCE_SHA = "c7eab4ba08d2b272bf1d8bf1c2f9342b90d8e7a230efd2bf66389052f123320e"
 DATE_SOURCE_SHA = "43ee12d968755d823e88b146f226e4d82895988d213aeb3bba7b2583b5e9ded7"
 RBS_SOURCE_SHA = "8a2a1d5c601d2e20561d3a9925a9eb8cdca6480fde5b6ed022e4c325cf3c539a"
 PRISM_SOURCE_SHA = "1a12f07cfc8627ae13036759d3b02347752badaadd596a2e98b88d12f38d3ad3"
@@ -22,6 +23,7 @@ NIO_SOURCE_SHA = "7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad4657
 OPENSSL_SOURCE_SHA = "b5e2d34361ff57a5d8d66ca998da106c07810af57c95b840a470edd65bf2f207"
 NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
 SUBSETS = {
+  "msgpack" => ["1.8.8", MSGPACK_SOURCE_SHA],
   "date" => ["3.7.1", DATE_SOURCE_SHA],
   "rbs" => ["4.4.1", RBS_SOURCE_SHA],
   "prism" => ["2.3.0", PRISM_SOURCE_SHA],
@@ -220,6 +222,27 @@ def nokogiri_readers(root, lib, archive)
     abort "libxml2 headers required" unless have_header("libxml/HTMLparser.h")
     create_makefile("gruby_nokogiri")
   RUBY
+  ["gruby/extconf.rb"]
+end
+
+def msgpack_writer(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == MSGPACK_SOURCE_SHA
+    abort "native MessagePack writer requires the 1.8.8 source gem"
+  end
+  warn "MessagePack native subset: packer, with Wasm unpacker"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  src = File.join(root, "ext/msgpack")
+  FileUtils.cp(Dir.glob("#{src}/sysdep*.h"), dir)
+  header = File.read("#{src}/packer.h")
+  source = File.read("#{src}/packer.c")
+  File.open("#{dir}/writers.h", "w") do |out|
+    out.puts header[/^static inline void msgpack_packer_write_nil.*?(?=^static inline void msgpack_packer_write_ext\()/m] || abort("missing packer primitives")
+    out.puts source[/^void msgpack_packer_write_array_value.*?^void msgpack_packer_write_hash_value.*?^\}/m] || abort("missing container writers")
+  end
+  File.write("#{dir}/bridge.c", "#include <gruby/msgpack.h>\n")
+  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_msgpack')\n")
+  File.open("#{lib}/msgpack.rb", "a") { |f| f.puts "\n", File.read("#{SDK}/include/gruby/msgpack.rb") }
   ["gruby/extconf.rb"]
 end
 
@@ -422,6 +445,7 @@ inputs(sources).each do |archive|
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     extensions = case name
     when "nokogiri" then nokogiri_readers(root, lib, archive)
+    when "msgpack" then msgpack_writer(root, lib, archive)
     when "date" then date_calendar(root, lib, archive)
     when "rbs" then rbs_parser(root, lib, archive)
     when "prism" then prism_parser(root, lib, archive)
