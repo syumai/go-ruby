@@ -57,4 +57,16 @@ begin
   raise "unlisted library accepted"
 rescue LoadError
 end
+class ProbePair < FFI::Struct
+  layout :a, :int, :b, :int
+end
+class ProbeUnion < FFI::Union
+  layout :pair, ProbePair, :parts, [:int, 2]
+end
+record = ProbeUnion.new
+record[:pair][:a] = 13
+record[:parts][1] = -7
+copy = record.dup
+record[:pair][:b] = 42
+raise unless copy[:parts].to_a == [13, -7] && record[:parts].to_a == [13, 42]
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} ffi 1.17.4 libffi"

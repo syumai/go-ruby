@@ -77,6 +77,16 @@ module FFI
       @bytes.byteslice(@offset + offset, length)
     end
     def write_bytes(...) = put_bytes(0, ...)
+    def __copy_from__(source, length)
+      refs = source.instance_variable_get(:@refs).dup
+      start = source.instance_variable_get(:@offset)
+      put_bytes(0, source.get_bytes(0, length))
+      refs.each do |key, ref|
+        pos = key - start
+        @refs[@offset + pos] = ref if pos >= 0 && pos + Type::POINTER.size <= length
+      end
+      self
+    end
     def read_bytes(length) = get_bytes(0, length)
     def put_string(offset, str) = put_bytes(offset, str.b + "\0")
     def get_string(offset, length = nil) = get_bytes(offset, length || size - offset).partition("\0").first
@@ -156,9 +166,17 @@ module FFI
   end
 
   class Pointer < AbstractMemory
-    def initialize(address)
-      @address = Integer(address)
-      allocate_bytes(1, 0)
+    def initialize(type_or_address, address = nil)
+      @type_size = address.nil? ? 1 : Integer(type_or_address)
+      value = address.nil? ? type_or_address : address
+      if Pointer === value
+        @address = value.address
+        @bytes, @refs, @offset, @order = %i[@bytes @refs @offset @order].map { |key| value.instance_variable_get(key) }
+        @size = value.size
+        return
+      end
+      @address = Integer(value)
+      allocate_bytes(@type_size, 0)
     end
     def address = @address || object_id
     def null? = address.zero?

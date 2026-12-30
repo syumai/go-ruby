@@ -18,6 +18,11 @@ done
 cat >"$tmp/probe.c" <<'C'
 #include <stdint.h>
 #include <stdbool.h>
+typedef struct { double v[2]; } ProbeVector;
+ProbeVector probe_swap(ProbeVector in) {
+  return (ProbeVector){{in.v[1], in.v[0]}};
+}
+double probe_sum(const ProbeVector *in) { return in->v[0] + in->v[1]; }
 bool probe_flip(bool value) { return !value; }
 void probe_pair(int32_t value, int64_t *out) {
   out[0] = value;
@@ -28,8 +33,9 @@ set -- -fPIC -O2
 if [ "$(uname)" = Darwin ]; then set -- "$@" -flto; fi
 "${CC:-cc}" "$@" -c "$tmp/probe.c" -o "$tmp/probe.o"
 cat >"$tmp/bindings.json" <<JSON
-{"library":"probe","objects":["$tmp/probe.o"],"license":"$PWD/LICENSE","functions":{
-  "probe_flip":[["bool"],"bool"], "probe_pair":[["int","buffer_out"],"void",16]}}
+{"library":"probe","objects":["$tmp/probe.o"],"license":"$PWD/LICENSE","records":{"vec":["double",2]},"functions":{
+  "probe_flip":[["bool"],"bool"], "probe_pair":[["int","buffer_out"],"void",16],
+  "probe_swap":[["vec"],"vec"], "probe_sum":[["ref:vec"],"double"]}}
 JSON
 GRUBY_FFI_BINDINGS="$tmp/bindings.json" "$gruby" ext build -o "$tmp/probe.grubyext" ffi@1.17.4
 mkdir "$tmp/app"
@@ -38,14 +44,24 @@ require "ffi"
 module Probe
   extend FFI::Library
   ffi_lib "probe"
+  class Vector < FFI::Struct
+    layout :x, :double, :y, :double
+  end
+  attach_function :probe_swap, [Vector.by_value], Vector.by_value
+  attach_function :probe_sum, [:pointer], :double
   attach_function :probe_flip, [:bool], :bool
   attach_function :probe_pair, [:int, :buffer_out], :void
 end
+vec = Probe::Vector.new
+vec[:x], vec[:y] = 2.5, -1.0
+swapped = Probe.probe_swap(vec)
+raise unless swapped[:x] == -1.0 && swapped[:y] == 2.5 && Probe.probe_sum(vec.to_ptr) == 1.5
 raise unless Probe.probe_flip(false) && !Probe.probe_flip(true)
 out = FFI::Buffer.new(:long_long, 2)
 Probe.probe_pair(-17, out)
 raise unless out.get_int64(0) == -17 && out.get_int64(8) == 17
 [-> { FFI.__bound_call(-1, "") }, -> { FFI.__bound_call(0, "\x02") },
+ -> { FFI.__bound_call(2, "x" * 15) }, -> { FFI.__bound_call(3, "x" * 15) },
  -> { FFI.__bound_call(1, "a") }, -> { Probe.probe_pair(1, FFI::Buffer.new(8)) },
  -> { Probe.attach_function :probe_pair, [:int, :pointer], :void }].each do |attempt|
   begin

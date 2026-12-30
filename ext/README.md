@@ -375,6 +375,28 @@ single final buffer_out parameter is supported for a void function writing
 to an int64_t pointer. Specify its fixed byte count (1–4096) as a third
 field, for example `[["int", "buffer_out"], "void", 16]`. The native
 call receives zeroed scratch storage and copies that many bytes back.
+
+Use `"records": {"vec": ["double", 2]}` to describe the native layout
+of a pointer-free record containing one to eight elements of uchar,
+ushort, uint, ulong_long, float or double. For example,
+`"swap": [["vec"], "vec"]` passes and returns a struct by value.
+The guest uses ffi's StructLayoutBuilder for Struct and Union offsets.
+For unions, choose the carrier type for the target ABI. Equal byte
+sizes alone do not guarantee the same register convention.
+
+A `ref:vec` input points to a temporary copy. Changes are discarded.
+A `ref:vec` result must point to readable, stable, pointer-free storage
+of the specified size. The guest receives a copy. To expose a native
+variable, declare two functions and add
+`"variables": {"total": ["get_total", "set_total"]}`. The getter takes
+no arguments and the void setter accepts the getter's result type.
+
+An optional `identities` list names unsigned pointer-width integer
+functions that return their argument unchanged. This permits a guest
+struct reference to round-trip as an opaque token. The special signature
+`[["ulong_long"], "echo"]` accepts a cast to a pointer only if the
+returned bits match the input. Neither permits host dereferencing.
+
 Bindings must match the real ABI, respect the declared bounds and never
 retain scratch pointers. Native code and the manifest are trusted. Native
 globals can be shared across sessions. Arbitrary dynamic libraries,

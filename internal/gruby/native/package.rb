@@ -343,15 +343,37 @@ def ffi_bindings(lib, notices)
     "long_long" => ["int64_t", "sint64"], "ulong_long" => ["uint64_t", "uint64"],
     "bool" => ["_Bool", "uint8"], "float" => ["float", "float"],
     "double" => ["double", "double"], "void" => ["void", "void"],
-    "buffer_out" => ["int64_t *", "pointer"]
+    "buffer_out" => ["int64_t *", "pointer"], "echo" => ["void *", "pointer"]
   }
   declarations = []
   entries = []
   functions = {}
+  # Homogeneous ABI layouts also describe the integer or floating-point
+  # carriers used for unions. No host pointers are valid record members.
+  widths = {}
+  spec.fetch("records", {}).each_with_index do |(name, (base, count)), i|
+    abort "invalid FFI record" unless /\A[A-Za-z_]\w*\z/.match?(name) && !types.key?(name) &&
+      Integer === count && count.between?(1, 8)
+    width = {"uchar"=>1, "ushort"=>2, "uint"=>4, "ulong_long"=>8, "float"=>4, "double"=>8}.fetch(base)
+    ctype, abi = types.fetch(base)
+    kind = "gr_record_#{i}"
+    declarations << "typedef struct { #{ctype} data[#{count}]; } #{kind};"
+    declarations << "_Static_assert(sizeof(#{kind}) == #{width * count}, \"unexpected record width\");"
+    declarations << "static ffi_type *#{kind}_members[] = {#{("&ffi_type_#{abi}, " * count)}NULL};"
+    declarations << "static ffi_type ffi_type_#{kind} = {sizeof(#{kind}), _Alignof(#{kind}), FFI_TYPE_STRUCT, #{kind}_members};"
+    types[name] = [kind, kind]
+    types["ref:#{name}"] = ["#{kind} *", "pointer"]
+    widths[name] = widths["ref:#{name}"] = count * width
+  end
+  descriptor = lambda do |t|
+    widths.key?(t) ? [t.start_with?("ref:") ? :pointer : :struct, widths.fetch(t)] : t.to_sym
+  end
   spec.fetch("functions").each do |name, signature|
     args, ret, bytes = signature
     abort "invalid FFI symbol" unless /\A[A-Za-z_]\w*\z/.match?(name)
     abort "invalid FFI arguments" unless args.is_a?(Array) && args.length <= 4 && !args.include?("void")
+    abort "invalid echo signature" if args.include?("echo") ||
+      (ret == "echo" && args != ["ulong_long"])
     if args.include?("buffer_out")
       abort "invalid FFI output" unless args.last == "buffer_out" && args.count("buffer_out") == 1 &&
         ret == "void" && Integer === bytes && bytes.between?(1, 4096)
@@ -363,9 +385,10 @@ def ffi_bindings(lib, notices)
     declarations << "extern #{types.fetch(ret).first} #{name}(#{params});"
     params = args.map { |a| "&ffi_type_#{types.fetch(a).last}" }
     params << "NULL" if params.empty?
-    functions[name] = [entries.size, args.map(&:to_sym), ret.to_sym, bytes]
+    functions[name] = [entries.size, args.map(&descriptor), descriptor.call(ret), bytes]
+    refs = [ret, *args].map { |t| t.start_with?("ref:") ? widths.fetch(t) : 0 }
     bools = args.each_index.sum { |i| args[i] == "bool" ? 1 << i : 0 }
-    entries << "{(void *)#{name}, #{args.length}, #{bytes}, #{bools}, &ffi_type_#{types.fetch(ret).last}, {#{params.join(', ')}}}"
+    entries << "{(void *)#{name}, #{args.length}, #{bytes}, #{bools}, &ffi_type_#{types.fetch(ret).last}, {#{params.join(', ')}}, {#{refs.join(', ')}}}"
   end
   abort "empty FFI table" if entries.empty?
   abort "invalid FFI library" unless String === spec["library"] && !spec["library"].empty?
@@ -382,8 +405,19 @@ def ffi_bindings(lib, notices)
       #{entries.join(",\n")}
     };
   C
+  spec.fetch("identities", []).each do |symbol|
+    fn = functions.fetch(symbol)
+    abort "invalid identity function" unless fn[1] == [fn[2]] && [:ulong, :ulong_long].include?(fn[2])
+    fn[4] = true
+  end
+  variables = spec.fetch("variables", {}).to_h do |name, pair|
+    getter, setter = pair.map { |symbol| functions.fetch(symbol) }
+    abort "invalid variable accessors" unless getter[1].empty? && setter[1] == [getter[2]] &&
+      setter[2] == :void && ![:void, :echo].include?(getter[2])
+    [name, [getter[0], setter[0]]]
+  end
   File.open("#{lib}/ffi.rb", "a") do |f|
-    f.puts "FFI::DynamicLibrary.register(#{spec.fetch('library').dump}, #{functions.inspect})"
+    f.puts "FFI::DynamicLibrary.register(#{spec.fetch('library').dump}, #{functions.inspect}, #{variables.inspect})"
   end
   objects
 end
@@ -395,6 +429,7 @@ def ffi_calls(root, lib, archive, notices)
   warn "FFI native subset: build-time signatures, system libffi"
   FileUtils.cp("#{SDK}/include/gruby/ffi.rb", "#{lib}/ffi.rb")
   FileUtils.cp("#{SDK}/include/gruby/ffi_memory.rb", "#{lib}/gruby_ffi_memory.rb")
+  FileUtils.cp("#{SDK}/include/gruby/ffi_struct.rb", "#{lib}/gruby_ffi_struct.rb")
   @ffi_objects = ffi_bindings(lib, notices)
   path = "#{lib}/ffi/library.rb"
   library = File.read(path).sub("require 'ffi/dynamic_library'", "")

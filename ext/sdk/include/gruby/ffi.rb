@@ -66,19 +66,45 @@ module FFI
   end
   require "ffi/errno"
   require_relative "gruby_ffi_memory"
+  require_relative "gruby_ffi_struct"
 
   class DynamicLibrary
     @libraries = {}
-    def self.register(name, functions)
-      @libraries[name] = new(name, functions)
+    def self.register(name, functions, variables)
+      @libraries[name] = new(name, functions, variables)
     end
     def self.load_library(name, _flags)
       return new("c") if ["c", Platform::LIBC].include?(name)
       @libraries.fetch(name) { raise LoadError, "unsupported FFI library" }
     end
     attr_reader :name
-    def initialize(name, functions = nil)
-      @name, @functions = name, functions
+    def initialize(name, functions = nil, variables = {})
+      @name, @functions, @variables = name, functions, variables
+    end
+    def find_variable(name)
+      pair = @variables[name]
+      Variable.new(*pair) if pair
+    end
+
+    # The upstream attach_variable API expects memory. Expose a bounded
+    # guest view refreshed from trusted getter/setter functions.
+    class Variable < AbstractMemory
+      def initialize(getter, setter)
+        @getter, @setter = getter, setter
+        allocate_bytes(1, fetch.bytesize)
+      end
+      def null? = false
+      def fetch = FFI.__bound_call(@getter, "").first
+      def get_bytes(offset, length)
+        @bytes.replace(fetch)
+        super
+      end
+      def put_bytes(...)
+        @bytes.replace(fetch)
+        super
+        FFI.__bound_call(@setter, @bytes)
+        self
+      end
     end
     def find_function(name)
       return @functions[name] if @functions
@@ -96,17 +122,40 @@ module FFI
       "strncmp" => [6, [:string, :string, :size_t], :int]
     }.freeze
     def initialize(result, args, name, options)
+      @type = FunctionType.new(result, args, options)
       @bound = Array === name
-      @op, expected, returns, @output = @bound ? name : SIGNATURES.fetch(name)
+      @op, expected, returns, @output, identity = @bound ? name : SIGNATURES.fetch(name)
       @args, @result = expected, returns
       @param_types, @return_type, @enums = args, result, options[:enums]
-      unless args.map(&:name) == expected && returns == result.name && options[:convention] == :default
+      @word_identity = identity && options[:convention] == :default &&
+        FFI.type_size(returns) == Type::POINTER.size && result == Type::POINTER &&
+        args.size == 1 && Type::Mapped === args.first && StructByReference === args.first.converter
+      return if @word_identity
+      matches = lambda do |type, signature|
+        if signature == :echo
+          type == Type::POINTER
+        elsif ::Array === signature
+          kind, width = signature
+          kind == :pointer ? type.name == :pointer : Type::Struct === type && type.size == width
+        else
+          type.name == signature
+        end
+      end
+      unless args.size == expected.size && args.zip(expected).all? { |t, sig| matches.call(t, sig) } &&
+          matches.call(result, returns) && options[:convention] == :default
         raise ArgumentError, "unsupported FFI signature"
       end
     end
     def call(*args)
       return FFI.__native_call(@op, *args) unless @bound
       raise ArgumentError unless args.size == @args.size
+      if @word_identity
+        ptr = @param_types.first.to_native(args.first, nil)
+        token = [ptr.address].pack(FORMATS.fetch(@result))
+        data, LastError.error = FFI.__bound_call(@op, token)
+        raise ArgumentError, "unexpected pointer identity" unless data == token
+        return ptr
+      end
       packed = +"".b
       @args.each_with_index do |kind, i|
         value = args[i]
@@ -115,6 +164,16 @@ module FFI
           value = type.converter.to_native(value, nil)
         elsif Symbol === value && @enums
           value = @enums.__map_symbol(value)
+        end
+        if ::Array === kind
+          if kind.first == :struct
+            raise TypeError unless type.struct_class === value
+            value = value.to_ptr
+          end
+          value = value.to_ptr if Struct === value
+          raise TypeError unless AbstractMemory === value
+          packed << value.get_bytes(0, kind.last)
+          next
         end
         if kind == :buffer_out
           raise TypeError unless AbstractMemory === value
@@ -135,10 +194,17 @@ module FFI
       data, LastError.error = FFI.__bound_call(@op, packed)
       args.last.put_bytes(0, data) if @output > 0
       return if @result == :void
+      return Pointer.new(data.unpack1("Q")) if @result == :echo
+      if ::Array === @result
+        ptr = MemoryPointer.new(data.bytesize).write_bytes(data)
+        return @return_type.struct_class.new(ptr) if @result.first == :struct
+        return Type::Mapped === @return_type ? @return_type.from_native(ptr, nil) : ptr
+      end
       value = data.unpack1(FORMATS.fetch(@result))
       value = !value.zero? if @result == :bool
       Type::Mapped === @return_type ? @return_type.converter.from_native(value, nil) : value
     end
+    private attr_reader :type
     def attach(mod, name)
       fn = self
       mod.define_method(name) { |*args| fn.call(*args) }
@@ -147,3 +213,4 @@ module FFI
   end
 end
 require "ffi/library"
+require "ffi/function"

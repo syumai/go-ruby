@@ -3,6 +3,7 @@ import hashlib
 import itertools
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -55,10 +56,49 @@ def build(root, config, log, timeout):
     for i, t in enumerate(("char", "short", "int", "long_long"), 1):
         functions[f"test_tagged_nonint_signed_bitmask{i}"] = [[t], t]
     functions["test_tagged_uint_bitmask"] = [["uint"], "uint"]
+    # The native ABI passes mixed float/double unions in integer registers
+    # on AArch64 and SSE registers on x86-64. Four doubles form an HFA.
+    records = {
+        "union_test_t": ["ulong_long", 2], "union_small_test_t": ["ushort", 1],
+        "union_mixed_test_t": ["uint", 1],
+        "union_float_test_t": ["double" if platform.machine() == "x86_64" else "ulong_long", 1],
+        "union_double_t": ["double", 4],
+    }
+    types["long"] = "long"
+    for record, members in {
+        "union_test_t": "s8 s16 s32 s64 long f32 f64", "union_small_test_t": "s8 s16",
+        "union_mixed_test_t": "s8 f32", "union_float_test_t": "f32 f64",
+    }.items():
+        functions[record.removesuffix("_test_t") + "_size"] = [[], "uint"]
+        for suffix in members.split():
+            scalar = types[suffix]
+            for mode, kind in (("ptr", "ref:" + record), ("val", record)):
+                functions[f"{record}_{mode}_align_{suffix}"] = [[kind], scalar]
+                functions[f"{record}_{mode}_make_union_with_{suffix}"] = [[scalar], kind]
+    vector = "union_double_t"
+    functions["union_double_coord"] = [["double"] * 4, vector]
+    functions["union_double_add"] = [[vector, vector], vector]
+    for field in "xyzt":
+        functions["union_double_get_" + field] = [[vector], "double"]
+    functions["ptr_from_address"] = [["ulong_long"], "echo"]
+    variables = {}
+    for suffix in ("s8", "u8", "s16", "u16", "s32", "u32", "s64", "u64", "long", "ulong"):
+        kind = types.get(suffix, suffix)
+        name = "gvar_" + suffix
+        functions[name + "_get"] = [[], kind]
+        functions[name + "_set"] = [[kind], "void"]
+        variables[name] = [name + "_get", name + "_set"]
+    records["gstruct"] = ["ulong_long", 1]
+    variables["gvar_gstruct"] = ["gvar_gstruct_get", "gvar_gstruct_set"]
+    functions["gvar_gstruct_get"] = [[], "ref:gstruct"]
+    functions["gvar_gstruct_set"] = [["ref:gstruct"], "void"]
     bindings = objects / "bindings.json"
     bindings.write_text(json.dumps({
         "objects": [str(objects / f) for f in (
-            "BoolTest.o", "NumberTest.o", "EnumTest.o", "BitmaskTest.o", "LastErrorTest.o")],
+            "BoolTest.o", "NumberTest.o", "EnumTest.o", "BitmaskTest.o", "LastErrorTest.o", "UnionTest.o",
+            "GlobalVariable.o", "PointerTest.o")],
+        "identities": ["ret_ulong", "ret_u64"],
+        "records": records, "variables": variables,
         "license": str(fixture.parent / "LICENSE.SPECS"),
         "library": "/spec/ffi/fixtures/libtest.so", "functions": functions}))
     return str(bindings)
