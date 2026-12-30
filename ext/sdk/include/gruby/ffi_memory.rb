@@ -105,7 +105,14 @@ module FFI
         FFI.__memory(code, @order == NATIVE_ORDER ? bytes : bytes.reverse)
       end
       define_method("put_#{name}") do |offset, value|
-        raise TypeError unless Numeric === value
+        if code >= 8
+          raise TypeError if String === value || value.nil? || !value.respond_to?(:to_f)
+          value = value.to_f
+          raise TypeError unless Float === value
+        else
+          value = Integer.try_convert(value)
+          raise TypeError if value.nil?
+        end
         bytes = FFI.__memory(code, value)
         put_bytes(offset, @order == NATIVE_ORDER ? bytes : bytes.reverse)
       end

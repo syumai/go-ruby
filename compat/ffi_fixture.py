@@ -75,6 +75,29 @@ def build(root, config, log, timeout):
             for mode, kind in (("ptr", "ref:" + record), ("val", record)):
                 functions[f"{record}_{mode}_align_{suffix}"] = [[kind], scalar]
                 functions[f"{record}_{mode}_make_union_with_{suffix}"] = [[scalar], kind]
+    for suffix in "s8 s16 s32 s64 long f32 f64".split():
+        record = "align_" + suffix
+        records[record] = {"fields": ["char", types[suffix]]}
+        functions["struct_align_" + suffix] = [["ref:" + record], types[suffix]]
+    records["octet"] = ["uchar", 1]
+    records["array_record"] = {"fields": ["char"] + ["int"] * 5}
+    functions.update({
+        "struct_field_s8": [["ref:octet"], "char"],
+        "struct_align_nested_struct": [["ref:align_s32"], "int"],
+        "struct_make_container_struct": [["int"], "ref:align_s32"],
+        "struct_return_s8s32": [[], "align_s32"],
+        "struct_s8s32_set": [["char", "int"], "align_s32"],
+        "struct_s8s32_get_s8": [["align_s32"], "int_as_char"],
+        "struct_s8s32_get_s32": [["align_s32"], "int"],
+        "struct_s8s32_s32_ret_s32": [["align_s32", "int"], "int"],
+        "struct_s8s32_s64_ret_s64": [["align_s32", "long_long"], "long_long"],
+        "struct_s8s32_ret_s8s32": [["align_s32"], "align_s32"],
+        "struct_s32_ptr_s32_s8s32_ret_s32": [
+            ["int", "out:align_s32", "int", "align_s32"], "int"],
+        "struct_make_struct_with_array": [["int"] * 5, "ref:array_record"],
+        "struct_field_array": [["ref:array_record"], "interior"],
+        "bugged_struct_size": [[], "uint"],
+    })
     vector = "union_double_t"
     functions["union_double_coord"] = [["double"] * 4, vector]
     functions["union_double_add"] = [[vector, vector], vector]
@@ -113,6 +136,7 @@ def build(root, config, log, timeout):
             "BoolTest.o", "NumberTest.o", "EnumTest.o", "BitmaskTest.o", "LastErrorTest.o", "UnionTest.o",
             "GlobalVariable.o", "PointerTest.o", "StringTest.o", "FunctionTest.o",
             "PipeHelperPosix.o", "ClosureTest.o", "StructTest.o", "VariadicTest.o")],
+        "owned_string_records": ["struct_varargs_ret_struct_string"],
         "joined_notifications": {
             "testAsyncCallback": None,
             "testAsyncCallbackDelayedRegister": "testAsyncCallbackDelayedTrigger"},

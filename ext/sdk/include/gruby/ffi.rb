@@ -253,11 +253,17 @@ module FFI
           type == Type::STRING
         elsif signature == :length
           type == Type::SIZE_T
-        elsif signature == :echo
+        elsif signature == :int_as_char
+          type.name == :char
+        elsif signature == :echo || signature == :interior
           type.name == :pointer
         elsif ::Array === signature
           kind, width = signature
-          kind == :pointer ? type.name == :pointer : Type::Struct === type && type.size == width
+          if kind == :struct
+            Type::Struct === type && type.size == width
+          else
+            [:pointer, :buffer_in, :buffer_out, :buffer_inout].include?(type.name)
+          end
         else
           type.name == signature
         end
@@ -290,7 +296,7 @@ module FFI
         raise ArgumentError, "unexpected pointer identity" unless data == token
         return ptr
       end
-      invocation = nil
+      invocation = output_record = base = nil
       packed = +"".b
       @args.each_with_index do |kind, i|
         value = args[i]
@@ -320,8 +326,15 @@ module FFI
             value = value.to_ptr
           end
           value = value.to_ptr if Struct === value
-          raise TypeError unless AbstractMemory === value
-          packed << value.get_bytes(0, kind.last)
+          output_record = value if kind.first == :out
+          base = value if i.zero? && @result == :interior
+          if kind.first == :out && String === value
+            raise IndexError if value.bytesize < kind.last
+            packed << value.b.byteslice(0, kind.last)
+          else
+            raise TypeError unless AbstractMemory === value
+            packed << value.get_bytes(0, kind.last)
+          end
           next
         end
         if kind == :bytes || kind == :cstring
@@ -356,11 +369,20 @@ module FFI
         end
         packed << bytes
       end
-      data, LastError.error = if invocation
+      data, LastError.error, written = if invocation
         FFI.__callback_call(@op, packed, invocation)
       else
         FFI.__bound_call(@op, packed)
       end
+      if output_record
+        if String === output_record
+          output_record.replace((written + output_record.b.byteslice(written.bytesize..)).force_encoding(output_record.encoding))
+        else
+          output_record.write_bytes(written)
+        end
+      end
+      return base.slice(data) if @result == :interior
+      return data.unpack1("c") if @result == :int_as_char
       args.last.put_bytes(0, data) if @output > 0
       return if @result == :void
       return data if @result == :cstring

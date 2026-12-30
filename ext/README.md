@@ -377,7 +377,7 @@ objects in the ffi extension. The library name is a lookup key used by
 license file covering the objects for inclusion in the native notices.
 Object hashes are recorded alongside those notices.
 
-Each entry gives up to four argument types and the result type. Supported
+Each entry gives up to five argument types and the result type. Supported
 scalars are char, uchar, short, ushort, int, uint, long, ulong, long_long,
 ulong_long, bool, float, double and longdouble. The longdouble bridge
 uses decimal text so native padding stays private. Values wider than
@@ -413,7 +413,19 @@ The guest uses ffi's StructLayoutBuilder for Struct and Union offsets.
 For unions, choose the carrier type for the target ABI. Equal byte
 sizes alone do not guarantee the same register convention.
 
+For heterogeneous layouts use `"records": {"item": {"fields": ["char", "int"]}}`.
+Each record holds up to eight integer or floating-point fields, excluding
+bool and longdouble. The native build checks field offsets and size at
+compile time. Returned records have their padding cleared before copying
+to the guest. Select `int_as_char` for a function returning a native int
+that the guest declares as a signed byte.
+
 A `ref:vec` input points to a temporary copy. Changes are discarded.
+Use `out:vec` on one argument to copy its updated fields back to a
+writable guest buffer or string. The `interior` return type requires
+a `ref:` first argument. It accepts only addresses within that native
+copy and returns a slice of the original guest storage at the matching
+offset.
 A `ref:vec` result must point to readable, stable, pointer-free storage
 of the specified size. The guest receives a copy. To expose a native
 variable, declare two functions and add
@@ -493,6 +505,13 @@ explicit manifest shapes can have variadic tails.
   signed integers promoted to int, `CSI` for unsigned 32-bit slots,
   `lL` for long and unsigned long, `j` for int64_t and `fd` for double.
   Both sides validate the length and codes before invoking native code.
+
+* `"owned_string_records": ["copy_text"]` binds a function of type
+  `struct result copy_text(int length, ...)` with one trailing C string.
+  The returned record must contain a malloc-owned NUL-terminated
+  `char *` followed by an int. The input length must match the byte
+  count and both strings must fit in 4095 bytes plus the terminator.
+  The bridge copies the text and frees the original before invoking Ruby.
 
 For native resources with operations that may wait for each other, a
 manifest can bind a constructor, destructor and methods as a group.

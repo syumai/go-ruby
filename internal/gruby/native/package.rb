@@ -346,6 +346,7 @@ def ffi_bindings(lib, notices)
     "double" => ["double", "double"], "void" => ["void", "void"],
     "bytes" => ["const void *", "pointer"], "cstring" => ["const char *", "pointer"],
     "length" => ["size_t", "ulong"],
+    "interior" => ["void *", "pointer"], "int_as_char" => ["int", "sint32"],
     "buffer_out" => ["int64_t *", "pointer"], "echo" => ["void *", "pointer"]
   }
   declarations = []
@@ -353,20 +354,42 @@ def ffi_bindings(lib, notices)
   functions = {}
   # Homogeneous ABI layouts also describe the integer or floating-point
   # carriers used for unions. No host pointers are valid record members.
-  widths = {}
-  spec.fetch("records", {}).each_with_index do |(name, (base, count)), i|
-    abort "invalid FFI record" unless /\A[A-Za-z_]\w*\z/.match?(name) && !types.key?(name) &&
-      Integer === count && count.between?(1, 8)
-    width = {"uchar"=>1, "ushort"=>2, "uint"=>4, "ulong_long"=>8, "float"=>4, "double"=>8}.fetch(base)
-    ctype, abi = types.fetch(base)
+  widths, padding = {}, {}
+  sizes = {"char"=>1, "uchar"=>1, "short"=>2, "ushort"=>2, "int"=>4, "uint"=>4,
+           "long"=>8, "ulong"=>8, "long_long"=>8, "ulong_long"=>8, "float"=>4, "double"=>8}
+  spec.fetch("records", {}).each_with_index do |(name, layout), i|
+    abort "invalid FFI record" unless /\A[A-Za-z_]\w*\z/.match?(name) && !types.key?(name)
+    fields = if Hash === layout
+      layout.fetch("fields")
+    else
+      base, count = layout
+      abort "invalid record count" unless Integer === count && count.between?(1, 8)
+      Array.new(count, base)
+    end
+    abort "invalid fields" unless Array === fields && fields.size.between?(1, 8)
     kind = "gr_record_#{i}"
-    declarations << "typedef struct { #{ctype} data[#{count}]; } #{kind};"
-    declarations << "_Static_assert(sizeof(#{kind}) == #{width * count}, \"unexpected record width\");"
-    declarations << "static ffi_type *#{kind}_members[] = {#{("&ffi_type_#{abi}, " * count)}NULL};"
+    members = fields.each_with_index.map { |field, k| "#{types.fetch(field).first} f#{k};" }
+    declarations << "typedef struct { #{members.join(' ')} } #{kind};"
+    width, mask, alignment = 0, 0, 1
+    fields.each_with_index do |field, k|
+      size = sizes.fetch(field)
+      alignment = [alignment, size].max
+      width = (width + size - 1) & -size
+      declarations << %Q{_Static_assert(offsetof(#{kind}, f#{k}) == #{width}, "unexpected field offset");}
+      mask |= ((1 << size) - 1) << width
+      width += size
+    end
+    width = (width + alignment - 1) & -alignment
+    declarations << %Q{_Static_assert(sizeof(#{kind}) == #{width}, "unexpected record width");}
+    abi = fields.map { |t| "&ffi_type_#{types.fetch(t).last}" }
+    declarations << "static ffi_type *#{kind}_members[] = {#{abi.join(', ')}, NULL};"
     declarations << "static ffi_type ffi_type_#{kind} = {sizeof(#{kind}), _Alignof(#{kind}), FFI_TYPE_STRUCT, #{kind}_members};"
     types[name] = [kind, kind]
-    types["ref:#{name}"] = ["#{kind} *", "pointer"]
-    widths[name] = widths["ref:#{name}"] = count * width
+    types["ref:#{name}"] = types["out:#{name}"] = ["#{kind} *", "pointer"]
+    [name, "ref:#{name}", "out:#{name}"].each do |t|
+      widths[t] = width
+      padding[t] = ((1 << width) - 1) ^ mask
+    end
   end
   # Static, typed thunks avoid executable guest memory and ffi_closure_alloc.
   # A bound function may borrow distinct callbacks for the current call.
@@ -416,6 +439,7 @@ def ffi_bindings(lib, notices)
   end
   descriptor = lambda do |t|
     next callbacks[t][1] if callbacks.key?(t)
+    next [:out, widths.fetch(t)] if t.start_with?("out:")
     widths.key?(t) ? [t.start_with?("ref:") ? :pointer : :struct, widths.fetch(t)] : t.to_sym
   end
   variadic_callbacks = spec.fetch("variadic_callbacks", {})
@@ -426,7 +450,10 @@ def ffi_bindings(lib, notices)
   spec.fetch("functions").each do |name, signature|
     args, ret, bytes = signature
     abort "invalid FFI symbol" unless /\A[A-Za-z_]\w*\z/.match?(name)
-    abort "invalid FFI arguments" unless args.is_a?(Array) && args.length <= 4 && !args.include?("void")
+    abort "invalid FFI arguments" unless args.is_a?(Array) && args.length <= 5 && !args.include?("void")
+    outputs = args.each_index.select { |i| args[i].start_with?("out:") }
+    abort "invalid record signature" if outputs.size > 1 || ret.start_with?("out:") ||
+      args.intersect?(%w[interior int_as_char]) || (ret == "interior" && !args.first&.start_with?("ref:"))
     slots = args.each_index.select { |i| callbacks.key?(args[i]) }
     fixed = variadic_callbacks.fetch(name, 0)
     abort "invalid variadic callback tail" unless fixed == 0 ||
@@ -452,13 +479,17 @@ def ffi_bindings(lib, notices)
     params = args.map { |a| "&ffi_type_#{types.fetch(a).last}" }
     params << "NULL" if params.empty?
     functions[name] = [entries.size, args.map(&descriptor), descriptor.call(ret), bytes]
-    refs = [ret, *args].map { |t| t.start_with?("ref:") ? widths.fetch(t) : 0 }
+    refs = [ret, *args].map { |t| t.start_with?("ref:", "out:") ? widths.fetch(t) : 0 }
     bools = args.each_index.sum { |i| args[i] == "bool" ? 1 << i : 0 }
     strings = args.each_index.sum { |i| args[i] == "cstring" ? 1 << i : 0 }
     buffers = args.each_index.sum { |i| args[i] == "bytes" ? 1 << i : 0 }
     flags = [strings, buffers, args.last == "length" ? 1 : 0, ret == "cstring" ? 1 : 0]
     flags << [ret, *args].each_with_index.sum { |t, i| t == "longdouble" ? 1 << i : 0 }
     flags << fixed
+    flags << (outputs.empty? ? 0 : outputs.first + 1)
+    flags << (ret == "interior" ? 1 : 0)
+    flags << "#{padding.fetch(ret, 0)}ULL"
+    flags << "#{outputs.empty? ? 0 : padding.fetch(args[outputs.first])}ULL"
     functions[name][6] = [:tail, fixed] if fixed > 0
     unless slots.empty?
       thunk, _, field = callbacks.fetch(args[slots.first])
@@ -527,6 +558,9 @@ def ffi_bindings(lib, notices)
         abort "invalid blocking handle method"
       end
     end
+  end
+  spec.fetch("owned_string_records", []).each do |name|
+    extra.call(name, [:int], :struct, 10, 0, "gr_ffi_owned_string @(int, ...)")
   end
   spec.fetch("joined_notifications", {}).each do |name, trigger|
     group = extras.size

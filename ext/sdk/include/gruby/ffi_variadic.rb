@@ -35,7 +35,7 @@ module FFI
       @type_map, @enums = options.values_at(:type_map, :enums)
       @fixed = args[0...-1]
       @kind, @detail = binding[6]
-      raise ArgumentError unless [:tail, 1, 2, 6].include?(@kind)
+      raise ArgumentError unless [:tail, 1, 2, 6, 10].include?(@kind)
       expected = @kind == :tail ? binding[1].take(@detail) : binding[1]
       raise ArgumentError unless @fixed.map(&:name) == expected && result.name == binding[2]
     end
@@ -51,6 +51,18 @@ module FFI
     def invoke(types, values)
       if @kind == :tail
         return Function.new(@return_type, types, @binding, @options).call(*values)
+      end
+      if @kind == 10
+        length, text = values
+        raise ArgumentError unless types == [Type::INT, Type::STRING] && String === text &&
+          length == text.bytesize && length < 4096 && !text.include?("\0")
+        record = @return_type.struct_class.new
+        first, second = record.layout.fields
+        raise TypeError unless first.type == Type::STRING && second.type == Type::INT &&
+          record.layout.fields.size == 2 && first.offset.zero? && second.offset == Type::POINTER.size
+        data, size = FFI.__extra_call(@binding[0], [length].pack("l") + text.b)
+        record[first.name], record[second.name] = data, size
+        return record
       end
       tail = types.drop(@fixed.size)
       raise ArgumentError if tail.size > 32

@@ -25,11 +25,12 @@ static long double gr_ffi_ld_decode(const char *text, size_t size) {
 typedef struct {
   void *function;
   unsigned count, output, bools;
-  ffi_type *result, *args[4];
-  unsigned refs[5]; // width of a copied result followed by up to four inputs
+  ffi_type *result, *args[5];
+  unsigned refs[6]; // width of a copied result followed by up to five inputs
   unsigned strings, buffers, has_length, string_result;
   unsigned extended;
-  unsigned fixed;
+  unsigned fixed, output_index, interior;
+  uint64_t result_padding, output_padding;
   void *callback;
   unsigned callback_index, callback_field;
   void *second_callback;
@@ -42,7 +43,13 @@ typedef struct {
   unsigned kind, group;
   const char *codes;
 } gr_ffi_extra;
+typedef struct { char *bytes; int len; } gr_ffi_owned_string;
 #include "ffi_bindings.h"
+
+static void gr_ffi_clear_padding(void *data, uint64_t padding) {
+  for (unsigned i = 0; padding; ++i, padding >>= 1)
+    if (padding & 1) ((unsigned char *)data)[i] = 0;
+}
 int gr_ffi_invoke(unsigned, unsigned, ffi_type **, ffi_type *, void *, void **, void *);
 
 static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
@@ -54,11 +61,11 @@ static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
   if (!binding.function || !!binding.callback != !!receiver)
     rb_raise(rb_eArgError, "wrong FFI invocation method");
   union cell { long double extended; ffi_arg word; uint64_t bits; double real; void *ptr; uint64_t record[8]; };
-  union cell args[4] = {0}, result = {0};
-  void *values[4], *table[8] = {0};
-  uint64_t records[4][8] = {0};
+  union cell args[5] = {0}, result = {0};
+  void *values[5], *table[8] = {0};
+  uint64_t records[5][8] = {0};
   int64_t out[512] = {0};
-  char strings[4][4096];
+  char strings[5][4096];
   size_t limit = SIZE_MAX;
   size_t offset = 0, length = RSTRING_LEN(data);
   for (unsigned i = 0; i < binding.count; ++i) {
@@ -145,9 +152,15 @@ static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
     memcpy(out, result.ptr, n);
     binding.output = n;
   }
+  // Padding may contain indeterminate bytes on native return.
+  gr_ffi_clear_padding(binding.refs[0] ? (void *)out : (void *)&result, binding.result_padding);
   VALUE reply = rb_ary_new();
   VALUE bytes = Qnil;
-  if (binding.extended & 1) {
+  if (binding.interior) {
+    uintptr_t displacement = (uintptr_t)result.ptr - (uintptr_t)records[0];
+    if (displacement >= binding.refs[1]) gr_ffi_error();
+    bytes = INT2NUM(displacement);
+  } else if (binding.extended & 1) {
     bytes = gr_ffi_ld_encode(result.extended);
   } else if (binding.string_result) {
     if (result.ptr) bytes = rb_str_new((char *)out, binding.output);
@@ -163,6 +176,11 @@ static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
     bytes = rb_str_new((char *)&result, binding.result->size);
   rb_ary_push(reply, bytes);
   rb_ary_push(reply, INT2NUM(error));
+  if (binding.output_index) {
+    unsigned k = binding.output_index;
+    gr_ffi_clear_padding(records[k-1], binding.output_padding);
+    rb_ary_push(reply, rb_str_new((char *)records[k-1], binding.refs[k]));
+  }
   return reply;
 }
 

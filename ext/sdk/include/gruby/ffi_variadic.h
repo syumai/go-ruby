@@ -109,6 +109,32 @@ static void *gr_ffi_run_job(void *data) {
   return NULL;
 }
 
+// A variadic string argument followed by an owned {char *, int} result.
+// Copy and free it before any Ruby allocation that could unwind this frame.
+static VALUE gr_ffi_string_record(gr_ffi_extra fn, const char *p, size_t n) {
+  if (n < 4 || n > 4099 || memchr(p + 4, 0, n - 4)) gr_ffi_error();
+  int32_t len;
+  memcpy(&len, p, 4);
+  if (len < 0 || (size_t)len != n - 4) gr_ffi_error();
+  char input[4096] = {0}, output[4096], *str = input;
+  memcpy(input, p + 4, len);
+  ffi_type *args[] = {&ffi_type_sint32, &ffi_type_pointer};
+  ffi_type *fields[] = {&ffi_type_pointer, &ffi_type_sint32, NULL};
+  ffi_type type = {0, 0, FFI_TYPE_STRUCT, fields};
+  void *values[] = {&len, &str};
+  gr_ffi_owned_string result = {0};
+  if (!gr_ffi_invoke(1, 2, args, &type, fn.function, values, &result)) gr_ffi_error();
+  if (!result.bytes) gr_ffi_error();
+  size_t count = strnlen(result.bytes, sizeof(output));
+  memcpy(output, result.bytes, count);
+  free(result.bytes);
+  if (count == sizeof(output)) gr_ffi_error();
+  VALUE reply = rb_ary_new();
+  rb_ary_push(reply, rb_str_new(output, count));
+  rb_ary_push(reply, INT2NUM(result.len));
+  return reply;
+}
+
 static VALUE g_ffi_extra(VALUE self, VALUE id, VALUE data) {
   Check_Type(data, T_STRING);
   if (!RB_INTEGER_TYPE_P(id) || !NUM2ULL(id) ||
@@ -116,6 +142,7 @@ static VALUE g_ffi_extra(VALUE self, VALUE id, VALUE data) {
   gr_ffi_extra fn = gr_ffi_extras[NUM2ULL(id)];
   const char *p = RSTRING_PTR(data);
   size_t n = RSTRING_LEN(data);
+  if (fn.kind == 10) return gr_ffi_string_record(fn, p, n);
   if (fn.kind >= 7) return gr_ffi_joined(fn, p, n);
   if (fn.kind <= 2) return gr_ffi_format(fn, p, n);
   gr_ffi_pool *pool = gruby_vm_data(sizeof(gr_ffi_pool), gr_ffi_cleanup);

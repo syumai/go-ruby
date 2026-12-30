@@ -54,6 +54,14 @@ int probe_combine(int x, ...) {
   return a(x) - b(x);
 }
 #include <string.h>
+typedef struct { int8_t kind; int32_t value; } ProbeItem;
+int probe_store(ProbeItem *out, ProbeItem in) {
+  memset(out, 0xff, sizeof(*out));
+  out->kind = in.kind;
+  out->value = in.value;
+  return in.value;
+}
+void *probe_member(ProbeItem *item) { return item->kind ? &item->value : NULL; }
 int32_t probe_twice(int32_t x, int32_t (*fn)(int32_t)) {
   return fn(fn(x));
 }
@@ -78,7 +86,8 @@ set -- -fPIC -O2
 if [ "$(uname)" = Darwin ]; then set -- "$@" -flto; fi
 "${CC:-cc}" "$@" -c "$tmp/probe.c" -o "$tmp/probe.o"
 cat >"$tmp/bindings.json" <<JSON
-{"library":"probe","objects":["$tmp/probe.o"],"license":"$PWD/LICENSE","records":{"vec":["double",2]},
+{"library":"probe","objects":["$tmp/probe.o"],"license":"$PWD/LICENSE","records":{
+  "vec":["double",2],"item":{"fields":["char","int"]}},
   "callbacks":{"unary":[["int"],"int"],"second":[["int"],"int"]},
   "format_outputs":{"probe_pack":[["buffer_out","string"],"void","id"]},
   "joined_notifications":{"probe_post":null,"probe_register":"probe_trigger"},
@@ -88,7 +97,8 @@ cat >"$tmp/bindings.json" <<JSON
   "probe_swap":[["vec"],"vec"], "probe_sum":[["ref:vec"],"double"],
   "probe_equal":[["bytes","cstring","length"],"int"],
   "probe_twice":[["int","unary"],"int"],
-  "probe_combine":[["int","unary","second"],"int"]}}
+  "probe_combine":[["int","unary","second"],"int"],
+  "probe_store":[["out:item","item"],"int"], "probe_member":[["ref:item"],"interior"]}}
 JSON
 GRUBY_FFI_BINDINGS="$tmp/bindings.json" "$gruby" ext build -o "$tmp/probe.grubyext" ffi@1.17.4
 mkdir "$tmp/app"
@@ -100,6 +110,11 @@ module Probe
   class Vector < FFI::Struct
     layout :x, :double, :y, :double
   end
+  class Item < FFI::Struct
+    layout :kind, :char, :value, :int
+  end
+  attach_function :probe_store, [:pointer, Item.by_value], :int
+  attach_function :probe_member, [:pointer], :pointer
   attach_function :probe_pack, [:buffer_out, :string, :varargs], :void
   callback :unary, [:int], :int
   attach_function :probe_combine, [:int, :varargs], :int
@@ -115,6 +130,17 @@ module Probe
   attach_function :probe_flip, [:bool], :bool
   attach_function :probe_pair, [:int, :buffer_out], :void
 end
+item, copy = Probe::Item.new, Probe::Item.new
+begin
+  Probe.probe_member(item)
+  raise "unrelated address accepted"
+rescue ArgumentError
+end
+item[:kind], item[:value] = 1, 73
+raise unless Probe.probe_store(copy, item) == 73 && copy[:value] == 73
+raise unless copy.to_ptr.get_bytes(1, 3) == "\0" * 3
+Probe.probe_member(copy).write_int(41)
+raise unless copy[:value] == 41 && item[:value] == 73
 begin
   Probe.probe_trigger(0)
   raise "unregistered handler"

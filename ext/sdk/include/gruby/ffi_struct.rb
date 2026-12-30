@@ -40,7 +40,10 @@ module FFI
     attr_reader :size, :alignment, :members, :fields
     def initialize(fields, size, alignment)
       @size, @alignment = size, alignment
-      @fields = fields.dup.freeze
+      if fields[0...-1].any? { |f| Type::Array === f.type && f.type.length.zero? }
+        raise TypeError, "a flexible array must be the final field"
+      end
+      @fields = fields.map(&:freeze).freeze
       @by_name = fields.to_h { |field| [field.name, field] }.freeze
       @members = @by_name.keys.freeze
     end
@@ -91,16 +94,24 @@ module FFI
     end
     class Array < Field
       def get(ptr)
-        FFI::Struct::InlineArray.new(ptr.slice(offset, size), type)
+        length = type.length.zero? ? ptr.size - offset : size
+        FFI::Struct::InlineArray.new(ptr.slice(offset, length), type)
       end
       def put(ptr, value)
+        raise NotImplementedError, "cannot set array field" unless type.component_type == Type::CHAR
         get(ptr).replace(value)
       end
     end
   end
 
   class Struct
-    attr_reader :pointer, :layout
+    class << self
+      alias alloc_in new
+      alias alloc_out new
+      alias alloc_inout new
+    end
+    def layout = @layout ||= self.class.layout
+    def pointer = @pointer ||= MemoryPointer.new(layout.size)
     def initialize(pointer = nil, *spec)
       @layout = self.class.layout(*spec)
       raise "Invalid Struct layout" unless StructLayout === @layout
@@ -133,6 +144,7 @@ module FFI
       alias length size
       def initialize(ptr, type)
         @to_ptr, @size, @type = ptr, type.length, type.component_type
+        @size = ptr.size / @type.size if @size.zero? && @type.size.positive?
       end
       def field(index)
         raise IndexError unless (0...size).cover?(index)
@@ -167,3 +179,12 @@ require "ffi/struct"
 require "ffi/union"
 require "ffi/autopointer"
 require "ffi/managedstruct"
+
+# The upstream builder marks unions after constructing the layout.
+# Publish the immutable layout only after that final step.
+module FFI
+  module FreezeStructLayout
+    def build = super.freeze
+  end
+  StructLayoutBuilder.prepend(FreezeStructLayout)
+end
