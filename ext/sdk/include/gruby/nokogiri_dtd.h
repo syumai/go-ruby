@@ -98,8 +98,13 @@ static VALUE g_dtd_snapshot(g_xpath_state *s, xmlDtdPtr d) {
   xmlBufferEmpty(s->buffer);
   if (xmlNodeDump(s->buffer, s->doc, (xmlNodePtr)d, 0, 0) < 0)
     rb_raise(g_syntax, "cannot serialize DTD");
-  VALUE result = rb_ary_new_from_args(6, g_dtd_text(d->name),
-      g_dtd_text(d->ExternalID), g_dtd_text(d->SystemID), rows, notes,
+  // The DTD is absent from XPath /node(). Preserve the positions of
+  // preceding processing instructions and comments when merging it back.
+  int position = 0;
+  for (xmlNodePtr prev = d->prev; prev; prev = prev->prev)
+    if (prev->type == XML_PI_NODE || prev->type == XML_COMMENT_NODE) ++position;
+  VALUE result = rb_ary_new_from_args(7, g_dtd_text(d->name),
+      g_dtd_text(d->ExternalID), g_dtd_text(d->SystemID), rows, notes, INT2NUM(position),
       g_dtd_text(xmlBufferContent(s->buffer)));
   g_xpath_clear(s);
   return result;

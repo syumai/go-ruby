@@ -1,4 +1,4 @@
-#if defined(GR_NOKO_PI) || defined(GR_NOKO_SCHEMA) || defined(GR_NOKO_DECL) || defined(GR_NOKO_SAX) || defined(GR_NOKO_INIT) || defined(GR_NOKO_DOC) || defined(GR_NOKO_XPATH) || \
+#if defined(GR_NOKO_NODE) || defined(GR_NOKO_PI) || defined(GR_NOKO_SCHEMA) || defined(GR_NOKO_DECL) || defined(GR_NOKO_SAX) || defined(GR_NOKO_INIT) || defined(GR_NOKO_DOC) || defined(GR_NOKO_XPATH) || \
     defined(GR_NOKO_ELEMENT) || defined(GR_NOKO_ENCODING) || defined(GR_NOKO_STREAM) || defined(GR_NOKO_ENTITY)
 #include "mri.h"
 #include <nokogiri.h>
@@ -275,6 +275,24 @@ VALUE gr_xml_convert(xmlXPathObjectPtr o, xmlXPathContextPtr ctx) {
 #include "nokogiri_schema_api.h"
 #endif
 
+#ifdef GR_NOKO_NODE
+// Both arguments to compare belong to the same live XPath snapshot.
+#undef Noko_Node_Get_Struct
+#define Noko_Node_Get_Struct(obj, type, ptr) ((ptr) = (type *)(obj))
+#undef INT2NUM
+#define INT2NUM gr_xml_signed
+VALUE gr_xml_signed(int);
+static VALUE compare(VALUE, VALUE);
+static VALUE encode_special_chars(VALUE, VALUE);
+VALUE gr_node_compare(xmlNodePtr node, xmlNodePtr other) {
+  return compare((VALUE)node, (VALUE)other);
+}
+VALUE gr_node_encode(VALUE string) {
+  // xmlEncodeSpecialChars accepts a null document for detached nodes.
+  xmlNode node = {0};
+  return encode_special_chars((VALUE)&node, string);
+}
+#endif
 #ifdef GR_NOKO_PI
 void gr_register_pi(VALUE (*)(int, VALUE *, VALUE));
 #undef rb_define_singleton_method

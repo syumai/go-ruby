@@ -194,6 +194,7 @@ def compile(root, name, ext)
         file.puts "xml_sax_parser.o html4_sax_parser.o: override CPPFLAGS += -DGR_NOKO_SAX"
         file.puts "html4_sax_parser.o: override CPPFLAGS += -DGR_NOKO_HTML_SAX"
         file.puts %Q{xml_element_decl.o xml_attribute_decl.o xml_entity_decl.o: override CPPFLAGS += -DGR_NOKO_DECL -include "#{SDK}/include/gruby/nokogiri_api.h"}
+        file.puts %Q{xml_node.o: override CPPFLAGS += -DGR_NOKO_NODE -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts %Q{xml_processing_instruction.o: override CPPFLAGS += -DGR_NOKO_PI -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts %Q{xml_schema.o: override CPPFLAGS += -DGR_NOKO_SCHEMA=0 -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts %Q{xml_relax_ng.o: override CPPFLAGS += -DGR_NOKO_SCHEMA=1 -include "#{SDK}/include/gruby/nokogiri_api.h"}

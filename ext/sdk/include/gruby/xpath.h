@@ -227,7 +227,8 @@ static xmlDocPtr g_reparse(const char *bytes, int n, int html) {
   return g_parse_memory(bytes, n, html, 0);
 }
 
-static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {
+extern word gr_node_compare(xmlNodePtr, xmlNodePtr);
+static VALUE g_xpath_query(VALUE html, VALUE input, VALUE path, int compare) {
   Check_Type(input, T_STRING);
   VALUE context = Qnil, namespaces = Qnil, variables = Qnil;
   if (RB_TYPE_P(path, T_ARRAY)) {
@@ -278,6 +279,15 @@ static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {
   if (!s->result)
     rb_raise(g_syntax, "%s",
              g_diagnostic[0] ? g_diagnostic : "invalid XPath expression");
+  if (compare) {
+    if (s->result->type != XPATH_NODESET ||
+        xmlXPathNodeSetGetLength(s->result->nodesetval) != 1 ||
+        s->result->nodesetval->nodeTab[0]->type == XML_NAMESPACE_DECL)
+      rb_raise(g_syntax, "invalid comparison node");
+    VALUE order = (VALUE)gr_node_compare(s->ctx->node, s->result->nodesetval->nodeTab[0]);
+    g_xpath_clear(s);
+    return order;
+  }
   s->xpath_input = input;
   VALUE result = (VALUE)gr_xml_convert(s->result, s->ctx);
   // Upstream takes ownership of stringval only on successful conversion.
@@ -285,6 +295,13 @@ static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {
     s->result->stringval = NULL;
   g_xpath_clear(s);
   return result;
+}
+
+static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {
+  return g_xpath_query(html, input, path, 0);
+}
+static VALUE g_compare_nodes(VALUE owner, VALUE html, VALUE input, VALUE path) {
+  return g_xpath_query(html, input, path, 1);
 }
 
 // Canonicalize a memory snapshot. The optional XPath selects visible nodes

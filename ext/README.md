@@ -189,8 +189,12 @@ and namespace bindings are scoped to one query. XML searches default to
 the root namespace declarations. Passing an explicit hash replaces those
 bindings. XPath document results reuse the guest document and namespace
 results copy the prefix and URI before libxml2 frees the result.
-Node objects keep their
-line numbers, attributes and namespace data in Ruby. The gem supplies the
+Node objects keep their line numbers, attributes and namespace data in Ruby.
+The SDK resolves both paths in one snapshot for the upstream `xml_node.c`
+comparison. The same source provides `encode_special_chars` on attached
+and detached nodes. `Nokogiri::Slop` uses the gem's Ruby decorator.
+Document children include explicit DTDs in their parsed position relative
+to preceding comments and processing instructions. The gem supplies the
 Ruby Document, Node, NodeSet and fragment APIs. The SDK implements a subset
 of editing operations on these snapshots and uses libxml2 for element and
 attribute serialization. When moving siblings between documents, the

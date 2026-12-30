@@ -403,7 +403,8 @@ module Nokogiri::XML
   class DTD
     attr_reader :external_id, :system_id, :attributes, :notations, :entities, :elements
 
-    def initialize(document, name, external_id, system_id, rows, notes, markup, source = nil, root = nil)
+    def initialize(document, name, external_id, system_id, rows, notes, position, markup, source = nil, root = nil)
+      @subset_position = position
       @source, @original_markup = source, root
       @document, @parent, @name, @markup = document, document, name, markup
       @node_type, @format, @attrs = DTD_NODE, "xml", {}
@@ -593,6 +594,7 @@ end
 require_relative "nokogiri/xml/reader"
 require_relative "nokogiri/xslt"
 require_relative "nokogiri/xml/builder"
+require_relative "nokogiri/decorators/slop"
 require_relative "nokogiri/html4/builder"
 require_relative "nokogiri/xml/sax"
 require_relative "nokogiri/html4/sax/parser_context"
@@ -610,6 +612,7 @@ module Nokogiri
     parser.parse(input, url, encoding, options).tap { |doc| yield doc if block_given? }
   end
 
+  def self.Slop(...) = Nokogiri(...).slop!
   def self.HTML4(...) = HTML4::Document.parse(...)
   def HTML4.fragment(...) = HTML4::DocumentFragment.parse(...)
   def XML.fragment(...) = XML::DocumentFragment.parse(...)
@@ -654,6 +657,18 @@ module Nokogiri::XML
     def node_type = @node_type || ELEMENT_NODE
     def blank? = (text? || cdata?) && @text.match?(/\A[ \t\r\n]*\z/)
     def pointer_id = object_id
+    def encode_special_chars(string) = Nokogiri::Native.encode_special_chars(string)
+    def compare(other)
+      raise TypeError unless Nokogiri::XML::Node === other
+      return 0 if equal?(other)
+      tree = @tree || document
+      return -2 unless tree.equal?(other.instance_variable_get(:@tree) || other.document)
+      left = @context || path
+      right = other.instance_variable_get(:@context) || other.path
+      return -2 unless left && right
+      document.evaluate_xpath(right, left, {}, {}, tree, compare: true)
+    end
+    private :compare
     def next_element = adjacent_element(1)
     def previous_element = adjacent_element(-1)
     def adjacent_element(step)
@@ -731,14 +746,17 @@ module Nokogiri::XML
     def refresh_markup
       if document? || fragment?
         @root_namespaces = nil
-        @markup = children.map(&:to_xml).join
+        # The document serializer writes the DTD separately. Including it
+        # in the query snapshot as well duplicates it after a DOM edit.
+        content_nodes = children.reject { |child| DTD === child }
+        @markup = content_nodes.map(&:to_xml).join
         @nodes = {}
       elsif element?
         tag = @namespace&.prefix ? "#{@namespace.prefix}:#{name}" : name
         declarations = namespace_definitions.to_h { |n| [n.prefix ? "xmlns:#{n.prefix}" : "xmlns", n.href] }
         @markup = Nokogiri::Native.element_xml(tag, declarations.merge(@attrs).to_a, children.map(&:to_xml).join)
       end
-      @text = children.map(&:text).join
+      @text = (content_nodes || children).map(&:text).join
       parent&.refresh_markup if respond_to?(:parent)
     end
 
@@ -1038,6 +1056,12 @@ module Nokogiri
     def children
       return @children if @children
       @children = xpath("/node()")
+      # XPath has no DTD axis. Only expose an explicit declaration here,
+      # since the HTML parser can synthesize a default subset.
+      if (@emit_subset || @subset_source&.match?(/<!DOCTYPE\s/i)) && (subset = internal_subset)
+        position = subset.instance_variable_get(:@subset_position)
+        @children.insert([position, @children.size].min, subset)
+      end
       @children.each { |child| child.instance_variable_set(:@parent, self) }
     end
     def path = "/"
@@ -1109,7 +1133,7 @@ module Nokogiri
     end
     private :canonical_paths
 
-    def evaluate_xpath(expression, context, namespaces, variables, tree)
+    def evaluate_xpath(expression, context, namespaces, variables, tree, compare: false)
       source = tree.instance_variable_get(:@markup)
       if tree.fragment?
         source = @format == "html" ? "<html><body><div>#{source}</div></body></html>" : "<root>#{source}</root>"
@@ -1120,6 +1144,7 @@ module Nokogiri
       params = variables.map { |k, v| [k.to_s, v.to_s] }
       query = [expression, context == "/" ? nil : context, bindings, params]
       begin
+        return Native.compare_nodes(@format == "html", source, query) if compare
         result = Native.xpath(@format == "html", source, query)
       rescue XML::SyntaxError => e
         raise XML::XPath::SyntaxError, e.message

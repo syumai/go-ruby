@@ -1,12 +1,25 @@
 require "nokogiri"
 raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
-[Nokogiri::Native.method(:schema_check), Nokogiri::Native.method(:pi_markup), Nokogiri::Native.method(:subset), Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
+[Nokogiri::Native.method(:compare_nodes), Nokogiri::Native.method(:encode_special_chars), Nokogiri::Native.method(:schema_check), Nokogiri::Native.method(:pi_markup), Nokogiri::Native.method(:subset), Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 raise unless Nokogiri::HTML4::ElementDescription["br"].empty?
 raise if Nokogiri::HTML4::ElementDescription["not-an-element"]
 raise unless Nokogiri.HTML4("<p>hi</p>").at_xpath("//p").text == "hi"
+prologue = Nokogiri.XML("<?app ready?><!DOCTYPE doc><doc/>")
+raise unless prologue.children.map(&:name) == %w[app doc doc]
+raise unless prologue.children[1].equal?(prologue.internal_subset)
+typed = Nokogiri.HTML4("<!DOCTYPE html><p>Hello</p>")
+typed.title = "changed"
+raise unless typed.children.first.equal?(typed.internal_subset)
+raise unless typed.to_html.scan(/<!DOCTYPE/i).size == 1
+ordered = Nokogiri.XML("<doc><a/><a/></doc>")
+first, last = ordered.xpath("//a").to_a
+raise unless (first <=> last) == -1 && (last <=> first) == 1 && (first <=> first) == 0
+raise unless (first <=> Nokogiri.XML("<doc/>").root).nil?
+raise unless first.encode_special_chars("豆<&") == "豆&lt;&amp;"
+raise unless Nokogiri::Slop("<catalog><item>one</item></catalog>").catalog.item.text == "one"
 entities = Nokogiri::HTML4::NamedCharacters
 raise unless entities["nbsp"] == 160 && entities.get("amp").name == "amp" && !entities["unknown"]
 doc = Nokogiri::XML("<doc><item>豆 &amp; tea</item></doc>")

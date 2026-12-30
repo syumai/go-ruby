@@ -218,6 +218,12 @@ static word (*entity)(word, word);
 void gr_xml_reader(int html, reader fn) { read_doc[html] = fn; }
 void gr_xml_entity(word (*fn)(word, word)) { entity = fn; }
 word gr_xml_text(const char *p) { return (word)rb_utf8_str_new_cstr(p); }
+word gr_xml_signed(int n) { return (word)INT2NUM(n); }
+extern word gr_node_encode(word);
+static VALUE g_node_encode(VALUE mod, VALUE text) {
+  Check_Type(text, T_STRING);
+  return (VALUE)gr_node_encode((word)rb_str_new(RSTRING_PTR(text), RSTRING_LEN(text)));
+}
 word gr_xml_num(unsigned n) { return (word)UINT2NUM(n); }
 word gr_xml_double(double d) { return (word)rb_float_new(d); }
 word gr_xml_bool(int b) { return (word)(b ? Qtrue : Qfalse); }
@@ -608,6 +614,8 @@ void Init_gruby_nokogiri(void) {
                              g_attribute_xml, 4);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "element_xml",
                              g_element_xml, 3);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "encode_special_chars", g_node_encode, 1);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "compare_nodes", g_compare_nodes, 3);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "xpath",
                              g_xpath, 3);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "reader_rows",
