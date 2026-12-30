@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,8 +53,8 @@ func NewTemplate(ctx context.Context, cfg Config) (*Template, error) {
 // NewRackTemplate preloads a checked Rack distribution. The application
 // and its configuration still run separately in each restored session.
 func NewRackTemplate(ctx context.Context, cfg Config) (*Template, error) {
-	if cfg.FS == nil || !slices.Contains(cfg.LoadPaths, internal.RackLib) {
-		return nil, errors.New("Rack preload requires " + internal.RackLib)
+	if err := internal.CheckRackPaths(cfg.FS, cfg.LoadPaths); err != nil {
+		return nil, err
 	}
 	for _, pair := range cfg.Env {
 		if strings.HasPrefix(pair, "RUBY") || strings.HasPrefix(pair, "GEM_") || strings.HasPrefix(pair, "BUNDLE_") {

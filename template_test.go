@@ -151,6 +151,11 @@ func TestRackPreloadBoundaries(t *testing.T) {
 		}
 	}
 	check(cfg, "unverified")
+	files["lib/rack/builder.rb"] = &fstest.MapFile{Data: []byte("raise 'must not execute'")}
+	cfg.LoadPaths = []string{"/lib", "/" + path}
+	check(cfg, "shadows")
+	cfg.LoadPaths = []string{"/" + path, "/lib"}
+	check(cfg, "unverified")
 	files[".gruby-bundle.rb"] = &fstest.MapFile{}
 	check(cfg, "Bundler setup")
 	cfg.Env = []string{"RUBYGEMS_GEMDEPS=/Gemfile"}

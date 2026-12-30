@@ -290,7 +290,9 @@ PRNG and runs config.ru. File descriptors, application connections and
 exit hooks created by config.ru belong to that worker.
 
 This mode requires `/vendor/rack-3.2.9/lib` in the guest load path.
-It rejects mismatched Rack sources, Bundler setup, RUBY*, GEM_* and
+If an earlier load path such as `/lib` overrides one of the five
+preloaded files, use `-snapshot 1` to preserve the application override.
+Mode 2 rejects that collision, mismatched Rack sources, Bundler setup, RUBY*, GEM_* and
 BUNDLE_* environment overrides and custom stdin. The boot VM has no
 extension modules, data mounts or database grants. Each session opens
 its own extensions and receives any configured grants and data mount.

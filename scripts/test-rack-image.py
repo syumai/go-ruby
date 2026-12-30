@@ -70,3 +70,41 @@ run ->(env) {
     subprocess.run([gruby, "rack", "build", "-snapshot", "2", "-o", server, entry], check=True)
     for mode in [1, 2]:
         exercise(server, mode)
+
+    # Project code wins over a vendored gem in ordinary modes. Preloading
+    # cannot silently replace an application override with a different file.
+    lib = base / "lib"
+    lib.mkdir()
+    (lib / "rack.rb").write_text("""
+require "/vendor/rack-3.2.9/lib/rack.rb"
+PROJECT_RACK = true
+""")
+    (base / "main.rb").write_text("require 'rack'; abort unless PROJECT_RACK && Rack.release == '3.2.9'")
+    entry.write_text("raise unless PROJECT_RACK\nrun ->(_) { [200, {}, ['project']] }")
+    for args in [["run", "main.rb"], ["test", "main.rb"], ["build", "-o", "cli", "main.rb"]]:
+        subprocess.run([gruby, *args], cwd=base, check=True)
+    subprocess.run([base / "cli"], check=True)
+    shadow = base / "shadow"
+    subprocess.run([gruby, "rack", "build", "-o", shadow, entry], check=True)
+    for command in [[gruby, "rack", "run"], [shadow]]:
+        for mode in [1, 2]:
+            args = [*command, "-addr", "127.0.0.1:0", "-snapshot", str(mode)]
+            if len(command) > 1:
+                args.append(entry)
+            if mode == 2:
+                result = subprocess.run(args, cwd=base, capture_output=True, timeout=30)
+                if not result.returncode or b"shadows" not in result.stderr:
+                    raise RuntimeError(result)
+                continue
+            with subprocess.Popen(args, cwd=base, stdout=subprocess.PIPE, text=True) as proc:
+                try:
+                    if not select.select([proc.stdout], [], [], 30)[0]:
+                        raise TimeoutError("Rack project startup")
+                    addr = proc.stdout.readline().strip()
+                    with urllib.request.urlopen("http://" + addr + "/", timeout=30) as response:
+                        if response.read() != b"project":
+                            raise RuntimeError("project load path lost")
+                finally:
+                    proc.terminate()
+                    proc.wait(timeout=10)
+    print("ok project load paths")
