@@ -2,6 +2,11 @@ require_relative "../../../openssl"
 # Replace the compatibility module before registering native class methods.
 OpenSSL.send(:remove_const, :HMAC)
 OpenSSL.send(:remove_const, :Digest)
+# Drop only the fallback methods that the native profile replaces.
+OpenSSL.singleton_class.remove_method(:fixed_length_secure_compare)
+OpenSSL::Random.singleton_class.remove_method(:random_bytes)
+OpenSSL::KDF.singleton_class.remove_method(:hkdf, :pbkdf2_hmac)
+OpenSSL::PKCS5.singleton_class.remove_method(:pbkdf2_hmac)
 require "gruby_openssl"
 require_relative "openssl/version"
 class OpenSSL::Digest < ::Digest::Class
@@ -64,7 +69,7 @@ module OpenSSL
   OPENSSL_VERSION, OPENSSL_LIBRARY_VERSION, OPENSSL_VERSION_NUMBER = __versions.each(&:freeze)
 
   def self.__gruby_digest_name(hash)
-    return hash if String === hash
+    return hash.dup if String === hash
     return hash.name if OpenSSL::Digest === hash
     converted = String.try_convert(hash)
     return converted if converted
@@ -144,18 +149,23 @@ class OpenSSL::Cipher
     aliases["id-aes#{bits}-wrap-pad"] = "aes-#{bits}-wrap-pad".freeze
   end.select { |_, name| CIPHERS.include?(name) }.freeze
   def self.ciphers = CIPHERS + ALIASES.keys
-  def initialize(name)
-    raise TypeError, "already initialized" if @mode
-    normalized = name.downcase
-    @mode = ALIASES.fetch(normalized, normalized).freeze
-    raise CipherError unless CIPHERS.include?(@mode)
-    @size = case @mode
-    when /-ecb$/ then 0
-    when /-wrap-pad$/ then 4
-    else authenticated? ? 12 : 16
+  remove_method :key_len, :authenticated?, :encrypt, :decrypt, :key=, :iv=,
+                :auth_data=, :iv_len=, :final, :update
+  module NativeInitialization
+    def initialize(name)
+      raise TypeError, "already initialized" if @mode
+      normalized = name.downcase
+      @mode = ALIASES.fetch(normalized, normalized).freeze
+      raise CipherError unless CIPHERS.include?(@mode)
+      @size = case @mode
+      when /-ecb$/ then 0
+      when /-wrap-pad$/ then 4
+      else authenticated? ? 12 : 16
+      end
+      encrypt
     end
-    encrypt
   end
+  prepend NativeInitialization
   def name = @mode.upcase
   def key_len = @mode.split("-")[1].to_i / 8
   def authenticated? = @mode.end_with?("-gcm", "-gcm-siv")
@@ -419,7 +429,7 @@ module OpenSSL::PKey
     raise PKeyError, "unsupported key options" unless (options.keys - allowed).empty?
     option = options["ec_paramgen_curve"]
     raise PKeyError, "expected named curve" if kind.upcase == "EC" && !(String === option)
-    from_fields(__generate(kind.upcase, option))
+    from_fields(__generate(kind.upcase, option&.dup))
   rescue ArgumentError
     raise PKeyError, "could not generate key"
   end

@@ -35,6 +35,32 @@ static VALUE g_tls_check(VALUE self, VALUE operation, VALUE value) {
   return rb_str_new_cstr(reason ? reason : "invalid setting");
 }
 
+// Pause the handshake on CertificateRequest. Ruby runs after the C call
+// has returned. The per-connection context is never shared between VMs.
+static int g_tls_ask_client(SSL *ssl, X509 **cert, EVP_PKEY **key) {
+  X509 *selected = SSL_get_certificate(ssl);
+  EVP_PKEY *identity = SSL_get_privatekey(ssl);
+  if (!selected || !identity) return -1;
+  if (!X509_up_ref(selected)) return 0;
+  if (!EVP_PKEY_up_ref(identity)) {
+    X509_free(selected);
+    return 0;
+  }
+  *cert = selected;
+  *key = identity;
+  return 1;
+}
+static int g_tls_identity(SSL *ssl, VALUE cert, VALUE key) {
+  const unsigned char *p = g_cert_bytes(cert), *q = g_cert_bytes(key);
+  X509 *x = d2i_X509(NULL, &p, RSTRING_LEN(cert));
+  EVP_PKEY *k = d2i_AutoPrivateKey(NULL, &q, RSTRING_LEN(key));
+  int ok = x && k && SSL_use_certificate(ssl, x) == 1 &&
+           SSL_use_PrivateKey(ssl, k) == 1 && SSL_check_private_key(ssl) == 1;
+  EVP_PKEY_free(k);
+  X509_free(x);
+  return ok;
+}
+
 static VALUE g_tls_open(VALUE self, VALUE server, VALUE cert, VALUE key, VALUE verify) {
   int mode = NUM2INT(verify);
   if (mode != SSL_VERIFY_NONE && mode != SSL_VERIFY_PEER &&
@@ -64,16 +90,7 @@ static VALUE g_tls_open(VALUE self, VALUE server, VALUE cert, VALUE key, VALUE v
   SSL_set_bio(ssl, in, out);
   SSL_set_verify(ssl, mode, NULL);
   SSL_set_mode(ssl, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
-  if (!NIL_P(cert)) {
-    const unsigned char *p = g_cert_bytes(cert), *q = g_cert_bytes(key);
-    X509 *x = d2i_X509(NULL, &p, RSTRING_LEN(cert));
-    EVP_PKEY *k = d2i_AutoPrivateKey(NULL, &q, RSTRING_LEN(key));
-    int ok = x && k && SSL_use_certificate(ssl, x) == 1 &&
-             SSL_use_PrivateKey(ssl, k) == 1 && SSL_check_private_key(ssl) == 1;
-    EVP_PKEY_free(k);
-    X509_free(x);
-    if (!ok) goto fail;
-  }
+  if (!NIL_P(cert) && !g_tls_identity(ssl, cert, key)) goto fail;
   if (server == Qtrue) SSL_set_accept_state(ssl);
   else SSL_set_connect_state(ssl);
   vm->sessions[i] = ssl;
@@ -208,6 +225,44 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
     if (bytes < 0 || bytes > 16384) gr_ssl_fail(0);
     return (VALUE)gr_tls_export(ssl, (word)label, (word)length, (word)context);
   }
+  case 35: {
+    const unsigned char *p = g_cert_bytes(arg);
+    if (RSTRING_LEN(arg) > SSL_MAX_SID_CTX_LENGTH ||
+        !SSL_set_session_id_context(ssl, p, RSTRING_LEN(arg))) gr_ssl_fail(0);
+    return Qnil;
+  }
+  case 36: case 37: case 38:
+    return (VALUE)gr_tls_info(ssl, op);
+  case 32:
+    if (SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
+    if (arg == Qtrue) {
+      SSL_CTX_set_client_cert_cb(SSL_get_SSL_CTX(ssl), g_tls_ask_client);
+    } else if (NIL_P(arg)) {
+      SSL_CTX_set_client_cert_cb(SSL_get_SSL_CTX(ssl), NULL);
+    } else {
+      Check_Type(arg, T_ARRAY);
+      if (RARRAY_LEN(arg) != 2 ||
+          !g_tls_identity(ssl, rb_ary_entry(arg, 0), rb_ary_entry(arg, 1))) gr_ssl_fail(0);
+    }
+    return Qnil;
+  case 33: {
+    const STACK_OF(X509_NAME) *names = SSL_get0_peer_CA_list(ssl);
+    VALUE result = rb_ary_new();
+    for (int j = 0; j < sk_X509_NAME_num(names); ++j)
+      rb_ary_push(result, (VALUE)gr_name_get(sk_X509_NAME_value(names, j), 0, 0, NULL));
+    return result;
+  }
+  case 34: {
+    const unsigned char *p = g_cert_bytes(arg);
+    X509 *x = d2i_X509(NULL, &p, RSTRING_LEN(arg));
+    int ok = x && SSL_add_client_CA(ssl, x);
+    X509_free(x);
+    if (!ok) gr_ssl_fail(0);
+    return Qnil;
+  }
+  case 31:
+    g_store_settings(SSL_get0_param(ssl), arg);
+    return Qnil;
   case 30: return (VALUE)gr_tls_ciphers(ssl);
   default: rb_raise(rb_eArgError, "unknown TLS operation");
   }
@@ -215,6 +270,19 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   switch (SSL_get_error(ssl, n)) {
   case SSL_ERROR_WANT_READ: return INT2NUM(-1);
   case SSL_ERROR_WANT_WRITE: return INT2NUM(-2);
+  case SSL_ERROR_WANT_X509_LOOKUP: return INT2NUM(-3);
+  case SSL_ERROR_SSL: {
+    unsigned long error = ERR_peek_last_error();
+    long verify = SSL_get_verify_result(ssl);
+    const char *reason = ERR_reason_error_string(error);
+    int alert = ERR_GET_REASON(error) - SSL_AD_REASON_OFFSET;
+    ERR_clear_error();
+    if (verify != X509_V_OK && ERR_GET_REASON(error) == SSL_R_CERTIFICATE_VERIFY_FAILED)
+      rb_raise(rb_eArgError, "certificate verify failed: %s", X509_verify_cert_error_string(verify));
+    if (ERR_GET_LIB(error) == ERR_LIB_SSL && alert >= 0 && alert <= 255)
+      rb_raise(rb_eArgError, "%s (SSL alert number %d)", reason ? reason : "TLS alert", alert);
+    rb_raise(rb_eArgError, "%s", reason ? reason : "TLS error");
+  }
   case SSL_ERROR_ZERO_RETURN: return Qnil;
   default: gr_ssl_fail(0);
   }

@@ -326,9 +326,29 @@ The raw SSLContext default is VERIFY_NONE. For peer authentication, call
 `set_params`, supply the expected `hostname` and add trusted certificates
 to an X.509 store or use a guest CA file. The default store reads
 `SSL_CERT_FILE` from the guest when present. It has no host trust roots.
-The tests cover explicit trust, an untrusted peer and a hostname mismatch.
-The standalone Store verification API, server name callbacks, session
-resumption and custom verification callbacks remain incomplete.
+A context loads its guest CA file during setup. An explicitly shared store
+receives those certificates too. `Store#add_path` scans hash-named PEM
+files in the guest directory when called.
+
+`X509::Store#verify` and `StoreContext#verify` pass trusted certificates
+and untrusted intermediates separately to libcrypto. Each call builds a
+fresh store, verifies the chain and copies DER results back into the VM.
+The upstream `ossl_x509store.c` getters supply the error code, message and
+depth. The verifier accepts up to 256 anchors and 64 intermediates within
+the SDK frame limit. Purpose, trust, verification time and flags are
+applied to both standalone and TLS verification. There is no CRL import
+API or custom verification callback support yet.
+
+When a server requests a client certificate, libssl can suspend the
+handshake. The guest `client_cert_cb` receives the socket, can inspect
+`client_ca` and can supply a certificate and private key or decline with
+`nil`. The SDK resumes the same connection after the callback. The upstream
+C getters expose both Finished messages and session reuse status. Session
+resumption and server name callbacks remain incomplete.
+
+The tests cover explicit trust, an untrusted peer, hostname mismatch,
+certificate expiry, a required but missing CRL and a client certificate
+callback that runs only when the server requests credentials.
 
 After `make gruby`, run `sh scripts/test-openssl.sh` for both modes.
 The [Rails integration test](../docs/rails-c-extensions.md) also exercises

@@ -1,26 +1,110 @@
 # Trust anchors are explicit guest inputs. Never consult the host CA paths.
-class OpenSSL::X509::Store
-  def initialize
-    @certificates = []
+module OpenSSL::X509
+  OpenSSL.__store_constants.each { |name, value| const_set(name, value) }
+  class StoreError < OpenSSL::OpenSSLError; end unless const_defined?(:StoreError, false)
+
+  module StoreSettings
+    attr_reader :flags, :purpose, :trust, :time
+
+    def flags=(bits)
+      bits = Integer.try_convert(bits) or raise TypeError, "expected flags"
+      raise RangeError, "negative flags" if bits < 0
+      warn "use clear_flags before replacing flags" if (@flags & ~bits) != 0
+      @flags |= bits
+    end
+    def clear_flags(bits = nil)
+      mask = nil.equal?(bits) ? @flags : Integer.try_convert(bits)
+      raise TypeError, "expected flags" unless mask
+      @flags &= ~mask
+      nil
+    end
+    def purpose=(value)
+      @purpose = Integer.try_convert(value) or raise TypeError, "expected purpose"
+    end
+    def trust=(value)
+      @trust = Integer.try_convert(value) or raise TypeError, "expected trust"
+    end
+    def time=(value)
+      @time = Integer(value)
+      value
+    end
+    def verification_parameters = [@flags, @purpose, @trust, @time]
   end
-  def add_cert(cert)
-    @certificates << cert.to_der.freeze
-    self
+
+  class Store
+    include StoreSettings
+    undef_method :initialize_copy
+    attr_reader :chain, :error, :error_string
+
+    def initialize(*args)
+      warn "OpenSSL::X509::Store.new does not take any arguments" unless args.empty?
+      @certificates = []
+      @flags = 0
+    end
+    def add_cert(cert)
+      raise TypeError, "expected certificate" unless Certificate === cert
+      der = cert.to_der.freeze
+      @certificates << der unless @certificates.include?(der)
+      self
+    end
+    def add_file(path)
+      certs = File.binread(path).scan(/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/m)
+      raise StoreError, "no certificates" if certs.empty?
+      certs.each { |pem| add_cert(Certificate.new(pem)) }
+      self
+    end
+    def add_path(path)
+      Dir.each_child(path) do |file|
+        next unless /\A[0-9a-f]{8}\.\d+\z/.match?(file)
+        cert = Certificate.new(File.binread(File.join(path, file)))
+        add_cert(cert) if file.start_with?("%08x." % cert.subject.hash)
+      end
+      self
+    end
+    def set_default_paths
+      add_file(ENV["SSL_CERT_FILE"]) if ENV["SSL_CERT_FILE"]
+      nil
+    end
+    def each_der(&block) = @certificates.each(&block)
+    def verify(cert, intermediates = nil, &block)
+      ctx = StoreContext.new(self, cert, intermediates)
+      result = ctx.verify(&block)
+      @error, @error_string, @chain = ctx.error, ctx.error_string, ctx.chain
+      result
+    end
   end
-  def add_file(path)
-    certs = File.binread(path).scan(/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/m)
-    raise OpenSSL::X509::CertificateError, "no certificates" if certs.empty?
-    certs.each { |pem| add_cert(OpenSSL::X509::Certificate.new(pem)) }
-    self
+
+  class StoreContext
+    include StoreSettings
+    undef_method :initialize_copy
+    attr_reader :chain, :error, :error_string, :error_depth, :current_cert, :current_crl
+
+    def initialize(store, cert = nil, intermediates = nil)
+      raise TypeError, "expected certificate store" unless Store === store
+      raise TypeError, "expected certificate" unless cert.nil? || Certificate === cert
+      @store, @cert = store, cert
+      @flags, @purpose, @trust, @time = store.verification_parameters
+      @intermediates = (intermediates || []).map do |issuer|
+        raise TypeError, "expected certificate" unless Certificate === issuer
+        issuer.to_der
+      end
+    end
+    def verify
+      raise StoreError, "verification callback unavailable" if block_given?
+      raise StoreError, "missing certificate" unless @cert
+      result, @error, @error_string, @error_depth, ders, current =
+        OpenSSL.__store_verify(@store.each_der.to_a, @cert.to_der, @intermediates, verification_parameters)
+      @chain = ders.map { |der| Certificate.new(der) }
+      @current_cert = Certificate.new(current) if current
+      result
+    rescue ArgumentError => error
+      raise StoreError, error.message
+    end
   end
-  def set_default_paths
-    add_file(ENV["SSL_CERT_FILE"]) if ENV["SSL_CERT_FILE"]
-    nil
-  end
-  def each_der(&block) = @certificates.each(&block)
 end
 
 module OpenSSL::SSL
+  OpenSSL.__ssl_constants.each { |name, value| const_set(name, value) }
   VERIFY_NONE = 0
   VERIFY_PEER = 1
   VERIFY_FAIL_IF_NO_PEER_CERT = 2
@@ -37,7 +121,7 @@ module OpenSSL::SSL
   class SSLContext
     undef_method :initialize_copy
     attr_accessor :cert, :key, :verify_mode, :verify_hostname, :cert_store, :ca_file,
-                  :extra_chain_cert
+                  :extra_chain_cert, :client_cert_cb, :client_ca, :session_id_context
     attr_reader :ca_path, :min_version, :max_version
     VERSIONS = {TLS1: TLS1_VERSION, TLS1_1: TLS1_1_VERSION,
                 TLS1_2: TLS1_2_VERSION, TLS1_3: TLS1_3_VERSION}.freeze
@@ -94,8 +178,17 @@ module OpenSSL::SSL
     def setup
       return if frozen?
       raise SSLError, "certificate and key mismatch" if cert && key && !cert.check_private_key(key)
+      if @session_id_context && @session_id_context.bytesize > 32
+        raise SSLError, "session id context too long"
+      end
+      if @ca_file
+        warn "cert_store is shared; prefer cert_store#add_file" if @cert_store
+        (@cert_store ||= OpenSSL::X509::Store.new).add_file(@ca_file)
+      end
       freeze
       true
+    rescue SystemCallError, OpenSSL::X509::StoreError, OpenSSL::X509::CertificateError => e
+      raise SSLError, e.message
     end
   end
 
@@ -121,12 +214,16 @@ module OpenSSL::SSL
     def pending = native(7)
     def ssl_version = native(8)
     def cert = @context.cert
+    def client_ca = native(33).map { |der| OpenSSL::X509::Name.new(der) }
     def peer_cert
       der = native(9)
       OpenSSL::X509::Certificate.new(der) if der
     end
     def peer_cert_chain = native(10)&.map { |der| OpenSSL::X509::Certificate.new(der) }
-    def verify_result = native(18)
+    def verify_result = @id ? native(18) : @last_verify_result
+    def finished_message = native(36)
+    def peer_finished_message = native(37)
+    def session_reused? = native(38)
     def cipher = native(20)
     def sigalg = native(21)
     def peer_sigalg = native(22)
@@ -169,6 +266,9 @@ module OpenSSL::SSL
       @id = OpenSSL.__tls_open(server, ctx.cert&.to_der, ctx.key&.private_to_der, ctx.verify_mode)
       TRANSPORTS[@id] = @io
       native(17, ctx.options)
+      native(35, ctx.session_id_context) if ctx.session_id_context
+      native(32, true) if !server && ctx.client_cert_cb
+      Array(ctx.client_ca).each { |ca| native(34, ca.to_der) } if server
       ctx.each_setting { |op, value| native(op, value) }
       native(15, ctx.min_version) if ctx.min_version
       native(16, ctx.max_version) if ctx.max_version
@@ -177,8 +277,8 @@ module OpenSSL::SSL
         raise SSLError, "hostname and peer verification required" unless @hostname && ctx.verify_mode & VERIFY_PEER != 0
         native(14, @hostname)
       end
+      native(31, ctx.cert_store.verification_parameters) if ctx.cert_store
       ctx.cert_store&.each_der { |der| native(11, der) }
-      OpenSSL::X509::Store.new.add_file(ctx.ca_file).each_der { |der| native(11, der) } if ctx.ca_file
       ctx.extra_chain_cert&.each { |cert| native(12, cert.to_der) }
     end
 
@@ -190,9 +290,19 @@ module OpenSSL::SSL
       return result if Symbol === result
       raise SSLError, "TLS handshake closed" unless result == 1
       self
-    rescue ArgumentError, SSLError, IOError => e
+    rescue SSLError, IOError => e
+      begin
+        @last_verify_result = native(18) if @id
+        drain if @id
+      rescue SSLError, IOError, SystemCallError
+        # Preserve the original handshake error if the peer has closed.
+      end
+      address = @io.peeraddr(false)[3] rescue nil
       release
-      raise SSLError, e.message
+      raise SSLError, address ? "peeraddr=#{address}: #{e.message}" : e.message
+    rescue Exception
+      release
+      raise
     end
 
     def string_new_capacity(n) = String.new(capacity: n)
@@ -234,6 +344,21 @@ module OpenSSL::SSL
           return :wait_writable
         end
         @retry = @completed = nil
+        if result == -3
+          answer = @context.client_cert_cb.call(self)
+          if answer.nil?
+            native(32, nil)
+          else
+            unless Array === answer && answer.size == 2 && OpenSSL::X509::Certificate === answer[0] &&
+                   OpenSSL::PKey::PKey === answer[1]
+              raise TypeError, "client_cert_cb must return nil or [cert, key]"
+            end
+            cert, key = answer
+            raise ArgumentError, "private key required" unless key.private?
+            native(32, [cert.to_der, key.private_to_der])
+          end
+          next
+        end
         return result unless result == -1 || result == -2
         next if result == -2
         data = @io.read_nonblock(BLOCK_SIZE, exception: false)

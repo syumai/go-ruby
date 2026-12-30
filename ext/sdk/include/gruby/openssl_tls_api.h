@@ -27,8 +27,14 @@ static VALUE ossl_ssl_get_peer_sigalg(VALUE);
 #ifdef HAVE_SSL_GET0_GROUP_NAME
 static VALUE ossl_ssl_get_group(VALUE);
 #endif
+static VALUE ossl_ssl_get_finished(VALUE);
+static VALUE ossl_ssl_get_peer_finished(VALUE);
+static VALUE ossl_ssl_session_reused(VALUE);
 VALUE gr_tls_info(SSL *ssl, int field) {
   switch (field) {
+  case 36: return ossl_ssl_get_finished((VALUE)ssl);
+  case 37: return ossl_ssl_get_peer_finished((VALUE)ssl);
+  case 38: return ossl_ssl_session_reused((VALUE)ssl);
   case 20: return ossl_ssl_get_cipher((VALUE)ssl);
 #ifdef HAVE_SSL_GET0_PEER_SIGNATURE_NAME
   case 21: return ossl_ssl_get_sigalg((VALUE)ssl);

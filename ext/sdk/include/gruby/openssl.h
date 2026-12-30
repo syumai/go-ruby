@@ -61,6 +61,9 @@ typedef struct {
   BIGNUM *param;
   X509_NAME *names[2];
   X509 *certs[2];
+  X509_STORE *store;
+  X509_STORE_CTX *verify;
+  STACK_OF(X509) *untrusted;
   X509_EXTENSION *extension;
   X509_ATTRIBUTE *attribute;
   X509_REQ *request;
@@ -78,6 +81,9 @@ static void g_crypto_free(void *storage) {
   EVP_PKEY_free(state->key);
   EVP_PKEY_free(state->peer);
   BN_clear_free(state->param);
+  X509_STORE_CTX_free(state->verify);
+  sk_X509_pop_free(state->untrusted, X509_free);
+  X509_STORE_free(state->store);
   X509_free(state->certs[0]);
   X509_free(state->certs[1]);
   X509_EXTENSION_free(state->extension);
@@ -475,6 +481,7 @@ static VALUE g_fips_mode(VALUE self) {
 #include <gruby/openssl_name.h>
 #include <gruby/openssl_asn1.h>
 #include <gruby/openssl_cert.h>
+#include <gruby/openssl_store.h>
 #include <gruby/openssl_tls.h>
 extern void Init_openssl(void);
 #undef GRUBY_INIT
@@ -491,6 +498,9 @@ void Init_gruby_openssl(void) {
                              "__native_read", g_key_read, 2);
   rb_define_singleton_method(mOSSL, "__tls", g_tls, 3);
   rb_define_singleton_method(mOSSL, "__tls_open", g_tls_open, 4);
+  rb_define_singleton_method(mOSSL, "__store_verify", g_store_verify, 4);
+  rb_define_singleton_method(mOSSL, "__store_constants", g_store_constants, 0);
+  rb_define_singleton_method(mOSSL, "__ssl_constants", g_ssl_constants, 0);
   rb_define_singleton_method(mOSSL, "__tls_options", g_tls_options, 0);
   rb_define_singleton_method(mOSSL, "__tls_check", g_tls_check, 2);
   rb_define_singleton_method(mOSSL, "__bn", g_bn_call, 4);

@@ -188,8 +188,41 @@ raise unless copy == cert && copy.serial == cert.serial && copy.verify(pub)
 raise if copy.verify(other) || copy.check_private_key(other)
 raise unless copy.extensions.first.critical? && copy.extensions.first.value == "CA:FALSE"
 
+store = OpenSSL::X509::Store.new
+raise if store.verify(copy, [cert])
+raise unless store.error == OpenSSL::X509::V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT
+store.add_cert(cert)
+store.time = Time.at(1_000_000_000)
+raise unless store.verify(copy) && store.chain == [cert] && store.error == OpenSSL::X509::V_OK
+expired = OpenSSL::X509::StoreContext.new(store, cert)
+expired.time = Time.at(2_000_000_001)
+raise if expired.verify
+raise unless expired.error == OpenSSL::X509::V_ERR_CERT_HAS_EXPIRED
+raise unless expired.current_cert == cert && expired.error_depth.zero?
+raise unless store.verify(copy)
+raise if OpenSSL::X509::Store.new.verify(cert)
+# A self-signed trust anchor alone does not require a CRL. Verify an
+# issued leaf so a missing revocation list must reject the chain.
+ca = OpenSSL::X509::Certificate.new
+ca.version, ca.serial = 2, 1
+ca.subject = ca.issuer = OpenSSL::X509::Name.parse("/CN=issuer")
+ca.public_key = other
+ca.not_before, ca.not_after = cert.not_before, cert.not_after
+ca.add_extension(OpenSSL::X509::ExtensionFactory.new.create_extension("basicConstraints", "CA:TRUE", true))
+ca.sign(other, "SHA256")
+leaf = OpenSSL::X509::Certificate.new(cert.to_der)
+leaf.issuer = ca.subject
+leaf.sign(other, "SHA256")
+anchors = OpenSSL::X509::Store.new.add_cert(ca)
+raise unless anchors.verify(leaf)
+anchors.flags = OpenSSL::X509::V_FLAG_CRL_CHECK
+raise if anchors.verify(leaf)
+raise unless anchors.error == OpenSSL::X509::V_ERR_UNABLE_TO_GET_CRL
+anchors.clear_flags(nil)
+raise unless anchors.verify(leaf)
+
 require "socket"
-def tls_pair(cert, key, verify, host = nil)
+def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil)
   listener = TCPServer.new("127.0.0.1", 0)
   listener.setsockopt(:TCP, :NODELAY, 1)
   local = TCPSocket.new("127.0.0.1", listener.connect_address.ip_port)
@@ -197,6 +230,13 @@ def tls_pair(cert, key, verify, host = nil)
   server_ctx = OpenSSL::SSL::SSLContext.new
   server_ctx.add_certificate(cert, key)
   client_ctx = OpenSSL::SSL::SSLContext.new
+  if client_ca
+    server_ctx.client_ca = [client_ca]
+    server_ctx.cert_store = OpenSSL::X509::Store.new.add_cert(client_ca)
+    server_ctx.cert_store.purpose = OpenSSL::X509::PURPOSE_SSL_CLIENT
+    server_ctx.verify_mode = OpenSSL::SSL::VERIFY_PEER | OpenSSL::SSL::VERIFY_FAIL_IF_NO_PEER_CERT
+  end
+  client_ctx.client_cert_cb = choose_cert
   client_ctx.verify_mode = verify
   if host
     client_ctx.cert_store = OpenSSL::X509::Store.new.add_cert(cert)
@@ -217,7 +257,19 @@ ensure
   listener&.close
 end
 
-tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE) do |client, server, transport|
+requests = []
+choose = lambda do |socket|
+  requests << socket.client_ca
+  [leaf, key]
+end
+tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE, client_ca: ca, choose_cert: choose) do |client, server, _|
+  raise unless requests == [[ca.subject]]
+  raise unless server.peer_cert == leaf && server.verify_result == OpenSSL::X509::V_OK
+  raise unless client.finished_message && client.finished_message == server.peer_finished_message
+  raise unless client.peer_finished_message == server.finished_message
+end
+tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE, choose_cert: choose) do |client, server, transport|
+  raise unless requests.length == 1 && server.peer_cert.nil?
   raise unless client.addr == server.peeraddr && client.peeraddr == server.addr
   material = client.export_keying_material("EXPERIMENTAL", 32, "context")
   raise unless material.bytesize == 32 && material == server.export_keying_material("EXPERIMENTAL", 32, "context")
