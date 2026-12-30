@@ -31,7 +31,7 @@ SDK ヘッダーによる C API の差し替え、公開メソッドの制限、
 - [x] rbs 4.4.1 — `Init_rbs_extension`。18 オブジェクト。UTF-8 の署名は MRI 用の _parse_signature_to_bytes、その他の操作とエラーは同梱の wasm/rbs_wasm.c でシリアライズ。
 - [x] date 3.7.1 — `Init_date_core`。4 オブジェクト。暦日・通日・ISO週・うるう年の検証は MRI のメソッドに即値整数を渡す。Date 本体は Wasm 版。
 - [x] bigdecimal 4.1.4 — `Init_bigdecimal`。2 オブジェクト。上流の Real 型、BigDecimal_mult と VpComp を使用。精度制限付き演算は Wasm 版。
-- [ ] json 3.3.2
+- [x] json 3.3.2 — `Init_generator` と `Init_parser`。UTF-8 の生成とオプションなしの解析。
 - [x] msgpack 1.8.8 — `Init_msgpack`。12 オブジェクト。Packer#write でゲストの値を符号化。復号と登録型は Wasm 版。
 - [ ] ffi 1.17.4
 - [ ] sqlite3 2.12.0
@@ -55,7 +55,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | ed25519 1.4.0 | ✅ | ✅ | 上流の起動時自己テスト、署名と検証 |
 | puma 8.2.1 | ✅ | ✅ | HTTP パーサーのみ。分割入力、GC、本文、リセット、例外。SSL 無効 |
 | bigdecimal 4.1.4 | 部分 | 部分 | 有限値の比較（<=>、大小・等値演算子）と精度制限なしの乗算に VpComp と VpMult を使用。丸め、異種型、特殊値は上流 Wasm 版 |
-| json 3.3.2 | 部分 | 部分 | JSON.generate の UTF-8、整数・浮動小数点、配列、Hash、字下げ・改行・区切りの空白指定。解析、その他のオプションは上流 Wasm 版 |
+| json 3.3.2 | 部分 | 部分 | JSON.generate の UTF-8、整数・浮動小数点、配列、Hash、字下げ・改行・区切りの空白指定。既定の UTF-8 解析。大きな入力、エラー診断、その他のオプションは上流 Wasm 版 |
 | date 3.7.1 | 部分 | 部分 | 上流 date_core.c の暦日・通日・ISO 週日・うるう年判定、曜日・年内通算日・ISO 週の取得。Date の生成、解析、特殊な引数は上流 Wasm 版 |
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |

@@ -1,125 +1,112 @@
-// Default JSON generator only. The guest generator retains custom options,
-// callbacks, encodings and classes with application-specific behavior.
 #include <ruby.h>
-#include <inttypes.h>
-typedef long rb_len_t;
-#include <math.h>
-#define JSON_DEBUG 0
-#include "fpconv.h"
-#include "jeaiii-ltoa.h"
-typedef struct { char *ptr; size_t len, capacity; } FBuffer;
-typedef struct {
-  VALUE indent, array_nl, object_nl, space, space_before, sort_keys, as_json;
-  bool strict, rfc8785, allow_nan;
-  size_t max_nesting;
-} JSON_Generator_State;
-struct generate_json_data {
-  FBuffer *buffer;
-  JSON_Generator_State *state;
-  size_t depth, stack_checked;
-};
-#define ALWAYS_INLINE(attr) attr inline
-#define RB_UNLIKELY(x) (x)
-#define RB_LIKELY(x) (x)
-#define PRIuSIZE "zu"
-#define eNestingError rb_eArgError
-#define ruby_stack_check() 0
-#define rb_type TYPE
-#undef rb_cString
-#define rb_eSysStackError rb_define_class("SystemStackError", rb_cObject)
-#define rb_cString T_STRING
-#define RBASIC_CLASS TYPE
-#define rb_sym2str(key) rb_utf8_str_new((key)->ptr, (key)->len)
-#define ensure_valid_encoding(data, key, ...) (key)
-#define PRIsVALUE "s"
-#define raise_generator_error(...) rb_raise(rb_eArgError, "unsupported JSON key")
-#define rb_proc_call_with_block(proc, n, args, blk) ((void)(args), g_fail(), Qnil)
-#define json_call_as_json(...) (g_fail(), Qnil)
-#define convert_string_subclass(...) (g_fail(), Qnil)
-#define rb_convert_type(...) (g_fail(), Qnil)
-#define fbuffer_append_str(b, s) fbuffer_append(b, RSTRING_PTR(s), (size_t)RSTRING_LEN(s))
-static void fbuffer_append_str_repeat(FBuffer *, VALUE, size_t);
-static void fbuffer_append(FBuffer *buf, const char *s, size_t n) {
-  FBuffer *v = buf;
-  if (n > v->capacity - v->len)
-    rb_raise(rb_eArgError, "JSON output exceeds SDK frame");
-  memcpy(v->ptr + v->len, s, n);
-  v->len += n;
+static uintptr_t nil_word, no_word, yes_word;
+_Noreturn void gr_json_error(void) {
+  rb_raise(rb_eArgError, "unsupported JSON input or SDK frame exceeded");
 }
-static void fbuffer_append_str_repeat(FBuffer *b, VALUE s, size_t n) {
-  while (n--) fbuffer_append_str(b, s);
+#undef rb_intern
+uintptr_t rb_intern(const char *name) {
+  const char *keys[] = {"indent","space","space_before","array_nl","object_nl","strict"};
+  for (int i=0;i<6;i++) if (!strcmp(keys[i],name)) return 100+i;
+  return (uintptr_t)name;
 }
-static void fbuffer_append_char(FBuffer *buf, char c) {
-  fbuffer_append(buf, &c, 1);
+static uintptr_t wrap(VALUE v) {
+  return v==Qnil ? nil_word : v==Qfalse ? no_word : v==Qtrue ? yes_word : (uintptr_t)v;
 }
-#include "escape.h"
-static void raw_generate_json_string(FBuffer *buf, struct generate_json_data *data,
-                                     VALUE str) {
-  search_state search = {.ptr = str->ptr, .end = str->ptr + str->len,
-                         .cursor = str->ptr, .buffer = buf};
-  fbuffer_append_char(buf, '"');
-  convert_UTF8_to_JSON(&search);
-  fbuffer_append_char(buf, '"');
+static VALUE unwrap(uintptr_t v) {
+  if (v==nil_word) return Qnil;
+  if (v==no_word) return Qfalse;
+  if (v==yes_word) return Qtrue;
+  if (v<4096) gr_json_error();
+  return (VALUE)v;
 }
-static void generate_json(FBuffer *, struct generate_json_data *, VALUE);
-#include "containers.h"
-#define FIX2LEN NUM2LONG
-#define RFLOAT_VALUE NUM2DBL
-#define generate_json_rfc8785_number(...) g_fail()
-#define fbuffer_append_reserved_char fbuffer_append_char
-#define fbuffer_consumed(b, n) ((b)->len += (n))
-static void fbuffer_inc_capa(FBuffer *b, size_t n) {
-  if (n > b->capacity - b->len)
-    rb_raise(rb_eArgError, "JSON output exceeds SDK frame");
+static _Thread_local VALUE options;
+char gr_json_tag(uintptr_t w) {
+  return w==(uintptr_t)&options ? T_HASH : TYPE(unwrap(w));
 }
-#define json_to_s(obj) (g_fail(), Qnil)
-#include "numbers.h"
-static void generate_json(FBuffer *buf, struct generate_json_data *data, VALUE obj) {
-  switch (TYPE(obj)) {
-  case T_NIL: generate_json_null(buf, data, obj); break;
-  case T_TRUE: generate_json_true(buf, data, obj); break;
-  case T_FALSE: generate_json_false(buf, data, obj); break;
-  case T_STRING:
-  case T_SYMBOL: raw_generate_json_string(buf, data, obj); break;
-  case T_HASH: generate_json_object(buf, data, obj); break;
-  case T_ARRAY: generate_json_array(buf, data, obj); break;
-  case 'i':
-    if (NUM2LL(obj) == INT64_MIN) rb_raise(rb_eArgError, "large integer");
-    generate_json_fixnum(buf, data, obj);
-    break;
-  case 'd': generate_json_float(buf, data, obj); break;
-  default: rb_raise(rb_eArgError, "unsupported JSON value");
-  }
+long gr_json_len(uintptr_t w) {
+  if (w==(uintptr_t)&options) return 6;
+  VALUE v=unwrap(w);
+  if (!v) gr_json_error();
+  return TYPE(v)==T_HASH ? RHASH_SIZE(v) : v->len;
 }
-static VALUE g_json_generate_options(VALUE self, VALUE obj, VALUE opts) {
-  size_t left = sizeof(gruby_sdk_state.strings) - gruby_sdk_state.offset;
-  if (left < 256) rb_raise(rb_eArgError, "JSON input too large");
-  VALUE str = rb_str_new(NULL, left > 65000 ? 65000 : (long)left - 128);
-  str->encoding = 'u';
-  str->len = 0;
-  FBuffer buf = {.ptr = str->ptr, .capacity = str->capacity};
-  JSON_Generator_State state = {.strict = true, .max_nesting = 32};
-  if (!NIL_P(opts)) {
-    Check_Type(opts, T_ARRAY);
-    VALUE *fields[] = {&state.indent, &state.space, &state.space_before,
-                       &state.array_nl, &state.object_nl};
-    for (int i = 0; i < 5; i++) {
-      VALUE field = rb_ary_entry(opts, i);
-      if (!NIL_P(field)) {
-        Check_Type(field, T_STRING);
-        *fields[i] = field;
-      }
+char *gr_json_ptr(uintptr_t w) {
+  VALUE v=unwrap(w);
+  if (TYPE(v)!=T_STRING && TYPE(v)!=T_SYMBOL) gr_json_error();
+  return v->ptr;
+}
+uintptr_t gr_json_new(const char *p,long n) {
+  if (n<0 || n>65536) gr_json_error();
+  return wrap(rb_utf8_str_new(p,n));
+}
+void *gr_json_resize(void *p,size_t n,size_t size,size_t old) {
+  if (!size || n>131072/size || old>131072/size) gr_json_error();
+  void *q=g_data_storage(n*size);
+  if (p) memcpy(q,p,(old<n?old:n)*size);
+  return q;
+}
+#ifdef GR_JSON_GENERATOR
+long gr_json_int(uintptr_t v) { return NUM2LONG(unwrap(v)); }
+double gr_json_float(uintptr_t v) { return NUM2DBL(unwrap(v)); }
+uintptr_t gr_json_item(uintptr_t v,long i) { return wrap(rb_ary_entry(unwrap(v),i)); }
+void gr_json_each(uintptr_t w,int (*visit)(uintptr_t,uintptr_t,uintptr_t),uintptr_t a) {
+  if (w==(uintptr_t)&options) {
+    visit(105,yes_word,a);
+    if (options) for (int i=0;i<5;i++) {
+      VALUE v=rb_ary_entry(options,i);
+      if (v) { Check_Type(v,T_STRING); visit(100+i,wrap(v),a); }
     }
+    return;
   }
-  struct generate_json_data data = {.buffer = &buf, .state = &state};
-  generate_json(&buf, &data, obj);
-  str->len = buf.len;
-  return str;
+  VALUE h=unwrap(w);
+  Check_Type(h,T_HASH);
+  for (size_t i=0;i<h->len;i+=2) visit(wrap(h->items[i]),wrap(h->items[i+1]),a);
 }
-static VALUE g_json_generate(VALUE self, VALUE obj) {
-  return g_json_generate_options(self, obj, Qnil);
+typedef uintptr_t (*writer)(uintptr_t,uintptr_t,uintptr_t,uintptr_t);
+static writer generate;
+static VALUE g_format(VALUE self,VALUE obj,VALUE opts) {
+  if (opts) Check_Type(opts,T_ARRAY);
+  options=opts;
+  return unwrap(generate(nil_word,wrap(obj),(uintptr_t)&options,nil_word));
 }
-void Init_gruby_json(void) {
-  rb_define_singleton_method(rb_define_module("JSON"), "__native_format", g_json_generate_options, 2);
-  rb_define_singleton_method(rb_define_module("JSON"), "__native_generate", g_json_generate, 1);
+static VALUE g_generate(VALUE self,VALUE obj) { return g_format(self,obj,Qnil); }
+void gr_json_register(writer fn,uintptr_t n,uintptr_t f,uintptr_t t) {
+  nil_word=n; no_word=f; yes_word=t; generate=fn;
+  VALUE json=rb_define_module("JSON");
+  rb_define_singleton_method(json,"__native_generate",g_generate,1);
+  rb_define_singleton_method(json,"__native_format",g_format,2);
 }
+#else
+_Noreturn void ruby_malloc_size_overflow(size_t a,size_t b) { gr_json_error(); }
+void gr_json_set_len(uintptr_t w,long len) {
+  VALUE v=unwrap(w);
+  if (TYPE(v)!=T_STRING || len<0 || len>v->capacity) gr_json_error();
+  v->len=len;
+}
+uintptr_t gr_json_unsigned(uint64_t n) { return wrap(ULL2NUM(n)); }
+uintptr_t gr_json_signed(int64_t n) { return wrap(LONG2NUM(n)); }
+uintptr_t gr_json_number(double n) { return wrap(rb_float_new(n)); }
+uintptr_t gr_json_array(long n,const uintptr_t *items) {
+  VALUE a=rb_ary_new2(n);
+  for (long i=0;i<n;i++) rb_ary_push(a,unwrap(items[i]));
+  return wrap(a);
+}
+uintptr_t gr_json_hash(long n) { return wrap(rb_hash_new()); }
+void gr_json_insert(long n,const uintptr_t *items,uintptr_t w) {
+  VALUE h=unwrap(w);
+  for (long i=0;i<n;i+=2) {
+    size_t before=h->len;
+    rb_hash_aset(h,unwrap(items[i]),unwrap(items[i+1]));
+    if (h->len==before) gr_json_error();
+  }
+}
+typedef uintptr_t (*reader)(uintptr_t,uintptr_t,uintptr_t);
+static reader parse;
+static VALUE g_parse(VALUE self,VALUE src) {
+  Check_Type(src,T_STRING);
+  return unwrap(parse(nil_word,wrap(src),nil_word));
+}
+void gr_json_register(reader fn,uintptr_t n,uintptr_t f,uintptr_t t) {
+  nil_word=n; no_word=f; yes_word=t; parse=fn;
+  rb_define_singleton_method(rb_define_module("JSON"),"__native_parse",g_parse,1);
+}
+#endif

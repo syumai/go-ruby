@@ -1,4 +1,12 @@
 require "json"
+raise unless JSON.method(:__native_parse).source_location.first.include?("/gruby_entry_")
+raise unless JSON.__native_parse(%q({"a":[1,true,null,"雪"]})) == {"a"=>[1,true,nil,"雪"]}
+raise unless JSON.parse(%q({"a":1}), symbolize_names: true) == {a: 1}
+begin
+  JSON.parse("[")
+  raise "invalid JSON accepted"
+rescue JSON::ParserError
+end
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("json") == "3.3.2"
 raise unless JSON.method(:__native_generate).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 [{}, [], nil, true, false, -42, 1.25, 1.0, -0.0, 1.0e-17, (1 << 62), "日本語", (0..31).map(&:chr).join.force_encoding("UTF-8"),

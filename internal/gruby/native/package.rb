@@ -163,7 +163,9 @@ def compile(root, name, ext)
     File.open("Makefile", "a") do |file|
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
-      if name == "msgpack"
+      if name == "json"
+        file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/json_api.h"}
+      elsif name == "msgpack"
         file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/msgpack_api.h"}
         file.puts "packer.o packer_class.o: override CPPFLAGS += -DGRUBY_PACK"
         file.puts "packer_class.o: override CPPFLAGS += -DGRUBY_PACK_CLASS"
@@ -213,12 +215,13 @@ def compile(root, name, ext)
     FileUtils.mkdir_p(output)
     # Discard unregistered host-only APIs after compiling every upstream
     # translation unit. Keep only symbols reachable from the module entry.
-    prune = %w[date bigdecimal msgpack].include?(name)
+    prune = %w[date bigdecimal msgpack json].include?(name)
     darwin = RUBY_PLATFORM.include?("darwin")
     flags = prune ? (darwin ? ["-flto"] : %w[-ffunction-sections -fdata-sections]) : []
     run("make", "-j4", "gruby-objects", "CFLAGS=#{CFG['CFLAGS']} -fPIC -Werror=implicit-function-declaration #{flags.join(' ')}")
     cc = Shellwords.split(ENV["CC"] || CFG["CC"])
     adapter = case name
+    when "json" then ["-include", "gruby/json.h", *(feature.end_with?("/generator") ? ["-DGR_JSON_GENERATOR"] : [])]
     when "msgpack" then ["-include", "gruby/msgpack.h"]
     when "bigdecimal" then ["-include", "gruby/bigdecimal.h"]
     when "date" then ["-include", "gruby/date.h"]
@@ -395,34 +398,9 @@ def json_generator(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == JSON_SOURCE_SHA
     abort "native JSON generator requires the 3.3.2 source gem"
   end
-  warn "JSON native subset: default UTF-8 generation, with Wasm parser"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
-  src = File.read("#{root}/ext/json/ext/generator/generator.c")
-  base = "#{root}/ext/json/ext"
-  FileUtils.cp("#{base}/vendor/fpconv.c", "#{dir}/fpconv.h")
-  FileUtils.cp("#{base}/vendor/jeaiii-ltoa.h", dir)
-  buffer = File.read("#{base}/fbuffer/fbuffer.h")
-  File.open("#{dir}/numbers.h", "w") do |out|
-    out.puts buffer[/^static inline char \*fbuffer_cursor.*?^static void fbuffer_append_len.*?^\}/m] || abort("missing integer conversion")
-    %w[fixnum float].each do |type|
-      out.puts src[/^static void generate_json_#{type}\([^;\n]+\n\{.*?^\}/m] || abort("missing number writer")
-    end
-  end
-  File.open("#{dir}/escape.h", "w") do |out|
-    out.puts src[/^typedef struct _search_state.*?^static const unsigned char escape_table_basic.*?^\};/m] || abort("missing JSON escape table")
-    out.puts src[/^static inline unsigned char search_escape_basic\(.*?^static inline void convert_UTF8_to_JSON.*?^\}/m] || abort("missing JSON string writers")
-  end
-  File.open("#{dir}/containers.h", "w") do |out|
-    out.puts src[/^struct hash_foreach_arg \{.*?^\};/m] || abort("missing JSON hash context")
-    out.puts '#define json_inspect_hash_with_mixed_keys(arg) rb_raise(rb_eArgError, "mixed JSON keys")'
-    out.puts src[/^static int\njson_object_i\(.*?^static void generate_json_array\(.*?^\}/m] || abort("missing JSON container writers")
-    out.puts src[/^static void generate_json_null\([^;\n]+\n\{.*?^static void generate_json_true\(.*?^\}/m] || abort("missing JSON literal writers")
-  end
-  File.write("#{dir}/bridge.c", "#include <gruby/json.h>\n")
-  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_json')\n")
+  warn "JSON native subset: UTF-8 generation and parsing"
   File.open("#{lib}/json.rb", "a") { |f| f.puts "\n", File.read("#{SDK}/include/gruby/json.rb") }
-  ["gruby/extconf.rb"]
+  ["ext/json/ext/generator/extconf.rb", "ext/json/ext/parser/extconf.rb"]
 end
 
 def msgpack_writer(root, lib, archive)
@@ -598,7 +576,7 @@ inputs(sources).each do |archive|
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     original = {}
-    if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack].include?(name)
+    if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack json].include?(name)
       Dir.glob("{ext,src,include,wasm}/**/*", base: root).sort.each do |path|
         next unless File.file?(File.join(root, path))
         original[path] = Digest::SHA256.file(File.join(root, path)).hexdigest

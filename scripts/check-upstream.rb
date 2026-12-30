@@ -15,7 +15,7 @@ cache = ENV.fetch("GRUBY_GEM_CACHE") do
 end
 archive = File.join(cache, "#{id}.gem")
 abort "wrong archive for #{id}" unless Digest::SHA256.file(archive).hexdigest == gem.fetch("sha")
-mod = gem.fetch("features").fetch(0)
+mod = gem.fetch("features").find { |m| m.fetch("feature") == feature } or abort "missing #{feature}"
 abort "wrong target for #{id}" unless mod.fetch("feature") == feature
 Dir.mktmpdir do |root|
   Gem::Package.new(archive).extract_files(root)

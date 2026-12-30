@@ -1,5 +1,19 @@
 require "gruby_json"
+require "gruby_json_parser"
 class << JSON
+  alias __wasm_parse parse
+  def parse(source, **opts)
+    if opts.empty? && source.instance_of?(String) && source.bytesize < 64000 &&
+        source.encoding == Encoding::UTF_8 && source.valid_encoding?
+      begin
+        return __native_parse(source)
+      rescue ArgumentError, RangeError
+        # Let Wasm report parser diagnostics and handle larger frames.
+      end
+    end
+    __wasm_parse(source, **opts)
+  end
+
   alias __wasm_generate generate
   def generate(value, opts = nil)
     unless opts.nil?
@@ -13,7 +27,7 @@ class << JSON
     begin
       opts ? __native_format(value, opts.values_at(*keys)) : __native_generate(value)
     rescue ArgumentError, RangeError
-      __wasm_generate(value)
+      __wasm_generate(value, opts)
     end
   end
 
