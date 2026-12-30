@@ -92,6 +92,11 @@ module GuestProcess
   end
 
   def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: temporary_tree(cwd))
+    if args.length == 1 && String === args.first && %r{\A(?:/usr/local/bin/)?ruby[ \t]}.match?(args.first)
+      raise Errno::ENOENT, "shell" if args.first.match?(/[;&|<>$`\n]/)
+      require "shellwords"
+      args = Shellwords.split(args.first)
+    end
     env = ENV.to_h
     env.update(args.shift) if Hash === args.first
     exe = args.shift

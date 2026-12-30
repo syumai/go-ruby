@@ -151,7 +151,42 @@ def run_rbs(row, root, pattern, binary, log, timeout):
     row["passed"] = passed(row)
 
 
-def run(name, vendor, timeout, seed=None):
+def isolate_ffi(row, root, pattern, binary, timeout):
+    """Supplement an aborted full RSpec run. Never replace its result."""
+    from concurrent.futures import ThreadPoolExecutor
+    files = sorted(p.relative_to(root).as_posix() for p in root.glob(pattern) if p.is_file())
+    if len(files) != row["files"]:
+        raise ValueError("FFI spec count mismatch")
+    mode = row["mode"]
+    directory = REPORT / f"ffi.{mode}.files"
+    directory.mkdir(exist_ok=True)
+
+    def run_spec(path):
+        result = {"path": path}
+        target = directory / (path.replace("/", "_") + ".log")
+        with target.open("wb") as log:
+            try:
+                proc = subprocess.run([binary, "ffi", row["version"], mode, pattern, path],
+                                      env=dict(os.environ, GRUBY_GUEST_PROCESSES="1",
+                                               GRUBY_MAX_MEMORY=str(row["max_memory"])),
+                                      stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
+                result["exit"] = proc.returncode
+            except subprocess.TimeoutExpired as exc:
+                result.update(exit=124, error=str(exc))
+        text = target.read_text(errors="replace")
+        result["native"] = ("UPSTREAM_NATIVE ffi __bound_call /" in text
+                            and "Verified prebuilt FFI fixture " in text)
+        result["loaded_all"] = loaded_all(text, "ffi", mode, 1, pattern)
+        result.update(summary(text))
+        result["passed"] = passed(result)
+        return result
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(run_spec, files))
+    (directory / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+
+
+def run(name, vendor, timeout, seed=None, isolate=False):
     repo, tag, pattern, digest, count = RELEASES[name]
     rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
                  max_memory=1 << 30, passed=False) for m in ("link", "load")]
@@ -169,8 +204,13 @@ def run(name, vendor, timeout, seed=None):
                 for dep in ("prism", "io-console", "openssl"):
                     gems.append(dep + "@" + RELEASES[dep][1][1:])
             with (REPORT / f"{name}.buildlog").open("wb") as log:
+                build_env = os.environ.copy()
+                build_env.pop("GRUBY_FFI_BINDINGS", None)
+                if name == "ffi":
+                    import ffi_fixture
+                    build_env["GRUBY_FFI_BINDINGS"] = ffi_fixture.build(root, CONFIG, log, timeout)
                 subprocess.run([GRUBY, "ext", "build", "-o", package, *gems],
-                               stdout=log, stderr=subprocess.STDOUT, check=True, timeout=timeout)
+                               stdout=log, stderr=subprocess.STDOUT, check=True, timeout=timeout, env=build_env)
         except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as exc:
             for row in rows:
                 row["error"] = str(exc)
@@ -203,6 +243,11 @@ def run(name, vendor, timeout, seed=None):
                                 for line in output.splitlines())
             row["loaded_all"] = loaded_all(output, name, mode, count, pattern)
             row.update(summary(output))
+            if name == "ffi":
+                row["native"] &= ("UPSTREAM_NATIVE ffi __bound_call /" in output
+                                  and "Verified prebuilt FFI fixture " in output)
+                if isolate:
+                    isolate_ffi(row, root, pattern, binary, timeout)
             row["passed"] = passed(row)
     return rows
 
@@ -212,6 +257,8 @@ def main():
     parser.add_argument("gems", nargs="*")
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--seed", type=int, help="Minitest seed for sqlite3, bootsnap and nokogiri")
+    parser.add_argument("--isolate-ffi", action="store_true",
+                        help="also run every FFI spec in a separate VM for diagnosis")
     args = parser.parse_args()
     names = args.gems or list(RELEASES)
     if set(names) - RELEASES.keys():
@@ -230,7 +277,7 @@ def main():
                 manifest.write_bytes((CONFIG / "test-gems.txt").read_bytes() + extra.read_bytes())
                 dependencies = Path(tmp) / name
                 subprocess.run([GRUBY, "gem", "install", "-dir", dependencies, manifest], check=True)
-            results = run(name, dependencies, args.timeout, args.seed)
+            results = run(name, dependencies, args.timeout, args.seed, args.isolate_ffi)
             rows.extend(results)
             print(json.dumps(results), flush=True)
             (REPORT / f"{name}.json").write_text(json.dumps(results, indent=2) + "\n")

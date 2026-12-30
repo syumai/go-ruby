@@ -337,14 +337,50 @@ Run `sh scripts/test-bootsnap.sh` for cache reloads and repeated require.
 
 `gruby ext build -o calls.grubyext ffi@1.17.4` requires libffi and
 pkg-config. The adapter uses upstream Library.attach_function, selected
-argument converters from Call.c and its libffi dispatcher. The C entry point
-accepts only libc strlen(string), strcmp(string, string),
+argument converters from Call.c and its libffi dispatcher. By default
+the only callable functions are libc strlen(string), strcmp(string, string),
 strspn(string, string), strcspn(string, string), strncmp(string, string, size_t),
 memcmp(buffer_in, buffer_in, size_t) and abs(int). Strings must be
 NUL-free and at most 32000 bytes. The signed minimum integer is rejected.
-No addresses, external library paths or function pointers cross the API.
-This restriction applies only to this adapter. Native extensions still
-run as trusted host code. Run `sh scripts/test-ffi.sh` to verify both modes.
+The SDK reads scalar sizes and alignment from the gem's Platform.c.
+Buffer and MemoryPointer keep storage and slices in the guest. Native
+AbstractMemory.c accessors receive an eight-byte scratch area for a single
+scalar. A pointer stored by a guest buffer can refer to another guest
+object. Integer addresses cannot be dereferenced as host memory.
+
+To add trusted functions, set `GRUBY_FFI_BINDINGS` to an absolute path to
+a JSON manifest when running `gruby ext build`. For example, a C object
+exporting `int32_t plus_one(int32_t)` can use the following manifest.
+
+```json
+{
+  "library": "math_helpers",
+  "objects": ["/absolute/path/helpers.o"],
+  "license": "/absolute/path/LICENSE",
+  "functions": {"plus_one": [["int"], "int"]}
+}
+```
+
+Compile the objects for the build target with `-fPIC` and add `-flto`
+on Darwin for the LLVM partial link. Both link and load include these
+objects in the ffi extension. The library name is a lookup key used by
+`ffi_lib`. No guest path is passed to a host dynamic loader. Supply a
+license file covering the objects for inclusion in the native notices.
+Object hashes are recorded alongside those notices.
+
+Each entry gives up to four argument types and the result type. Supported
+scalars are char, uchar, short, ushort, int, uint, long, ulong, long_long,
+ulong_long, bool, float and double. Functions may also return void. A
+single final buffer_out parameter is supported for a void function writing
+to an int64_t pointer. Specify its fixed byte count (1–4096) as a third
+field, for example `[["int", "buffer_out"], "void", 16]`. The native
+call receives zeroed scratch storage and copies that many bytes back.
+Bindings must match the real ABI, respect the declared bounds and never
+retain scratch pointers. Native code and the manifest are trusted. Native
+globals can be shared across sessions. Arbitrary dynamic libraries,
+callbacks, variable arguments and general pointer arguments are unsupported.
+
+Run `sh scripts/test-ffi.sh` to verify both modes with and without bindings.
 
 ### SQLite in memory
 

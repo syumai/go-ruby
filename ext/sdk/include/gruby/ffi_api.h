@@ -1,3 +1,14 @@
+#ifdef GR_FFI_PLATFORM
+#include "mri.h"
+// Use the gem's ABI measurement code with a call-local output array.
+static void export_primitive_types(VALUE);
+void gr_ffi_measure(VALUE out) { export_primitive_types(out); }
+void gr_ffi_size(VALUE, const char *, int);
+#undef rb_define_const
+#undef INT2NUM
+#define INT2NUM(v) (v)
+#define rb_define_const(module, name, value) gr_ffi_size(module, name, (int)(uintptr_t)(value))
+#endif
 #if defined(GR_FFI_INIT) || defined(GR_FFI_CALL)
 #include "mri.h"
 #include <ffi.h>
@@ -41,6 +52,15 @@
 #else
 void gr_ffi_error(void) __attribute__((noreturn));
 static void *call_blocking_function(void *);
+int gr_ffi_invoke(unsigned n, ffi_type **types, ffi_type *ret, void *fn,
+                  void **values, void *result) {
+  rbffi_blocking_call_t call = {
+      .function = fn, .ffiValues = values, .retval = result};
+  if (ffi_prep_cif(&call.cif, FFI_DEFAULT_ABI, n, ret, types) != FFI_OK)
+    return 0;
+  call_blocking_function(&call);
+  return 1;
+}
 ffi_arg gr_ffi_run(int n, VALUE *args, ffi_type **types, ffi_type *ret,
                    void *fn, char *a, char *b) {
   FFIStorage storage[3];
@@ -54,17 +74,13 @@ ffi_arg gr_ffi_run(int n, VALUE *args, ffi_type **types, ffi_type *ret,
                 : types[i] == &ffi_type_sint  ? &integer
                                               : &size;
   ffi_arg result = 0;
-  rbffi_blocking_call_t call = {
-      .function = fn, .ffiValues = values, .retval = &result};
   rbffi_SetupCallParams(n, args, n, native, storage, values, NULL, 0, Qnil);
   if (a) {
     storage[0].ptr = a;
     storage[1].ptr = b;
   }
-  if (ffi_prep_cif(&call.cif, FFI_DEFAULT_ABI, (unsigned)n, ret, types) !=
-      FFI_OK)
+  if (!gr_ffi_invoke(n, types, ret, fn, values, &result))
     gr_ffi_error();
-  call_blocking_function(&call);
   return result;
 }
 #undef TYPE

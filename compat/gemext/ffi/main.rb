@@ -1,6 +1,21 @@
 require "ffi"
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("ffi") == "1.17.4"
 raise unless FFI.method(:__native_call).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+raise unless FFI.method(:__memory).source_location.first == FFI.method(:__native_call).source_location.first
+memory = FFI::Buffer.alloc_inout(:uint32, 2)
+network = memory.order(:network)
+network.put_uint32(0, 0x01020304)
+raise unless memory.read_bytes(4) == "\x01\x02\x03\x04".b
+memory[1].write_int(-3)
+raise unless memory.get_int(4) == -3
+copy = memory.dup
+memory.clear
+raise unless copy.get_int(4) == -3 && memory.get_int(4).zero?
+begin
+  FFI.__memory(7, "x")
+  raise "short scalar accepted"
+rescue ArgumentError
+end
 module LibProbe
   extend FFI::Library
   ffi_lib FFI::Library::LIBC

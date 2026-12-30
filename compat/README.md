@@ -164,6 +164,21 @@ Per-mode logs, build logs and per-gem JSON reports are in `bin/gemtests`.
 The reports record suite-level native loading. Individual calls can still use
 the fallbacks documented in the [extension checklist](../docs/rails-c-extensions.md).
 
+For ffi, the runner runs the pinned fixture's GNUmakefile with a native
+compiler on the build machine. Selected objects from that build are
+[bound into the extension](../ext/README.md#fixed-ffi-signatures).
+The guest uses the upstream MAKE override to invoke a Ruby checker in a
+child VM. It verifies the arguments, input file list and SHA-256 hashes of
+the inputs and built library before reusing the build. No guest shell or
+host make command is provided. The shared library is checked as a build
+artifact. Calls use the linked objects.
+
+RSpec stops before running examples when a spec fails to load. To also
+diagnose every pinned ffi file in its own VM, run
+`python3 -B compat/gem_suites.py --isolate-ffi ffi`. Per-file logs and
+`results.json` are under `bin/gemtests/ffi.{link,load}.files/`. These
+extra runs do not alter the combined result, exit status or checklist.
+
 The suite runner sets `GRUBY_GUEST_PROCESSES=1` on the packaged script.
 This enables the experimental `ruby.Config.GuestProcesses` option. Ruby
 children run synchronously in fresh Wasm sessions with private copies of the

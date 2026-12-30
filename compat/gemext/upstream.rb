@@ -6,6 +6,7 @@ abort "wrong runtime" unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_MODE
 $LOAD_PATH.unshift("/test", "/test/lib", "/spec", *Dir["/vendor/*/lib"])
 # RBS invokes Bundler in fresh Ruby children. Expose the same pinned gems there.
 ENV["RUBYLIB"] = Dir["/vendor/*/lib"].join(File::PATH_SEPARATOR) if name == "rbs"
+ENV["MAKE"] = "ruby /verify_build.rb" if name == "ffi"
 require "rubygems"
 require(name == "nio4r" ? "nio" : name == "io-console" ? "io/console" : name)
 entry = case name
@@ -32,7 +33,11 @@ if name == "nio4r"
   end
   puts "UPSTREAM_NATIVE nio4r ByteBuffer #{origin}"
 end
-files = if name == "rbs" && !ARGV.empty?
+if name == "ffi"
+  abort "wrong FFI bindings" unless FFI.method(:__bound_call).source_location.first == origin
+  puts "UPSTREAM_NATIVE ffi __bound_call #{origin}"
+end
+files = if %w[rbs ffi].include?(name) && !ARGV.empty?
   ARGV.shift(ARGV.length).map { |path| "/" + path }
 else
   Dir.glob("/" + pattern).sort

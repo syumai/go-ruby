@@ -183,9 +183,11 @@ def compile(root, name, ext)
         file.puts "xml_xpath_context.o: override CPPFLAGS += -DGR_NOKO_XPATH"
         file.puts "html4_entity_lookup.o: override CPPFLAGS += -DGR_NOKO_ENTITY"
       elsif name == "ffi"
-        file.puts %Q{ffi.o Call.o: override CPPFLAGS += -include "#{SDK}/include/gruby/ffi_api.h"}
+        file.puts %Q{ffi.o Call.o Platform.o: override CPPFLAGS += -include "#{SDK}/include/gruby/ffi_api.h"}
         file.puts "ffi.o: override CPPFLAGS += -DGR_FFI_INIT"
         file.puts "Call.o: override CPPFLAGS += -DGR_FFI_CALL"
+        file.puts "Platform.o: override CPPFLAGS += -DGR_FFI_PLATFORM"
+        file.puts %Q{AbstractMemory.o: override CPPFLAGS += -include "#{SDK}/include/gruby/ffi_memory.h"}
       elsif name == "sqlite3"
         file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/sqlite_api.h"}
         file.puts "database.o: override CPPFLAGS += -DGR_SQL_DB"
@@ -266,10 +268,12 @@ def compile(root, name, ext)
     when "prism" then ["-include", "gruby/prism.h", "-I#{root}/include"]
     else []
     end
+    adapter << "-DGR_FFI_BINDINGS" if name == "ffi" && @ffi_objects
     run(*cc, "-fPIC", "-O2", *flags, *adapter, state, "-I#{SDK}/include", "-DGRUBY_INIT=#{symbol}",
         "-DGRUBY_ENTRY=#{entry}", "-c", "#{SDK}/entry.c", "-o", "adapter.o")
     obj = "#{output}/module.o"
     inputs = Shellwords.split(objects) + ["adapter.o"]
+    inputs.concat(@ffi_objects) if name == "ffi" && @ffi_objects
     if darwin
       combined = prune ? "combined.bc" : obj
       run("ld", "-r", "-exported_symbol", "_#{entry}", "-o", combined, *inputs)
@@ -322,12 +326,76 @@ def bootsnap_scanner(root, lib, archive)
   ["ext/bootsnap/extconf.rb"]
 end
 
-def ffi_calls(root, lib, archive)
+# A trusted build may supply precompiled objects and an explicit ABI. The
+# resulting dispatch table never consults guest paths or dynamic symbols.
+def ffi_bindings(lib, notices)
+  path = ENV["GRUBY_FFI_BINDINGS"]
+  return unless path
+  spec = JSON.parse(File.read(path))
+  objects = spec.fetch("objects")
+  abort "expected absolute FFI object paths" unless objects.is_a?(Array) && !objects.empty? &&
+    objects.all? { |p| p.start_with?("/") && p.end_with?(".o") && File.file?(p) }
+  types = {
+    "char" => ["int8_t", "sint8"], "uchar" => ["uint8_t", "uint8"],
+    "short" => ["int16_t", "sint16"], "ushort" => ["uint16_t", "uint16"],
+    "int" => ["int32_t", "sint32"], "uint" => ["uint32_t", "uint32"],
+    "long" => ["long", "slong"], "ulong" => ["unsigned long", "ulong"],
+    "long_long" => ["int64_t", "sint64"], "ulong_long" => ["uint64_t", "uint64"],
+    "bool" => ["_Bool", "uint8"], "float" => ["float", "float"],
+    "double" => ["double", "double"], "void" => ["void", "void"],
+    "buffer_out" => ["int64_t *", "pointer"]
+  }
+  declarations = []
+  entries = []
+  functions = {}
+  spec.fetch("functions").each do |name, signature|
+    args, ret, bytes = signature
+    abort "invalid FFI symbol" unless /\A[A-Za-z_]\w*\z/.match?(name)
+    abort "invalid FFI arguments" unless args.is_a?(Array) && args.length <= 4 && !args.include?("void")
+    if args.include?("buffer_out")
+      abort "invalid FFI output" unless args.last == "buffer_out" && args.count("buffer_out") == 1 &&
+        ret == "void" && Integer === bytes && bytes.between?(1, 4096)
+    else
+      abort "invalid FFI return" if bytes || ret == "buffer_out"
+      bytes = 0
+    end
+    params = args.empty? ? "void" : args.map { |a| types.fetch(a).first }.join(", ")
+    declarations << "extern #{types.fetch(ret).first} #{name}(#{params});"
+    params = args.map { |a| "&ffi_type_#{types.fetch(a).last}" }
+    params << "NULL" if params.empty?
+    functions[name] = [entries.size, args.map(&:to_sym), ret.to_sym, bytes]
+    bools = args.each_index.sum { |i| args[i] == "bool" ? 1 << i : 0 }
+    entries << "{(void *)#{name}, #{args.length}, #{bytes}, #{bools}, &ffi_type_#{types.fetch(ret).last}, {#{params.join(', ')}}}"
+  end
+  abort "empty FFI table" if entries.empty?
+  abort "invalid FFI library" unless String === spec["library"] && !spec["library"].empty?
+  if spec["license"]
+    FileUtils.cp(spec["license"], "#{notices}/FFI-BINDINGS.LICENSE")
+  else
+    File.write("#{notices}/FFI-BINDINGS.REVIEW", "Review licenses for #{spec['library']}")
+  end
+  File.write("#{notices}/FFI-BINDINGS.sha256",
+             objects.map { |p| "#{Digest::SHA256.file(p).hexdigest}  #{File.basename(p)}\n" }.join)
+  File.write("#{SDK}/include/gruby/ffi_bindings.h", <<~C)
+    #{declarations.join("\n")}
+    static const gr_ffi_binding gr_ffi_bindings[] = {
+      #{entries.join(",\n")}
+    };
+  C
+  File.open("#{lib}/ffi.rb", "a") do |f|
+    f.puts "FFI::DynamicLibrary.register(#{spec.fetch('library').dump}, #{functions.inspect})"
+  end
+  objects
+end
+
+def ffi_calls(root, lib, archive, notices)
   unless Digest::SHA256.file(archive).hexdigest == FFI_SOURCE_SHA
     abort "native FFI requires the 1.17.4 source gem"
   end
-  warn "FFI native subset: fixed libc signatures only, system libffi"
+  warn "FFI native subset: build-time signatures, system libffi"
   FileUtils.cp("#{SDK}/include/gruby/ffi.rb", "#{lib}/ffi.rb")
+  FileUtils.cp("#{SDK}/include/gruby/ffi_memory.rb", "#{lib}/gruby_ffi_memory.rb")
+  @ffi_objects = ffi_bindings(lib, notices)
   path = "#{lib}/ffi/library.rb"
   library = File.read(path).sub("require 'ffi/dynamic_library'", "")
   library.sub!(/^    FlagsMap = .*?^    end$/m, "") or abort "missing library flags"
@@ -544,7 +612,7 @@ inputs(sources).each do |archive|
     extensions = case name
     when "nokogiri" then nokogiri_readers(root, lib, archive)
     when "bootsnap" then bootsnap_scanner(root, lib, archive)
-    when "ffi" then ffi_calls(root, lib, archive)
+    when "ffi" then ffi_calls(root, lib, archive, notices)
     when "sqlite3" then sqlite_memory(root, lib, archive)
     when "io-console" then console_output(root, lib, archive)
     when "bigdecimal" then decimal_ops(root, lib, archive)

@@ -79,11 +79,55 @@ static VALUE g_ffi_call(int argc, VALUE *argv, VALUE self) {
   return ret == &ffi_type_ulong ? ULONG2NUM(result)
                                 : INT2NUM((int)(ffi_sarg)result);
 }
+extern uintptr_t gr_ffi_mem_access(int, char *, uintptr_t, int);
+uintptr_t gr_ffi_mem_integer(uint64_t bits, int unsign) {
+  return (uintptr_t)(unsign ? ULL2NUM(bits) : INT2NUM((int64_t)bits));
+}
+uintptr_t gr_ffi_mem_double(double value) { return (uintptr_t)rb_float_new(value); }
+long long gr_ffi_mem_num(uintptr_t value) { return NUM2LL((VALUE)value); }
+double gr_ffi_mem_real(uintptr_t value) { return NUM2DBL((VALUE)value); }
+
+static VALUE g_ffi_memory(VALUE self, VALUE kind, VALUE value) {
+  static const unsigned widths[] = {1,1,2,2,4,4,8,8,4,8};
+  if (!RB_INTEGER_TYPE_P(kind) || NUM2ULL(kind) >= sizeof(widths)/sizeof(widths[0]))
+    rb_raise(rb_eArgError, "invalid memory type");
+  int code = NUM2INT(kind);
+  unsigned width = widths[code];
+  char bytes[8] = {0};
+  if (RB_TYPE_P(value, T_STRING)) {
+    if (RSTRING_LEN(value) != width)
+      rb_raise(rb_eArgError, "wrong memory width");
+    memcpy(bytes, RSTRING_PTR(value), width);
+    return (VALUE)gr_ffi_mem_access(code, bytes, 0, 0);
+  }
+  if (!RB_INTEGER_TYPE_P(value) && !(code >= 8 && TYPE(value) == 'd'))
+    rb_raise(rb_eTypeError, "expected numeric value");
+  gr_ffi_mem_access(code, bytes, (uintptr_t)value, 1);
+  return rb_str_new(bytes, width);
+}
+extern void gr_ffi_measure(uintptr_t);
+void gr_ffi_size(uintptr_t out, const char *name, int size) {
+  rb_ary_push((VALUE)out, rb_utf8_str_new_cstr(name));
+  rb_ary_push((VALUE)out, INT2NUM(size));
+}
+static VALUE g_ffi_abi(VALUE self) {
+  VALUE out = rb_ary_new();
+  gr_ffi_measure((uintptr_t)out);
+  return out;
+}
+#ifdef GR_FFI_BINDINGS
+#include "ffi_bind.h"
+#endif
 extern void Init_ffi_c(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_ffi
 void Init_gruby_ffi(void) {
   Init_ffi_c();
+  rb_define_singleton_method(rb_define_module("FFI"), "__memory", g_ffi_memory, 2);
+#ifdef GR_FFI_BINDINGS
+  rb_define_singleton_method(rb_define_module("FFI"), "__bound_call", g_ffi_bound, 2);
+#endif
+  rb_define_singleton_method(rb_define_module("FFI"), "__abi", g_ffi_abi, 0);
   rb_define_singleton_method(rb_define_module("FFI"), "__native_call",
                              g_ffi_call, -1);
 }
