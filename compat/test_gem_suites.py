@@ -107,6 +107,15 @@ class UpstreamReports(unittest.TestCase):
             del modes["load"]
             self.assertEqual(list(regressions(None, baseline)), ["demo 1 load: missing native result"])
 
+    def test_late_batch_crash_after_summary(self):
+        baseline = "| [ ] demo 1 | 10 / 1 / 0 / 0 / 0 | 10 / 1 / 0 / 0 / 0 |"
+        row = dict(native=True, loaded_all=True, tests=10, failures=1, exit=1,
+                   batches=[dict(exit=1, failures=1), dict(exit=-6, failures=0)])
+        self.assertIn("異常終了", format_row(row))
+        modes = {"link": row, "load": dict(row, batches=[dict(exit=1, failures=1)])}
+        with patch("gem_report.read_reports", return_value=[("demo", "1", modes)]):
+            self.assertEqual(list(regressions(None, baseline)), ["demo 1 link: abnormal exit"])
+
     def test_minitest(self):
         line = "465 runs, 528 assertions, 28 failures, 135 errors, 44 skips"
         self.assertEqual(summary(line), dict(tests=465, assertions=528, failures=28, errors=135, skipped=44))

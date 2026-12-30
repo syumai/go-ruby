@@ -7,6 +7,14 @@ from pathlib import Path
 from gem_suites import RELEASES, REPORT, passed
 
 
+def abnormal_exit(row):
+    # The aggregate exit code is the first nonzero status. An ordinary test
+    # failure in one VM must not hide a later VM crash after its summary.
+    return (row.get("exit") not in (0, 1)
+            or (row["exit"] == 1 and not (row.get("failures") or row.get("errors")))
+            or any(abnormal_exit(batch) for batch in row.get("batches", [])))
+
+
 def format_row(row):
     if not row:
         return "未実行"
@@ -20,7 +28,7 @@ def format_row(row):
         return counts + f"（{row['summarized_files']}/{row['files']} ファイル集計）"
     if not row.get("loaded_all"):
         return counts + "（読込未完了）"
-    if row.get("exit") != 0 and not (row.get("errors") or row.get("failures")):
+    if abnormal_exit(row):
         return counts + "（異常終了）"
     return counts
 
@@ -73,7 +81,7 @@ def regressions(directory, baseline):
                 continue
             if not match[6] and not row.get("loaded_all"):
                 yield f"{label}: incomplete suite"
-            if row.get("exit") not in (0, 1) or (row["exit"] and not (row.get("failures") or row.get("errors"))):
+            if abnormal_exit(row):
                 yield f"{label}: abnormal exit"
             for index, field in enumerate(("tests", "failures", "errors", "skipped", "pending"), 1):
                 old, new = int(match[index]), row.get(field, 0)
