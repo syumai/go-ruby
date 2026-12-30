@@ -15,6 +15,8 @@ def format_row(row):
         return "集計前に停止"
     counts = " / ".join(str(row.get(k, 0)) for k in
                         ("tests", "failures", "errors", "skipped", "pending"))
+    if "summarized_files" in row and row["summarized_files"] != row["files"]:
+        return counts + f"（{row['summarized_files']}/{row['files']} ファイル集計）"
     if not row.get("loaded_all"):
         return counts + "（読込未完了）"
     if row.get("exit") != 0 and not (row.get("errors") or row.get("failures")):

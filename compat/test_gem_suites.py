@@ -67,6 +67,7 @@ class UpstreamReports(unittest.TestCase):
             self.assertEqual(row["exit"], 124)
             self.assertEqual(row["summarized_files"], 1)
             self.assertEqual(row["tests"], 2)
+            self.assertIn("1/2 ファイル集計", format_row(dict(row, native=True)))
 
     def test_checklist(self):
         self.assertEqual(format_row(None), "未実行")
