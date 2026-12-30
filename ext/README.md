@@ -219,7 +219,8 @@ keyword hash.
 
 The SDK marshals signed or unsigned 64-bit integers, doubles, booleans,
 nil, strings, symbols, arrays, hashes and SDK TypedData. Repeated input
-references preserve identity. Ordinary object receivers expose snapshots
+references preserve identity. With protocol 10, other positional arguments
+can also round-trip as opaque guest references. Ordinary object receivers expose snapshots
 of instance variables for simple attribute reads. Strings are treated as
 UTF-8 or bytes.
 
@@ -247,7 +248,8 @@ SDK protocol 5 adds guest-managed reference slots to allocated TypedData.
 Use `gruby_ref_set(self, index, object)` and `gruby_ref_get(self, index)`
 on an existing instance. Keep integer slot indices in the struct. The
 guest owns and traces the array, including self-references. Values returned
-from a slot are opaque handles valid for the current call. Return them to
+from a slot are opaque handles valid for the current call, except for
+nil and booleans, which retain their Ruby truth values. Return them to
 Ruby to recover the original object. Set a slot to Qnil to release it.
 The usual 4,096-value and frame limits still apply.
 
@@ -281,6 +283,12 @@ system call or uncooperative native method to return. See the
 Callback methods have no direct linear memory access. Integers, floats,
 symbols and booleans are available in C. Strings are read-only snapshots.
 Other guest objects are opaque references that can be passed back to Ruby.
+On opaque arguments, `rb_ary_entry`, `rb_ary_store`, `rb_hash_aref`,
+`rb_hash_lookup2`, `rb_hash_lookup`, `rb_hash_aset` and `rb_hash_delete`
+dispatch Ruby methods on the live receiver. This preserves custom key
+equality, defaults and mutations on exceptions. Overrides of `[]`, `[]=`,
+`fetch` and `delete` also run. Use ordinary methods for direct access to
+the SDK's local containers.
 The 64 KiB input budget includes copied strings and callback replies.
 Protocol 7 allows a callback to enter the same module recursively
 up to 16 levels. Each suspended invocation keeps a separate native

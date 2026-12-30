@@ -175,8 +175,7 @@ static inline VALUE rb_str_cat(VALUE v, const char *ptr, long n) {
   v->ptr[len] = 0;
   return v;
 }
-// Read attribute snapshots without re-entering the guest or retaining its
-// objects.
+// Only resumable methods can consult the live guest object.
 static inline int rb_respond_to(VALUE obj, ID id) {
   if (gruby_sdk_state.callback) {
     VALUE name = ID2SYM(id);

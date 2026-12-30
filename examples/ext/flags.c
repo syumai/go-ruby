@@ -104,6 +104,12 @@ static VALUE calculate(VALUE self, VALUE target, VALUE x) {
   VALUE z = rb_funcall(target, rb_intern("adjust"), 1, y);
   return INT2NUM(NUM2INT(z) + 1);
 }
+static VALUE transfer(VALUE self, VALUE h, VALUE key, VALUE a) {
+  VALUE previous = rb_hash_aref(h, key);
+  rb_hash_aset(h, key, rb_ary_entry(a, -1));
+  rb_ary_store(a, -1, previous);
+  return rb_hash_delete(h, key);
+}
 static VALUE yield_twice(VALUE self, VALUE item) {
   if (rb_block_given_p() && !rb_respond_to(rb_block_proc(), rb_intern("call")))
     rb_raise(rb_eArgError, "invalid block");
@@ -146,6 +152,11 @@ static VALUE pair_set(VALUE self, VALUE first, VALUE last) {
     rb_raise(rb_eArgError, "pair changed");
   return self;
 }
+static VALUE pair_truthy(VALUE self) {
+  pair_box *p;
+  TypedData_Get_Struct(self, pair_box, &pair_type, p);
+  return RTEST(p->first) ? Qtrue : Qfalse;
+}
 static VALUE pair_read(VALUE self) {
   pair_box *p;
   TypedData_Get_Struct(self, pair_box, &pair_type, p);
@@ -170,4 +181,6 @@ static void register_objects(VALUE flags) {
   rb_define_alloc_func(pair, allocate_pair);
   rb_define_method(pair, "replace", pair_set, 2);
   rb_define_method(pair, "values", pair_read, 0);
+  rb_define_method(pair, "truthy?", pair_truthy, 0);
+  gruby_define_callback_method(flags, "transfer", transfer, 3);
 }

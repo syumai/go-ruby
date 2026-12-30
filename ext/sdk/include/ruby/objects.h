@@ -12,12 +12,21 @@ static inline void rb_check_frozen(VALUE v) {
              "can't modify frozen object");
 }
 static inline VALUE rb_ary_entry(VALUE a, long i) {
+  if (gruby_sdk_state.callback && TYPE(a) == 'o') {
+    VALUE index = g_num(i);
+    return gruby_sdk_state.callback(a, "[]", 1, &index);
+  }
   long n = RARRAY_LEN(a);
   if (i < 0)
     i += n;
   return i < 0 || i >= n ? Qnil : a->items[i];
 }
 static inline void rb_ary_store(VALUE a, long i, VALUE x) {
+  if (gruby_sdk_state.callback && TYPE(a) == 'o') {
+    VALUE args[] = {g_num(i), x};
+    gruby_sdk_state.callback(a, "[]=", 2, args);
+    return;
+  }
   long n = RARRAY_LEN(a);
   rb_check_frozen(a);
   if (i < 0)
@@ -158,12 +167,24 @@ static inline size_t g_position(VALUE h, VALUE key) {
   return h->len;
 }
 static inline VALUE rb_hash_lookup2(VALUE h, VALUE key, VALUE fallback) {
+  if (gruby_sdk_state.callback && TYPE(h) == 'o') {
+    VALUE args[] = {key, fallback};
+    return gruby_sdk_state.callback(h, "fetch", 2, args);
+  }
   size_t i = g_position(h, key);
   return i < h->len ? h->items[i + 1] : fallback;
 }
-#define rb_hash_aref(h, k) rb_hash_lookup2(h, k, Qnil)
-#define rb_hash_lookup rb_hash_aref
+#define rb_hash_lookup(h, k) rb_hash_lookup2(h, k, Qnil)
+static inline VALUE rb_hash_aref(VALUE h, VALUE key) {
+  if (gruby_sdk_state.callback && TYPE(h) == 'o')
+    return gruby_sdk_state.callback(h, "[]", 1, &key);
+  return rb_hash_lookup(h, key);
+}
 static inline VALUE rb_hash_aset(VALUE h, VALUE key, VALUE value) {
+  if (gruby_sdk_state.callback && TYPE(h) == 'o') {
+    VALUE args[] = {key, value};
+    return gruby_sdk_state.callback(h, "[]=", 2, args);
+  }
   rb_check_frozen(h);
   size_t i = g_position(h, key);
   if (i == h->len) {
@@ -174,6 +195,9 @@ static inline VALUE rb_hash_aset(VALUE h, VALUE key, VALUE value) {
   return value;
 }
 static inline VALUE rb_hash_delete(VALUE h, VALUE key) {
+  if (gruby_sdk_state.callback && TYPE(h) == 'o') {
+    return gruby_sdk_state.callback(h, "delete", 1, &key);
+  }
   rb_check_frozen(h);
   size_t i = g_position(h, key);
   if (i == h->len)

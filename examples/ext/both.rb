@@ -229,3 +229,44 @@ answer = Flags.yield_twice(item) do |x, y|
   x + 1
 end
 raise unless answer == 42
+
+# An opaque object can be stored even when its only root is the guest slot.
+pair = Flags::Pair.new
+previous = GC.stress
+begin
+  GC.stress = true
+  pair.replace(Object.new, pair)
+  obj, owner, count = pair.values
+  raise unless owner.equal?(pair) && count == 1 && pair.truthy?
+  2.times do
+    raise unless pair.values.first.equal?(obj)
+    pair.replace(pair, obj)
+    raise unless pair.values[1].equal?(obj)
+    pair.replace(obj, pair)
+  end
+  pair.replace(false, true)
+  raise if pair.truthy?
+  pair.replace(nil, nil)
+  raise unless pair.values == [nil, nil, 7]
+ensure
+  GC.stress = previous
+end
+
+key_class = Class.new do
+  def hash = 42
+  def eql?(other) = other.instance_of?(self.class)
+end
+key = key_class.new
+table = Hash.new { |_, k| k }
+table[key] = 11
+items = [42]
+raise unless Flags.transfer(table, key_class.new, items) == 42
+raise unless table.empty? && items == [11]
+raise unless Flags.transfer(table, key, items) == 11
+raise unless items.first.equal?(key) && table.empty?
+begin
+  Flags.transfer(table, key, [])
+  raise "expected IndexError"
+rescue IndexError
+  raise unless table.key?(key) && table[key].nil?
+end

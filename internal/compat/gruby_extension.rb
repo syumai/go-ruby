@@ -141,7 +141,7 @@ module GrubyExtension
           end
           ["D", body]
         else
-          raise TypeError, "unsupported extension argument" if depth.zero?
+          raise TypeError, "unsupported extension argument" if depth.zero? && @managed != :identity
           ["o", ""]
         end
       end
@@ -156,7 +156,13 @@ module GrubyExtension
       slots.each do |item|
         @roots << item
         @next += 1
-        body << record(item.nil? ? "n" : "o", "")
+        tag = case item
+              when nil then "n"
+              when true then "t"
+              when false then "f"
+              else "o"
+              end
+        body << record(tag, "")
       end
       @roots << slots
       @next += 1
@@ -166,7 +172,7 @@ module GrubyExtension
     def record(tag, data)
       # Child records have already charged their own bytes.
       @bytes += case tag
-                when "A", "H", "a", "h", "K", "L", "k", "l" then 10
+                when "A", "H", "a", "h", "K", "L", "k", "l", "Q", "q" then 10
                 else 6 + data.bytesize
                 end
       raise ArgumentError, "extension input exceeds 64 KiB" if @bytes > 65536
