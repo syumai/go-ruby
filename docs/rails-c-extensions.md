@@ -17,7 +17,7 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 ## ネイティブ SDK の検証状況
 
 標準同梱の Wasm 版とは別に、明示的に `-ext` を指定した場合を集計する。
-両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 8 件、未対応 5 件。
+両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 9 件、未対応 4 件。
 各チェックは対象 API を実行し、`wasm32-wasi`、実行モード、Gem バージョン、
 SDK が生成したメソッドの定義元を確認する。Gem 全体の互換性は別途検証する。
 
@@ -28,7 +28,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | bcrypt_pbkdf 1.1.2 | ✅ | ✅ | 既知の入力と出力の一致 |
 | ed25519 1.4.0 | ✅ | ✅ | 上流の起動時自己テスト、署名と検証 |
 | puma 8.2.1 | ✅ | ✅ | HTTP パーサーのみ。分割入力、GC、本文、リセット、例外。SSL 無効 |
-| bigdecimal | 未 | 未 | ruby/atomic.h |
+| bigdecimal 4.1.4 | 部分 | 部分 | 有限値の比較と精度制限なしの乗算に VpComp と VpMult を使用。丸め、異種型、特殊値は上流 Wasm 版 |
 | json 3.3.2 | 部分 | 部分 | JSON.generate の UTF-8、整数・浮動小数点、配列、Hash。解析、オプション指定は上流 Wasm 版 |
 | date 3.7.1 | 部分 | 部分 | 上流 date_core.c の暦日・通日・ISO 週日・うるう年判定。Date の生成、解析、特殊な引数は上流 Wasm 版 |
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
@@ -58,6 +58,7 @@ sh scripts/test-rbs.sh
 sh scripts/test-date.sh
 sh scripts/test-msgpack.sh
 sh scripts/test-json.sh
+sh scripts/test-bigdecimal.sh
 sh scripts/test-locked-subsets.sh
 # 新規 Rails アプリの Gemfile と Gemfile.lock を一時ディレクトリにコピーして検証
 GRUBY_GEM_PLATFORM=arm64-darwin \
@@ -150,7 +151,7 @@ sh scripts/test-rails-extensions.sh /path/to/rails-app
 | puma | あり、SSL 除外 | 8.2.1 の HTTP パーサー |
 | nokogiri、openssl、nio4r、pg、mysql2 | なし | 対象外 |
 
-部分対応の 8 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs date msgpack json` で指定する。
+部分対応の 9 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs date msgpack json bigdecimal` で指定する。
 ロックファイルから指定した Gem のみをビルドし、対象外バージョンやハッシュの不一致で停止する。
 Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers) で検証。ビルド時と実行時にシステムの libxml2 が必要。
 
@@ -180,5 +181,6 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 | 2026-12-30 | rbs 4.4.1 | 2a4d7c5 link / load | 11 拡張の統合試験、型定義ファイルの読み込み | C パーサーと JRuby 用変換処理 |
 | 2026-12-30 | date 3.7.1 | f499a8e link / load | 90 ケースを Wasm 版と照合、12 拡張の統合試験 | 既定の改暦日 |
 | 2026-12-30 | msgpack 1.8.8 | 2bae9f6 link / load | 13 拡張の統合試験、バイト列の一致と復号 | 復号は Wasm 版 |
+| 2026-12-30 | json 3.3.2 | d406f99 link / load | 14 拡張の統合試験、数値・エスケープの比較 | 解析は Wasm 版 |
 
 関連資料は [Rails 全体の互換性](rails-coverage.md) と [ランタイムの制約](runtime.md) を参照。

@@ -15,6 +15,7 @@ SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
+DECIMAL_SOURCE_SHA = "786b23cdc1f7d300c68400d618781cf8c812a5eceb657e7792774569a8cae593"
 JSON_SOURCE_SHA = "c0bb984ea82012f44b89384d10769b0898030c1068acc5f1cd1b4f2d7ff17759"
 MSGPACK_SOURCE_SHA = "c7eab4ba08d2b272bf1d8bf1c2f9342b90d8e7a230efd2bf66389052f123320e"
 DATE_SOURCE_SHA = "43ee12d968755d823e88b146f226e4d82895988d213aeb3bba7b2583b5e9ded7"
@@ -24,6 +25,7 @@ NIO_SOURCE_SHA = "7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad4657
 OPENSSL_SOURCE_SHA = "b5e2d34361ff57a5d8d66ca998da106c07810af57c95b840a470edd65bf2f207"
 NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
 SUBSETS = {
+  "bigdecimal" => ["4.1.4", DECIMAL_SOURCE_SHA],
   "json" => ["3.3.2", JSON_SOURCE_SHA],
   "msgpack" => ["1.8.8", MSGPACK_SOURCE_SHA],
   "date" => ["3.7.1", DATE_SOURCE_SHA],
@@ -224,6 +226,32 @@ def nokogiri_readers(root, lib, archive)
     abort "libxml2 headers required" unless have_header("libxml/HTMLparser.h")
     create_makefile("gruby_nokogiri")
   RUBY
+  ["gruby/extconf.rb"]
+end
+
+def decimal_ops(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == DECIMAL_SOURCE_SHA
+    abort "native BigDecimal requires the 4.1.4 source gem"
+  end
+  warn "BigDecimal native subset: finite comparison and exact multiplication"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  header = File.read("#{root}/ext/bigdecimal/bigdecimal.h")
+  source = File.read("#{root}/ext/bigdecimal/bigdecimal.c")
+  File.open("#{dir}/real.h", "w") do |out|
+    out.puts header.lines.grep(/^#define (?:DECDIG|DECDIG_DBL|BIGDECIMAL_BASE|BIGDECIMAL_COMPONENT_FIGURES|VP_SIGN_\w+) /)
+    out.puts header[/^typedef struct \{\n    size_t MaxPrec.*?^\} Real;/m] || abort("missing Real")
+    out.puts header[/^#define VpGetSign.*?^#define VpIsOne[^\n]+/m] || abort("missing sign macros")
+    out.puts source.lines.grep(/^#define (?:VPMULT_BATCH_SIZE|NTT_MULTIPLICATION_THRESHOLD) /)
+  end
+  File.open("#{dir}/decimal_ops.h", "w") do |out|
+    %w[VpNmlz VpComp VpMult].each do |fn|
+      out.puts source[/^(?:static|VP_EXPORT) (?:int|size_t)\n#{fn}\(.*?^\}/m] || abort("missing #{fn}")
+    end
+  end
+  File.write("#{dir}/bridge.c", "#include <gruby/bigdecimal.h>\n")
+  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_bigdecimal')\n")
+  File.open("#{lib}/bigdecimal.rb", "a") { |f| f.puts "\n", File.read("#{SDK}/include/gruby/bigdecimal.rb") }
   ["gruby/extconf.rb"]
 end
 
@@ -487,6 +515,7 @@ inputs(sources).each do |archive|
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     extensions = case name
     when "nokogiri" then nokogiri_readers(root, lib, archive)
+    when "bigdecimal" then decimal_ops(root, lib, archive)
     when "json" then json_generator(root, lib, archive)
     when "msgpack" then msgpack_writer(root, lib, archive)
     when "date" then date_calendar(root, lib, archive)

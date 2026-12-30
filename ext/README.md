@@ -223,6 +223,17 @@ string or symbol keys, UTF-8 strings, symbols, small integers, finite
 floats, booleans and nil. The built-in Wasm extension handles parsing,
 options and other input types. Run `sh scripts/test-json.sh` for both modes.
 
+### BigDecimal arithmetic
+
+`gruby ext build -o decimal.grubyext bigdecimal@4.1.4` compiles VpMult,
+VpComp and VpNmlz. The SDK converts split components to bounded native
+operands and returns the exact product as decimal text. Finite BigDecimal
+pairs with up to 1143 significant digits per operand and absolute exponents
+up to one million use native comparison and unlimited-precision multiplication.
+Other cases and precision-limited multiplication stay in Wasm. The
+[regression test](../scripts/test-bigdecimal.sh) compares both modes against
+Wasm, including signed zero and multi-batch carry propagation.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),
