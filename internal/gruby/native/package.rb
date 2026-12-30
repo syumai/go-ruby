@@ -15,9 +15,16 @@ SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
+PRISM_SOURCE_SHA = "1a12f07cfc8627ae13036759d3b02347752badaadd596a2e98b88d12f38d3ad3"
 NIO_SOURCE_SHA = "7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad465709"
 OPENSSL_SOURCE_SHA = "b5e2d34361ff57a5d8d66ca998da106c07810af57c95b840a470edd65bf2f207"
 NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
+SUBSETS = {
+  "prism" => ["2.3.0", PRISM_SOURCE_SHA],
+  "nio4r" => ["2.8.1", NIO_SOURCE_SHA],
+  "openssl" => ["4.1.0", OPENSSL_SOURCE_SHA],
+  "nokogiri" => ["1.20.0", NOKOGIRI_SOURCE_SHA]
+}
 KNOWN = %w[
   bcrypt bigdecimal bootsnap date debug erb json msgpack prism puma racc rbs
   sqlite3 stringio strscan websocket-driver nokogiri pg mysql2 nio4r openssl
@@ -55,10 +62,7 @@ def inputs(sources)
     return sources.map do |source|
       next File.absolute_path(source) if source.end_with?(".gem")
       name, version = source.split("@", 2)
-      pinned, sha = DEFAULTS[name]
-      pinned, sha = "2.8.1", NIO_SOURCE_SHA if name == "nio4r"
-      pinned, sha = "4.1.0", OPENSSL_SOURCE_SHA if name == "openssl"
-      pinned, sha = "1.20.0", NOKOGIRI_SOURCE_SHA if name == "nokogiri"
+      pinned, sha = DEFAULTS[name] || SUBSETS[name]
       version ||= pinned
       abort "specify #{name}@VERSION" unless version
       fetch(name, version, version == pinned ? sha : nil)
@@ -79,6 +83,24 @@ def inputs(sources)
     hashes[[n,v]] = d
   end
   specs = lock.scan(/^GEM\n((?:[ \t].*\n)*)/).flat_map { |block| block.first.scan(/^    ([\w.-]+) \(([\w.]+)(?:-[^)]*)?\)$/) }
+  unless sources.empty?
+    # Explicit selection is exact and all-or-nothing, even for lockfiles
+    # containing multiple platform variants. Never silently drop a request.
+    selected = sources.uniq.map do |name|
+      pin = DEFAULTS[name] || SUBSETS[name]
+      abort "unknown native SDK gem: #{name}" unless pin
+      versions = specs.select { |n,_| n == name }.map(&:last).uniq
+      abort "expected one locked version of #{name}" unless versions.size == 1
+      version = versions.first
+      if (SUBSETS.key?(name) || %w[puma racc].include?(name)) && version != pin.first
+        abort "#{name} SDK requires #{pin.first}, lockfile has #{version}"
+      end
+      digest = hashes[[name, version]] || (version == pin.first ? pin.last : nil)
+      abort "unexpected source checksum for #{name}" if SUBSETS.key?(name) && digest != pin.last
+      [name, version, digest]
+    end
+    return selected.map { |args| fetch(*args) }
+  end
   other = specs.map(&:first).uniq & (KNOWN - SDK_GEMS)
   warn "Outside the native SDK subset (not packaged): #{other.join(', ')}" unless other.empty?
   specs.uniq.select do |n,v|
@@ -194,6 +216,26 @@ def nokogiri_readers(root, lib, archive)
     abort "libxml2 headers required" unless have_header("libxml/HTMLparser.h")
     create_makefile("gruby_nokogiri")
   RUBY
+  ["gruby/extconf.rb"]
+end
+
+def prism_parser(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == PRISM_SOURCE_SHA
+    abort "native Prism parser requires the 2.3.0 source gem"
+  end
+  warn "Prism native subset: libprism and the upstream Ruby deserializer"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  FileUtils.cp(Dir.glob("#{root}/src/*.c"), dir)
+  File.write("#{dir}/bridge.c", "#include <gruby/prism.h>\n")
+  File.write("#{dir}/extconf.rb", <<~'RUBY')
+    require "mkmf"
+    $CPPFLAGS << " -I../include"
+    create_makefile("gruby_prism")
+  RUBY
+  loader = File.read("#{lib}/prism.rb")
+  loader.sub!(/^# This is a Ruby implementation of the prism parser.*\z/m, "") or abort "missing Prism loader"
+  File.write("#{lib}/prism.rb", loader + File.read("#{SDK}/include/gruby/prism.rb"))
   ["gruby/extconf.rb"]
 end
 
@@ -331,6 +373,7 @@ inputs(sources).each do |archive|
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     extensions = case name
     when "nokogiri" then nokogiri_readers(root, lib, archive)
+    when "prism" then prism_parser(root, lib, archive)
     when "nio4r" then nio_buffer(root, lib, archive)
     when "openssl" then openssl_subset(root, lib, archive)
     else spec.extensions

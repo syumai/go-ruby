@@ -17,7 +17,7 @@ func buildExtensions(ctx context.Context, args []string, out, diagnostics io.Wri
 		fmt.Fprintln(diagnostics, "Use trusted sources only. GRUBYNATIVE=link (default) or load selects native code at app build time.")
 		fmt.Fprintln(diagnostics, "GRUBY_RUBY selects the build Ruby for extconf.rb. Applications keep the Wasm interpreter.")
 		fmt.Fprintln(diagnostics, "gruby ext build [-sdk DIR] [-prelink] [-o DIR] name@version | file.gem ...")
-		fmt.Fprintln(diagnostics, "gruby ext build [-sdk DIR] [-prelink] -o DIR -lock Gemfile.lock [-pins FILE | -resolve]")
+		fmt.Fprintln(diagnostics, "gruby ext build [-sdk DIR] [-prelink] -o DIR -lock Gemfile.lock [-pins FILE | -resolve] [gem-name ...]")
 		fmt.Fprintln(diagnostics, "gruby ext build [-I DIR] [-o DIR] file.c [library.a ...]")
 	}
 	fs := flag.NewFlagSet("gruby ext build", flag.ContinueOnError)
@@ -47,7 +47,7 @@ func buildExtensions(ctx context.Context, args []string, out, diagnostics io.Wri
 		return 2
 	}
 	if (*lock != "" && *dest != "") || (fs.NArg() > 0 && !strings.HasSuffix(fs.Arg(0), ".c")) {
-		if *plan || *wasmOnly || *output != "" || len(include) > 0 || (*lock != "" && fs.NArg() > 0) || (*lock == "" && (*resolve || *pins != "")) {
+		if *plan || *wasmOnly || *output != "" || len(include) > 0 || (*lock != "" && fs.NArg() > 0 && (*prelink || *dest == "")) || (*lock == "" && (*resolve || *pins != "")) {
 			fs.Usage()
 			return 2
 		}

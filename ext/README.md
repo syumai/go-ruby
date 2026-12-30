@@ -80,7 +80,17 @@ gruby build -ext gems.grubyext -o app main.rb
 ./app licenses -strict
 ```
 
-The native lockfile selection covers bcrypt, bcrypt_pbkdf, ed25519, erb, escape_utils,
+To select only named gems, append their names after the options.
+This also allows explicit opt-in to partial packages. Each requested gem
+must resolve to one supported version in the lockfile. Platform variants
+of the same version share the verified source gem. The build rejects
+missing names, ambiguous versions and conflicting source checksums.
+
+```sh
+gruby ext build -lock Gemfile.lock -o selected.grubyext nokogiri openssl nio4r prism
+```
+
+The automatic native lockfile selection covers bcrypt, bcrypt_pbkdf, ed25519, erb, escape_utils,
 fast-stemmer, fast_blank, jaro_winkler, levenshtein, murmurhash3,
 puma 8.2.1, racc 1.8.1, rdiscount and websocket-driver. Puma builds the upstream HTTP
 parser with SSL disabled. The SDK stores its request and body as guest
@@ -158,6 +168,18 @@ linear memory and validates offsets on each call. Capacity is limited to
 block execution in Ruby. Selector and Monitor use the gem's Ruby sources.
 The package does not expose host descriptors, read_from, write_to or libev.
 Use `sh scripts/test-nio4r.sh` to check both modes.
+
+### Prism parser
+
+`gruby ext build -o prism.grubyext prism@2.3.0` compiles libprism from
+the source gem. The adapter calls its serialization API and passes the
+result to the gem's Ruby deserializer. The MRI bindings are omitted.
+The parser supports default options and freezing the result. File helpers
+read bytes in the guest. Filepath metadata and custom parser options are
+unavailable. Serialized output must fit the SDK frame.
+
+Run `sh scripts/test-prism.sh` for ASTs, tokens, comments, syntax errors
+and serialization in both modes.
 
 ## Choosing a backend
 

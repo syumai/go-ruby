@@ -17,7 +17,7 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 ## ネイティブ SDK の検証状況
 
 標準同梱の Wasm 版とは別に、明示的に `-ext` を指定した場合を集計する。
-両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 3 件、未対応 10 件。
+両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 4 件、未対応 9 件。
 各チェックは対象 API を実行し、`wasm32-wasi`、実行モード、Gem バージョン、
 SDK が生成したメソッドの定義元を確認する。Gem 全体の互換性は別途検証する。
 
@@ -39,7 +39,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、GC と例外。Selector は上流 Ruby、libev と FD 操作は未対応 |
 | bootsnap | 未 | 未 | ファイルパスとシステム例外の API |
 | ffi | 未 | 未 | ffi.h と libffi |
-| prism | 未 | 未 | prism/extension.h の探索 |
+| prism 2.3.0 | 部分 | 部分 | 上流 libprism で構文木、トークン、コメント、エラーを生成。Gem の Ruby デシリアライザーを使用。MRI 用バインディングと詳細オプションは対象外 |
 | rbs | 未 | 未 | rbs/defines.h の探索 |
 | io-console | 未 | 未 | ruby/io.h と端末操作 |
 
@@ -53,6 +53,8 @@ sh scripts/test-gem-extensions.sh
 sh scripts/test-nokogiri.sh
 sh scripts/test-openssl.sh
 sh scripts/test-nio4r.sh
+sh scripts/test-prism.sh
+sh scripts/test-locked-subsets.sh
 # 新規 Rails アプリの Gemfile と Gemfile.lock を一時ディレクトリにコピーして検証
 GRUBY_GEM_PLATFORM=arm64-darwin \
 GRUBY_BUNDLER_SHA256=06422046a19bb67b046795d744a662f01d03a7c5e8ef44afbc3431f31c8dee2f \
@@ -167,5 +169,6 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 | 2026-12-30 | racc 1.8.1 | b94d8cd link / load | 解析、エラー、早期終了 | フレームサイズ制限 |
 | 2026-12-30 | nokogiri 1.20.0 | 2a9a5c8 link / load | XML、HTML4 の読み込みとライセンス確認 | DOM は互換層 |
 | 2026-12-30 | openssl 4.1.0 | a1db5c3 link / load | 8 拡張を同時に読み込み Active Support の署名と暗号化を確認 | libcrypto が必要 |
+| 2026-12-30 | nio4r 2.8.1 | 1e18ea9 link / load | ByteBuffer と GC、境界条件を確認 | 最大 16 KiB、libev なし |
 
 関連資料は [Rails 全体の互換性](rails-coverage.md) と [ランタイムの制約](runtime.md) を参照。
