@@ -19,6 +19,16 @@ func TestGuestProcesses(t *testing.T) {
    p IO.popen({"FOO"=>"guest"}, ["ruby", "-e", "print ENV['FOO']"], &:read)
    p IO.popen("ruby -v", &:read).strip == RUBY_DESCRIPTION
  end`, "\"123\\n\"\n\"from guest\\n\"\n\"from guest\\n\"\n\"guest\"\ntrue\n"},
+		{`class Worker < Thread
+   def initialize(n, &block) = super(n + 1, &block)
+ end
+ t = Worker.new(41) { |n| [Thread.current.class, n] }
+ p t.join.equal?(t), t.value
+ s = Class.new(Thread)
+ [:new, :start, :fork].each do |method|
+   t = s.public_send(method) { raise "stopped task ran" }
+   raise unless t.class == s && Thread.kill(t).equal?(t) && !t.alive?
+ end`, "true\n[Worker, 42]\n"},
 		{`parent = Thread.current
  parent[:key] = :main
  child = Thread.new do

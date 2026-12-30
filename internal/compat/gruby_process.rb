@@ -247,7 +247,11 @@ module GuestProcess
         true
       end
     end
+  end
 
+  # Reuse the scheduler for Thread subclasses without changing their class
+  # or bypassing their own initialize methods.
+  module CooperativeThread
     def initialize(*args, &block)
       Kernel.raise ThreadError, "must be called with a block" unless block
       begin
@@ -309,7 +313,10 @@ module GuestProcess
       @fiber = nil
       self
     end
+    alias exit kill
+    alias terminate kill
   end
+  Task.include(CooperativeThread)
 end
 
 class << IO
@@ -514,6 +521,8 @@ Thread::Mutex.prepend(GuestProcess::MutexWait)
 
 class Thread
   class << self
+    alias guest_native_new new
+    alias guest_native_kill kill
     alias guest_native_current current
     alias guest_native_list list
     def current
@@ -530,8 +539,17 @@ class Thread
     end
     nil
   end
-  def self.new(*args, &block) = GuestProcess::Task.new(*args, &block)
+  def self.new(*args, &block)
+    return GuestProcess::Task.new(*args, &block) if equal?(Thread)
+    include GuestProcess::CooperativeThread unless self < GuestProcess::CooperativeThread
+    guest_native_new(*args, &block)
+  end
   def self.start(*args, &block) = new(*args, &block)
+  def self.fork(*args, &block) = start(*args, &block)
+  def self.kill(thread)
+    return thread.kill if GuestProcess::CooperativeThread === thread
+    guest_native_kill(thread)
+  end
 end
 
 # Isolated, one-shot Ractors. Use the source retained by the VM, never
