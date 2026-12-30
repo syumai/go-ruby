@@ -1,0 +1,36 @@
+require "gruby_json"
+class << JSON
+  alias __wasm_generate generate
+  def generate(value, opts = nil)
+    return __wasm_generate(value, opts) unless opts.nil? && __native_json?(value, 0)
+    begin
+      __native_generate(value)
+    rescue ArgumentError, RangeError
+      __wasm_generate(value)
+    end
+  end
+
+  private
+  def __native_json?(value, depth)
+    return false if depth > 16
+    case value
+    when String
+      value.instance_of?(String) && value.encoding == Encoding::UTF_8 &&
+        value.valid_encoding? && value.bytesize < 64000
+    when Symbol
+      __native_json?(value.name, depth)
+    when Integer
+      value.bit_length <= 62
+    when Float
+      value.finite?
+    when Array
+      value.instance_of?(Array) && value.size < 4096 && value.all? { |v| __native_json?(v, depth + 1) }
+    when Hash
+      value.instance_of?(Hash) && value.size < 2048 && value.all? do |k, v|
+        (String === k || Symbol === k) && __native_json?(k, depth + 1) && __native_json?(v, depth + 1)
+      end
+    when nil, true, false then true
+    else false
+    end
+  end
+end

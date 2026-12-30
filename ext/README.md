@@ -213,6 +213,16 @@ path for simple values, UTF-8 and binary strings, arrays and hashes.
 IO, options, registered types and unpacking retain the Wasm implementation.
 Run `sh scripts/test-msgpack.sh` for byte comparisons and round trips.
 
+### JSON generator
+
+`gruby ext build -o generator.grubyext json@3.3.2` compiles the source
+gem's UTF-8 escape code, literal, number and container writers, including
+fpconv and jeaiii. The SDK supplies bounded storage and type dispatch.
+The default `JSON.generate` path handles plain arrays, hashes with uniform
+string or symbol keys, UTF-8 strings, symbols, small integers, finite
+floats, booleans and nil. The built-in Wasm extension handles parsing,
+options and other input types. Run `sh scripts/test-json.sh` for both modes.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),

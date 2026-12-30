@@ -15,6 +15,7 @@ SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
+JSON_SOURCE_SHA = "c0bb984ea82012f44b89384d10769b0898030c1068acc5f1cd1b4f2d7ff17759"
 MSGPACK_SOURCE_SHA = "c7eab4ba08d2b272bf1d8bf1c2f9342b90d8e7a230efd2bf66389052f123320e"
 DATE_SOURCE_SHA = "43ee12d968755d823e88b146f226e4d82895988d213aeb3bba7b2583b5e9ded7"
 RBS_SOURCE_SHA = "8a2a1d5c601d2e20561d3a9925a9eb8cdca6480fde5b6ed022e4c325cf3c539a"
@@ -23,6 +24,7 @@ NIO_SOURCE_SHA = "7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad4657
 OPENSSL_SOURCE_SHA = "b5e2d34361ff57a5d8d66ca998da106c07810af57c95b840a470edd65bf2f207"
 NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
 SUBSETS = {
+  "json" => ["3.3.2", JSON_SOURCE_SHA],
   "msgpack" => ["1.8.8", MSGPACK_SOURCE_SHA],
   "date" => ["3.7.1", DATE_SOURCE_SHA],
   "rbs" => ["4.4.1", RBS_SOURCE_SHA],
@@ -222,6 +224,40 @@ def nokogiri_readers(root, lib, archive)
     abort "libxml2 headers required" unless have_header("libxml/HTMLparser.h")
     create_makefile("gruby_nokogiri")
   RUBY
+  ["gruby/extconf.rb"]
+end
+
+def json_generator(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == JSON_SOURCE_SHA
+    abort "native JSON generator requires the 3.3.2 source gem"
+  end
+  warn "JSON native subset: default UTF-8 generation, with Wasm parser"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  src = File.read("#{root}/ext/json/ext/generator/generator.c")
+  base = "#{root}/ext/json/ext"
+  FileUtils.cp("#{base}/vendor/fpconv.c", "#{dir}/fpconv.h")
+  FileUtils.cp("#{base}/vendor/jeaiii-ltoa.h", dir)
+  buffer = File.read("#{base}/fbuffer/fbuffer.h")
+  File.open("#{dir}/numbers.h", "w") do |out|
+    out.puts buffer[/^static inline char \*fbuffer_cursor.*?^static void fbuffer_append_len.*?^\}/m] || abort("missing integer conversion")
+    %w[fixnum float].each do |type|
+      out.puts src[/^static void generate_json_#{type}\([^;\n]+\n\{.*?^\}/m] || abort("missing number writer")
+    end
+  end
+  File.open("#{dir}/escape.h", "w") do |out|
+    out.puts src[/^typedef struct _search_state.*?^static const unsigned char escape_table_basic.*?^\};/m] || abort("missing JSON escape table")
+    out.puts src[/^static inline unsigned char search_escape_basic\(.*?^static inline void convert_UTF8_to_JSON.*?^\}/m] || abort("missing JSON string writers")
+  end
+  File.open("#{dir}/containers.h", "w") do |out|
+    out.puts src[/^struct hash_foreach_arg \{.*?^\};/m] || abort("missing JSON hash context")
+    out.puts '#define json_inspect_hash_with_mixed_keys(arg) rb_raise(rb_eArgError, "mixed JSON keys")'
+    out.puts src[/^static int\njson_object_i\(.*?^static void generate_json_array\(.*?^\}/m] || abort("missing JSON container writers")
+    out.puts src[/^static void generate_json_null\([^;\n]+\n\{.*?^static void generate_json_true\(.*?^\}/m] || abort("missing JSON literal writers")
+  end
+  File.write("#{dir}/bridge.c", "#include <gruby/json.h>\n")
+  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_json')\n")
+  File.open("#{lib}/json.rb", "a") { |f| f.puts "\n", File.read("#{SDK}/include/gruby/json.rb") }
   ["gruby/extconf.rb"]
 end
 
@@ -439,12 +475,19 @@ inputs(sources).each do |archive|
     end
     notices = File.join(DEST,"licenses",spec.full_name)
     FileUtils.mkdir_p(notices)
-    Dir.glob("#{root}/{LICENSE*,*-LICENSE*,COPYING*,LICENCE*,NOTICE*,LEGAL*}", File::FNM_CASEFOLD).each do |path|
+    Dir.glob("#{root}/{LICENSE*,*-LICENSE*,BSDL,COPYING*,LICENCE*,NOTICE*,LEGAL*}", File::FNM_CASEFOLD).each do |path|
       FileUtils.cp(path, notices) if File.file?(path)
+    end
+    if name == "json" && spec.version.to_s == "3.3.2"
+      %w[fpconv.c jeaiii-ltoa.h].each do |file|
+        header = File.read("#{root}/ext/json/ext/vendor/#{file}").split("#include", 2).first
+        File.write("#{notices}/#{file}.LICENSE", header)
+      end
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     extensions = case name
     when "nokogiri" then nokogiri_readers(root, lib, archive)
+    when "json" then json_generator(root, lib, archive)
     when "msgpack" then msgpack_writer(root, lib, archive)
     when "date" then date_calendar(root, lib, archive)
     when "rbs" then rbs_parser(root, lib, archive)

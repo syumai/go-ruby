@@ -1,0 +1,13 @@
+require "json"
+raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("json") == "3.3.2"
+raise unless JSON.method(:__native_generate).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+[{}, [], nil, true, false, -42, 1.25, 1.0, -0.0, 1.0e-17, (1 << 62), "日本語", (0..31).map(&:chr).join.force_encoding("UTF-8"),
+ {title: "a\"b\\c", count: 42}, {"a" => [nil, {}, [], "ok"]}].each do |value|
+  result = JSON.__native_generate(value)
+  raise value.inspect unless JSON.__wasm_generate(value) == result && JSON.generate(value) == result
+  raise unless result.encoding == Encoding::UTF_8
+  JSON.parse(result)
+end
+raise unless JSON.generate([1.25]) == "[1.25]"
+raise unless JSON.generate("я", ascii_only: true) == JSON.__wasm_generate("я", ascii_only: true)
+puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} json 3.3.2 generator"
