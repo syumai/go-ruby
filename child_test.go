@@ -7,6 +7,14 @@ import (
 
 func TestGuestProcesses(t *testing.T) {
 	for _, test := range []struct{ script, want string }{
+		{`m = Mutex.new
+ cv = ConditionVariable.new
+ ready = false
+ a = Thread.new { m.synchronize { cv.wait(m) until ready; m.owned? } }
+ b = Thread.new { m.synchronize { ready = true; cv.signal } }
+ p a.join(0), a.value, b.alive?
+ m.synchronize { cv.wait(m, 0); p m.owned? }
+`, "nil\ntrue\nfalse\ntrue\n"},
 		{`p system("rdoc -q; echo hello"), system("rdoc", "--version")
  puts "guest"`, "nil\nnil\nguest\n"},
 		{`require "tmpdir"

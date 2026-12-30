@@ -187,10 +187,18 @@ module GuestProcess
   end
 
   class Task
+    @ready = []
+    class << self
+      attr_reader :ready
+    end
+
     def initialize(*args, &block)
       @fiber = Fiber.new { block.call(*args) }
+      Task.ready << self
     end
     def join(timeout = nil)
+      return nil if alive? && timeout == 0
+      Task.ready.delete(self)
       @value = @fiber.resume while alive?
       raise @error if @error
       self
@@ -204,6 +212,7 @@ module GuestProcess
     end
     def alive? = @fiber && @fiber.alive?
     def kill
+      Task.ready.delete(self)
       @fiber = nil
       self
     end
@@ -304,6 +313,47 @@ module Process
     waiter
   end
 end
+
+# Let pending guest tasks notify a waiter without blocking the WASI thread.
+# Only tasks created by GuestProcess participate in this cooperative queue.
+module GuestProcess::ConditionWait
+  def wait(mutex, timeout = nil)
+    raise ThreadError, "mutex is not owned" unless mutex.owned?
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout if timeout
+    queue = (@guest_waiters ||= [])
+    token = Object.new
+    queue << token
+    mutex.unlock
+    begin
+      while queue.include?(token)
+        remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC) if deadline
+        break if remaining && remaining <= 0
+        if (task = GuestProcess::Task.ready.first)
+          task.join
+        elsif remaining
+          sleep remaining
+        else
+          raise ThreadError, "no runnable guest task can signal this condition"
+        end
+      end
+    ensure
+      queue.delete(token)
+      mutex.lock
+    end
+    self
+  end
+
+  def signal
+    @guest_waiters&.shift
+    self
+  end
+
+  def broadcast
+    @guest_waiters&.clear
+    self
+  end
+end
+Thread::ConditionVariable.prepend(GuestProcess::ConditionWait)
 
 class Thread
   def self.new(*args, &block) = GuestProcess::Task.new(*args, &block)

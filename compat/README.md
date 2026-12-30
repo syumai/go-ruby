@@ -165,7 +165,10 @@ the guest filesystem. This loads RDoc in the caller and does not isolate
 library state. Shell expansion and pipelines are unsupported.
 
 This mode supports a subset of Ruby argv, buffered pipe redirection, tasks
-that run on join and one-shot Ractors using retained source and marshalled
-arguments. It does not implement parallel scheduling, shared writable files,
+that run on join or while waiting for a condition variable, and one-shot
+Ractors using retained source and marshalled arguments. A condition wait
+releases the guest mutex and runs queued tasks synchronously. Waiting
+indefinitely with no runnable task raises ThreadError. A timeout cannot
+preempt another task. It does not implement parallel scheduling, shared writable files,
 general subprocesses, Ractor messaging or arbitrary block captures. Passing
 these tests does not establish parallelism or host terminal support.
