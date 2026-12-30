@@ -130,6 +130,14 @@ compares container keys structurally. Lookup tracks pairs of ancestors
 and limits comparisons to 65,536 per lookup. New cyclic containers built
 entirely in C and custom Ruby `hash` and `eql?` callbacks are unsupported.
 
+Protocol 8 packs arrays and hash pairs containing at least eight small
+integers into 32-bit words. Repeated values use identity references.
+Mixed inputs, unsigned values outside the signed 31-bit range and nested
+containers keep the general encoding. Array results containing only
+guest references can return a vector of IDs. Each VM keeps one empty
+encoder for reuse. Nested calls use separate storage, and cleanup clears
+references even if conversion or dispatch raises.
+
 The SDK presents a call-local array of native `VALUE` handles. Writes
 through `RARRAY_PTR` and the collection APIs are committed on successful
 return. The SDK writes changed slots to the Wasm result buffer using

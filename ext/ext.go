@@ -8,7 +8,7 @@ import (
 )
 
 // Module is one SDK extension. Index -1 returns the method table.
-// For protocols !3 through !7, Invoke borrows (linear memory, call frame) and returns
+// For protocols !3 through !8, Invoke borrows (linear memory, call frame) and returns
 // the number of bytes written at the frame's result offset. Older modules
 // receive (encoded input, output buffer). Neither slice may be retained.
 type Module interface {
@@ -77,7 +77,7 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 		invoke := "call"
 		var classes strings.Builder
 		version := 1
-		if tag := entries[len(entries)-1]; len(tag) == 2 && tag[0] == '!' && tag[1] >= '2' && tag[1] <= '7' {
+		if tag := entries[len(entries)-1]; len(tag) == 2 && tag[0] == '!' && tag[1] >= '2' && tag[1] <= '8' {
 			version = int(tag[1] - '0')
 			switch version {
 			case 2:
@@ -163,7 +163,9 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 			call := invoke
 			if version >= 5 {
 				call = "managed"
-				if version >= 6 {
+				if version >= 8 {
+					call = "packed"
+				} else if version >= 6 {
 					call = "graph"
 				}
 				if match[2] == "~" {

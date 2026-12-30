@@ -54,3 +54,26 @@ case copies 128 elements and the hash case looks up one of 64 keys.
 returning 200 at GET /. Each run sends 201 sequential requests on one
 connection and retires the VM every 20 calls. It also verifies admission
 control during an incomplete upload and termination with SIGTERM.
+
+### SDK protocol 8
+
+Local macOS arm64 measurements compare 005285b (protocol 7) with the
+packed representation and reusable encoder. Each executable used the
+same [guest script](sdk.rb). We rotated the baseline, packed-only and
+reusable builds over five rounds per mode. The table reports the median
+of each executable's five per-call averages. Allocation counts use
+`GC.stat(:total_allocated_objects)` and include Ruby argument construction
+and checks. They exclude Go allocations and native buffer sizes.
+
+| Workload | Link µs before → after | Load µs before → after | Ruby objects/call before → after |
+|---|---:|---:|---:|
+| Integer | 10.71 → 9.96 | 11.05 → 10.85 | 41 → 25 |
+| 1 MiB string | 9.36 → 5.18 | 9.71 → 6.45 | 36 → 20 |
+| Array copy, 128 integers | 500.00 → 125.92 | 500.53 → 125.78 | 3,623 → 23 |
+| Array store, 128 integers | 499.03 → 149.42 | 496.72 → 149.40 | 3,694 → 71 |
+| Hash lookup, 64 integer pairs | 349.74 → 119.90 | 348.23 → 118.89 | 2,809 → 96 |
+| TypedData | 12.99 → 13.03 | 13.71 → 13.60 | 83 → 51 |
+
+Most of the array speedup came from packing. Reuse reduced allocations
+further, but increased the link array-store time from 133.58 to 149.42 µs
+compared with packing alone. TypedData latency was essentially unchanged.

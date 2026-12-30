@@ -17,11 +17,33 @@ module GrubyExtension
   class Encoder
     def initialize(strings = nil, roots = nil, owner = nil, managed = false)
       @managed = managed
+      @graph = managed == :graph || managed == :packed
       @roots, @owner = roots, owner
       @strings = strings
       @refs = {}.compare_by_identity
       @next = 0
       @bytes = 0
+    end
+
+    attr_reader :roots, :strings
+
+    def request(name, managed, args)
+      @owner, @managed = name, managed
+      @graph = managed == :graph || managed == :packed
+      return encode(args[0]) if args.length == 1
+      @input ||= "".b
+      args.each { |arg| @input << encode(arg) }
+      @input
+    end
+
+    def release
+      @roots.clear
+      @strings.clear
+      @refs.clear
+      @input&.clear
+      @owner = nil
+      @next = @bytes = 0
+      self
     end
 
     def encode(value, depth = 0)
@@ -31,7 +53,7 @@ module GrubyExtension
       end
       # Protocol 6 assigns container IDs before walking children, so a
       # child can refer to an ancestor through a normal identity handle.
-      graph = @managed == :graph && (Array === value || Hash === value)
+      graph = @graph && (Array === value || Hash === value)
       remember(value) if graph
       tag, data = encode_value(value, depth)
       remember(value) unless graph
@@ -57,12 +79,33 @@ module GrubyExtension
       case value
       when Array, Hash
         hash = Hash === value
-        values = hash ? value.flat_map { |k, v| [@roots ? k : k.to_s, v] } : value
+        values = if !hash
+                   value
+                 elsif @roots
+                   value.flatten(1)
+                 else
+                   value.flat_map { |k, v| [k.to_s, v] }
+                 end
         raise ArgumentError, "too many elements" if values.size > 4096
+        if @managed == :packed && depth < 16 && values.size >= 8 &&
+           values.all? { |v| Integer === v && v.bit_length <= 30 }
+          # Small wasm32 integers leave bit pattern 01 available for
+          # existing object IDs. Preserve ordinary traversal order.
+          words = values.map do |v|
+            if (id = @refs[v])
+              0x40000000 | id
+            else
+              remember(v)
+              v
+            end
+          end
+          kind = hash ? "W" : "P"
+          return [value.frozen? ? kind.downcase : kind, words.pack("l<*")]
+        end
         body = [values.size].pack("V")
         values.each { |item| body << encode(item, depth + 1) }
         kind = hash ? "H" : "A"
-        kind = hash ? "K" : "L" if @managed == :graph
+        kind = hash ? "K" : "L" if @graph
         [@roots && value.frozen? ? kind.downcase : kind, body]
       when Symbol
         raise TypeError if !@roots && depth.zero?
@@ -117,7 +160,11 @@ module GrubyExtension
     end
 
     def record(tag, data)
-      @bytes += 6 + (%w[A H a h K L k l].include?(tag) ? 4 : data.bytesize)
+      # Child records have already charged their own bytes.
+      @bytes += case tag
+                when "A", "H", "a", "h", "K", "L", "k", "l" then 10
+                else 6 + data.bytesize
+                end
       raise ArgumentError, "extension input exceeds 64 KiB" if @bytes > 65536
       tag.b + [data.bytesize].pack("V") + data + "\0"
     end
@@ -161,6 +208,10 @@ module GrubyExtension
     end
   end
 
+  def self.packed(name, index, args)
+    objects(name, index, args, :packed)
+  end
+
   def self.graph(name, index, args)
     objects(name, index, args, :graph)
   end
@@ -170,17 +221,20 @@ module GrubyExtension
   end
 
   def self.objects(name, index, args, managed = false)
-    buffers, roots = [], []
-    encoder = Encoder.new(buffers, roots, name, managed)
-    input = args.map { |arg| encoder.encode(arg) }.join
-    result = __native_call(name, index, input, buffers)
+    # Each VM retains one empty frame. A nested call cannot borrow
+    # the active frame, even during argument conversion or exceptions.
+    encoder = @idle_frame || Encoder.new([], [])
+    @idle_frame = nil
+    input = encoder.request(name, managed, args)
+    roots = encoder.roots
+    result = __native_call(name, index, input, encoder.strings)
     pos = 0
     while result.getbyte(pos) == "M".ord
       id, len = result.unpack("V2", offset: pos + 1)
       __replace(roots.fetch(id), decode(result.byteslice(pos+9, len), args, roots, name))
       pos += 9 + len
     end
-    payload = result.byteslice(pos..)
+    payload = pos.zero? ? result : result.byteslice(pos..)
     if managed && payload.start_with?("C")
       payload.setbyte(0, "A".ord)
       target, method, *values = decode(payload, args, roots, name)
@@ -194,6 +248,8 @@ module GrubyExtension
       end
     end
     decode(payload, args, roots, name)
+  ensure
+    @idle_frame = encoder.release if encoder
   end
 
   def self.linear(name, index, args)
@@ -243,6 +299,8 @@ module GrubyExtension
       object = __wrap(Object.const_get(klass.delete("+")), owner + "\0" + type, data)
       object.instance_variable_set(:@__gruby_refs, [])
       object
+    when "V"
+      roots.values_at(*result.unpack("@1V*"))
     when "A", "H"
       array = []
       pos = 1

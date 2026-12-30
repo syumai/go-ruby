@@ -153,3 +153,34 @@ def target.adjust(n)
   n + 1
 end
 raise unless Flags.calculate(target, 2) == 5
+
+# Dense signed integers, duplicate IDs and a reference to an earlier argument.
+numbers = [-(1 << 30), (1 << 30) - 1, -1, 0, 1, 2, -1, 0]
+raise unless Flags.collect(numbers) == numbers
+raise unless Flags.collect(numbers + [1 << 30, -(1 << 30) - 1, (1 << 64) - 1]) ==
+  numbers + [1 << 30, -(1 << 30) - 1, (1 << 64) - 1]
+table = {7 => -1, 2 => 2, 3 => 0, 4 => 1}
+raise unless Flags.lookup(table, 7) == -1
+raise unless Flags.direct(numbers, table).equal?(table)
+raise unless numbers == [-1, (1 << 30) - 1, -1, 0, 1, 2, -1, 0]
+begin
+  Flags.direct(numbers.freeze, table.merge(7 => 1))
+  raise "packed array ignored freeze"
+rescue FrozenError
+end
+raise unless numbers.first == -1
+refs = Array.new(16) { |n| [n] }
+copy = Flags.collect(refs)
+raise unless copy.each_index.all? { |i| copy[i].equal?(refs[i]) }
+refs[-1] = nil
+raise unless Flags.collect(refs) == refs
+# Keep the outer identity table intact when converting an argument calls C.
+class NestedArray < Array
+  def each(&block)
+    raise unless Flags.collect([:nested]) == [:nested]
+    super
+  end
+end
+item = Object.new
+result = Flags.collect(NestedArray.new([item, item]))
+raise unless result.all? { |v| v.equal?(item) }

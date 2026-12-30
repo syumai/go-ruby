@@ -69,7 +69,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
     }
     if (cap - used < 3)
       return -1;
-    memcpy(out + used, "!7", 3);
+    memcpy(out + used, "!8", 3);
     return used + 3;
   }
   if (!ready || index >= gruby_sdk_state.method_count ||

@@ -27,6 +27,10 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
   }
   VALUE v;
   switch (in[0]) {
+  case 'p':
+  case 'P':
+  case 'w':
+  case 'W':
   case 'k':
   case 'l':
   case 'K':
@@ -35,18 +39,19 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
   case 'h':
   case 'A':
   case 'H': {
-    uint32_t size;
-    if (len < 4)
-      g_fail();
-    memcpy(&size, data, 4);
     char kind = in[0] & ~32;
-    bool graph = kind == 'K' || kind == 'L';
+    bool packed = kind == 'P' || kind == 'W';
+    if (len < 4 || (packed && (depth >= 16 || len % 4)))
+      g_fail();
+    uint32_t size = packed ? len / 4 : g_word(data);
+    bool graph = packed || kind == 'K' || kind == 'L';
     if (graph)
-      kind = kind == 'K' ? 'H' : 'A';
+      kind = kind == 'K' || kind == 'W' ? 'H' : 'A';
     if (size > 4096 || (kind == 'H' && size % 2))
       g_fail();
-    int left = len - 4;
-    data += 4;
+    int left = packed ? len : len - 4;
+    if (!packed)
+      data += 4;
     v = rb_ary_new2(size);
     v->type = kind;
     if (graph) {
@@ -55,8 +60,29 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
       v->ref = gruby_sdk_state.nrefs + 1;
       gruby_sdk_state.refs[gruby_sdk_state.nrefs++] = v;
     }
-    for (uint32_t i = 0; i < size; i++)
-      g_push(v, g_decode(&data, &left, depth + 1));
+    for (uint32_t i = 0; i < size; i++) {
+      if (!packed) {
+        g_push(v, g_decode(&data, &left, depth + 1));
+        continue;
+      }
+      uint32_t word = g_word(data);
+      data += 4;
+      left -= 4;
+      if ((word >> 30) == 1) {
+        uint32_t id = word & 0x3fffffff;
+        if (id >= (uint32_t)gruby_sdk_state.nrefs ||
+            !RB_INTEGER_TYPE_P(gruby_sdk_state.refs[id]))
+          g_fail();
+        g_push(v, gruby_sdk_state.refs[id]);
+      } else {
+        if ((word >> 30) == 2 || gruby_sdk_state.nrefs >= 4096)
+          g_fail();
+        VALUE item = g_num((int32_t)word);
+        item->ref = gruby_sdk_state.nrefs + 1;
+        gruby_sdk_state.refs[gruby_sdk_state.nrefs++] = item;
+        g_push(v, item);
+      }
+    }
     if (left || gruby_sdk_state.saved + size > 4096)
       g_fail();
     v->frozen = !!(in[0] & 32);
@@ -185,6 +211,21 @@ static int g_encode(VALUE v, unsigned char *out, int cap, int depth) {
   case 'C':
   case 'H':
   case 'A': {
+    // A result made entirely of guest references needs only the IDs.
+    if (v->type == 'A' && depth < 16 && v->len >= 8 &&
+        v->len <= (size_t)(cap - 1) / 4) {
+      size_t i = 0;
+      for (; i < v->len; i++) {
+        if (!v->items[i] || !v->items[i]->ref)
+          break;
+        uint32_t id = v->items[i]->ref - 1;
+        memcpy(out + 1 + 4 * i, &id, 4);
+      }
+      if (i == v->len) {
+        out[0] = 'V';
+        return 1 + i * 4;
+      }
+    }
     int used = 1;
     for (size_t i = 0; i < v->len; i++) {
       if (cap - used < 5)

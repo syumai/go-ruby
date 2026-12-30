@@ -98,7 +98,7 @@ func TestVersionedTable(t *testing.T) {
 		}
 	}
 	s.Close()
-	for _, table := range []string{"!2\x00", "Foo.dist/*\x00!8\x00", "Foo.dist/*\x00!Foo::Error<Error;exit\x00!2\x00", strings.Repeat("Foo.dist/*\x00", 129) + "!2\x00"} {
+	for _, table := range []string{"!2\x00", "Foo.dist/*\x00!9\x00", "Foo.dist/*\x00!Foo::Error<Error;exit\x00!2\x00", strings.Repeat("Foo.dist/*\x00", 129) + "!2\x00"} {
 		m.table = table
 		if _, err := s.Open(); err == nil {
 			t.Errorf("accepted invalid table %q", table)
