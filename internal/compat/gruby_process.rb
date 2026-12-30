@@ -91,7 +91,7 @@ module GuestProcess
     { "stdout" => out.string, "stderr" => err.string, "status" => status }
   end
 
-  def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: false)
+  def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: temporary_tree(cwd))
     env = ENV.to_h
     env.update(args.shift) if Hash === args.first
     exe = args.shift
@@ -109,7 +109,7 @@ module GuestProcess
     paths = []
     source = []
     setup = +"ENV.update(#{env.inspect})\n"
-    setup << temporary_tree(cwd) if snapshot
+    setup << snapshot
     setup << "Dir.chdir(#{cwd.dump})\n"
     setup << "GuestProcess.fd = #{Integer(fd)}\n" if fd
     while (arg = args.first) && arg.start_with?("-")
@@ -119,6 +119,12 @@ module GuestProcess
       when "-w" then setup << "$VERBOSE = true\n"
       when "-W0" then setup << "$VERBOSE = nil\n"
       when "--disable=gems", "--disable-gems" then next
+      when "-v"
+        setup << "puts RUBY_DESCRIPTION; $VERBOSE = true\n"
+        source << "nil" if args.empty?
+      when "--version"
+        source << "puts RUBY_DESCRIPTION"
+        break
       when "--help"
         source << 'puts "Usage: ruby [-w] [-Ipath] [-rlibrary] [-e code] [script] [args]"'
       when /\A-([Ire])(.*)\z/m
@@ -146,7 +152,7 @@ module GuestProcess
   end
 
   def self.spawn(args)
-    opts = Hash === args.last ? args.pop : {}
+    opts = Hash === args.last ? args.pop.dup : {}
     if combined = opts.delete([:out, :err])
       opts[:out] = opts[:err] = combined
     end
@@ -155,9 +161,10 @@ module GuestProcess
     extra = opts.keys.reject { |key| Symbol === key }
     raise ArgumentError, "unsupported redirection" if extra.size > 1
     dest = opts[extra.first]
+    snapshot = temporary_tree(cwd)
     pid = serial
     @pending[pid] = lambda do
-      result = execute(args, input ? input.string : "", dest&.fileno, cwd)
+      result = execute(args, input ? input.string : "", dest&.fileno, cwd, snapshot: snapshot)
       [[opts[:out] || $stdout, "stdout"], [opts[:err] || $stderr, "stderr"], [dest, "extra"]].each do |io, key|
         next unless io
         StringIO === io ? io.string << result[key] : io.write(result[key])
@@ -248,12 +255,25 @@ class << IO
     guest_new(fd, *args, **opts)
   end
 
-  def popen(command, mode = "r")
+  def popen(*arguments)
     require "stringio"
-    raise ArgumentError unless Array === command && mode == "r"
-    args = command.dup
-    opts = Hash === args.last ? args.pop : {}
-    result = GuestProcess.execute(args, "", nil)
+    env = Hash === arguments.first ? arguments.shift : {}
+    opts = Hash === arguments.last ? arguments.pop.dup : {}
+    command, mode = arguments
+    raise ArgumentError unless (1..2).cover?(arguments.size) && [nil, "r"].include?(mode)
+    if (argv = Array.try_convert(command))
+      args = argv.dup
+      opts = args.pop.merge(opts) if Hash === args.last
+      env = env.merge(args.shift) if Hash === args.first
+      args.map! { |arg| String.try_convert(arg) || raise(TypeError, "expected command string") }
+    else
+      require "shellwords"
+      text = String.try_convert(command) || raise(TypeError, "expected command")
+      raise Errno::ENOENT, text if text.match?(/[;&|<>$`\n]/)
+      args = Shellwords.split(text)
+    end
+    cwd = File.expand_path(opts.delete(:chdir) || Dir.pwd)
+    result = GuestProcess.execute([env, *args], "", nil, cwd)
     data = result["stdout"]
     if opts[:err] == [:child, :out]
       data << result["stderr"]
@@ -283,7 +303,7 @@ module Kernel
       result = if args.first == "rdoc" || (args.length == 1 && String === args.first && /\Ardoc[ \t]/.match?(args.first))
         GuestProcess.rdoc(args, cwd)
       else
-        GuestProcess.execute(args, "", nil, cwd, snapshot: true)
+        GuestProcess.execute(args, "", nil, cwd)
       end
     rescue Errno::ENOENT
       raise if exception

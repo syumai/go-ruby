@@ -7,6 +7,16 @@ import (
 
 func TestGuestProcesses(t *testing.T) {
 	for _, test := range []struct{ script, want string }{
+		{`require "tmpdir"
+ require "open3"
+ Dir.mktmpdir do |dir|
+   File.write("#{dir}/probe.rb", "puts File.read('message')")
+   File.write("#{dir}/message", "from guest")
+   p Open3.capture3("ruby", "probe.rb", chdir: dir).first
+   p IO.popen("ruby probe.rb", chdir: dir, &:read)
+   p IO.popen({"FOO"=>"guest"}, ["ruby", "-e", "print ENV['FOO']"], &:read)
+   p IO.popen("ruby -v", &:read).strip == RUBY_DESCRIPTION
+ end`, "\"from guest\\n\"\n\"from guest\\n\"\n\"guest\"\ntrue\n"},
 		{`m = Mutex.new
  cv = ConditionVariable.new
  ready = false

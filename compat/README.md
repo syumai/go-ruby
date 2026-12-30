@@ -153,7 +153,8 @@ packaged filesystem and at most two levels of nesting. They inherit no host
 descriptors, mounted data, mail callback or database pools. Each VM has its
 own memory limit. Native code linked or loaded by the app remains trusted.
 
-For `system("ruby", ...)` under a subdirectory of guest `/tmp`, the child
+For guest Ruby commands via `system`, `spawn`, Open3 or `IO.popen` under
+a subdirectory of guest `/tmp`, the child
 also receives a copy of the working directory with at most 512 entries,
 256 KiB per file and 512 KiB of encoded setup data. Symlinks are copied
 without following them. Output redirection is applied in the parent.
