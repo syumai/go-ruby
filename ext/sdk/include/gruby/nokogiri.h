@@ -198,6 +198,12 @@ static VALUE g_xml_versions(VALUE owner) {
       xmlHasFeature(XML_WITH_HTTP) == 1 ? Qtrue : Qfalse);
 }
 
+extern word gr_html_element(word);
+static VALUE g_html_element(VALUE owner, VALUE key) {
+  (void)owner;
+  return (VALUE)gr_html_element((word)key);
+}
+
 extern word gr_encoding_lookup(word);
 static VALUE g_encoding(VALUE owner, VALUE key) {
   (void)owner;
@@ -205,7 +211,7 @@ static VALUE g_encoding(VALUE owner, VALUE key) {
 }
 
 extern void gr_xml_fields(xmlTextReaderPtr, void (*)(word, word), word);
-static void g_append_field(word row, word field) {
+void gr_xml_push(word row, word field) {
   rb_ary_push((VALUE)row, (VALUE)field);
 }
 
@@ -230,7 +236,7 @@ static VALUE g_reader_rows(VALUE owner, VALUE input) {
     if (++count > 128 || xmlTextReaderNodeType(s->reader) == XML_READER_TYPE_DOCUMENT_TYPE)
       break;
     VALUE row = rb_ary_new();
-    gr_xml_fields(s->reader, g_append_field, (word)row);
+    gr_xml_fields(s->reader, gr_xml_push, (word)row);
     rb_ary_push(rows, row);
   }
   g_xpath_clear(s);
@@ -261,6 +267,8 @@ void Init_gruby_nokogiri(void) {
                              g_watch, 1);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "save_xml",
                              g_xml_save, 2);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "html_element",
+                             g_html_element, 1);
   g_syntax = rb_define_class_under(xml, "SyntaxError", rb_cObject);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"),
                              "read_memory", g_read, 3);

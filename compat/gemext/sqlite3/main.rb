@@ -6,6 +6,11 @@ end
 db = SQLite3::Database.new(":memory:")
 raise unless db.is_a?(SQLite3::MemoryDatabase)
 raise unless db.errcode == 0 && db.errmsg.is_a?(String)
+db.statement_timeout = 1000
+db.extended_result_codes = true
+raise unless db.get_first_value("select 1") == 1
+db.extended_result_codes = false
+db.statement_timeout = 0
 db.busy_timeout = 250
 raise unless db.get_first_value("PRAGMA busy_timeout") == 250
 db.execute("create table books (id integer primary key, title text unique, cover blob)")
@@ -33,6 +38,17 @@ begin
   db.execute("attach database ':memory:' as other")
   raise "attach accepted"
 rescue SQLite3::SQLException
+end
+if SQLite3::NativeMemory.can_deserialize
+  copy = SQLite3::Database.new(":memory:")
+  copy.deserialize(db.serialize)
+  raise unless copy.get_first_value("select title from books") == "雪"
+  begin
+    copy.execute("attach database 'x' as other")
+    raise "attach accepted after deserialize"
+  rescue SQLite3::SQLException
+  end
+  copy.close
 end
 stale = db.prepare("select 1")
 old_id = db.native_id

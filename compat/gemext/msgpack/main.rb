@@ -1,4 +1,12 @@
 require "msgpack"
+[MessagePack, MessagePack::Factory.new].each do |codec|
+  raise unless codec.unpack([0xdf, 1, 0, 1].pack("CNCC")) == {0 => 1}
+  begin
+    codec.unpack([0xdf, 0x80000001, 0, 1].pack("CNCC"))
+    raise "truncated map accepted"
+  rescue EOFError
+  end
+end
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("msgpack") == "1.8.8"
 raise unless MessagePack.method(:__native_pack).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 [0, 127, 128, 255, 256, 65536, 1 << 40, (1 << 64) - 1, -33, -200, -(1 << 40), 1.5,

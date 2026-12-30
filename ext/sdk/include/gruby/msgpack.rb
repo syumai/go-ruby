@@ -59,3 +59,21 @@ module MessagePack
   end
   Unpacker.prepend(WasmReadDepth)
 end
+
+module MessagePack
+  # The upstream map32 decoder multiplies the count by two in size_t.
+  # On wasm32 that can wrap to a small number and accept truncated input.
+  # For a complete string, each key and value needs at least one byte.
+  module CheckedMapSize
+    def load(source, options = nil)
+      if String === source && source.getbyte(0) == 0xdf && source.bytesize >= 5
+        pairs = source.unpack1("@1N")
+        raise EOFError, "incomplete map" if pairs >= (1 << 31) && pairs * 2 > source.bytesize - 5
+      end
+      super
+    end
+    alias unpack load
+  end
+  singleton_class.prepend(CheckedMapSize)
+  Factory.prepend(CheckedMapSize)
+end

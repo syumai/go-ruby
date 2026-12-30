@@ -62,6 +62,21 @@ module SQLite3
     def last_insert_row_id = NativeMemory.last_insert_row_id(@native_id)
     def errmsg = NativeMemory.errmsg(@native_id)
     def errcode = NativeMemory.errcode_(@native_id)
+    def serialize(schema = nil)
+      NativeMemory.serialize(@native_id, schema)
+    end
+    def deserialize(data, schema = nil)
+      NativeMemory.deserialize(@native_id, String.try_convert(data), schema)
+      self
+    end
+    def statement_timeout=(value)
+      NativeMemory.set_statement_timeout(@native_id, value)
+      self
+    end
+    def extended_result_codes=(value)
+      NativeMemory.set_extended_result_codes(@native_id, value)
+      self
+    end
     def busy_timeout=(value)
       NativeMemory.set_busy_timeout(@native_id, value)
       self
@@ -77,7 +92,7 @@ module SQLite3
     end
     private :prepare
     def close
-      MemoryHandles.close_statement(@native_id) unless closed?
+      MemoryHandles.close_statement(handle)
       @native_id = nil
       self
     end
@@ -115,9 +130,12 @@ module SQLite3
     end
     private :stats_as_hash, :stat_for
     def column_count = NativeMemory.column_count(handle)
-    def column_name(i) = NativeMemory.column_name(handle, i)
+    def column_name(i) = -NativeMemory.column_name(handle, i)
     def column_decltype(i) = NativeMemory.column_decltype(handle, i)
-    def column_decltype_downcased(i) = column_decltype(i)&.downcase
+    def column_decltype_downcased(i)
+      type = column_decltype(i)
+      -type.downcase(:ascii) if type
+    end
     def bind_parameter_count = NativeMemory.bind_parameter_count(handle)
     def to_a = map { |row| row }
     def to_a_hash = map { |row| columns.zip(row).to_h.freeze }

@@ -40,6 +40,8 @@ static g_sql *g_sql_state(void) {
 }
 #define SQL_ERROR rb_define_class("SQLite3::SQLException", rb_cObject)
 static sqlite3Ruby *g_sql_db(VALUE v) {
+  if (NIL_P(v))
+    rb_raise(SQL_ERROR, "cannot use a closed database");
   g_sql *state = g_sql_state();
   int64_t id = NUM2LL(v);
   for (int i = 0; id > 0 && i < G_DB_COUNT; ++i)
@@ -58,6 +60,9 @@ static sqlite3StmtRuby *g_sql_stmt(VALUE v) {
 static void g_sql_check(sqlite3 *db, int status) {
   if (status == SQLITE_OK)
     return;
+  if ((status & 255) == SQLITE_INTERRUPT)
+    rb_raise(rb_define_class("SQLite3::InterruptException", rb_cObject), "%s",
+             sqlite3_errmsg(db));
   VALUE klass =
       (status & 255) == SQLITE_CONSTRAINT
           ? rb_define_class("SQLite3::ConstraintException", rb_cObject)
@@ -139,6 +144,9 @@ static sql_fn1 call_bind_parameter_count;
 #define bind_parameter_count(a)                                                \
   ((VALUE)call_bind_parameter_count((uintptr_t)(a)))
 typedef uintptr_t (*sql_fn2)(uintptr_t, uintptr_t);
+typedef uintptr_t (*sql_var_fn)(int, uintptr_t *, uintptr_t);
+static sql_var_fn call_serialize, call_deserialize;
+static sql_fn2 call_set_statement_timeout, call_set_extended_result_codes;
 static sql_fn2 call_set_busy_timeout;
 #define set_busy_timeout(a, b)                                                 \
   ((VALUE)call_set_busy_timeout((uintptr_t)(a), (uintptr_t)(b)))
@@ -202,6 +210,14 @@ void gr_sql_register(const char *name, void (*fn)(void)) {
     call_column_count = (sql_fn1)fn;
   if (!strcmp(name, "bind_parameter_count"))
     call_bind_parameter_count = (sql_fn1)fn;
+  if (!strcmp(name, "serialize"))
+    call_serialize = (sql_var_fn)fn;
+  if (!strcmp(name, "deserialize"))
+    call_deserialize = (sql_var_fn)fn;
+  if (!strcmp(name, "set_statement_timeout"))
+    call_set_statement_timeout = (sql_fn2)fn;
+  if (!strcmp(name, "set_extended_result_codes"))
+    call_set_extended_result_codes = (sql_fn2)fn;
   if (!strcmp(name, "set_busy_timeout"))
     call_set_busy_timeout = (sql_fn2)fn;
   if (!strcmp(name, "column_name"))
@@ -220,6 +236,14 @@ static int g_sql_auth(void *ctx, int op, const char *a, const char *b,
                       const char *db, const char *origin) {
   switch (op) {
   case SQLITE_ATTACH:
+    // SQLite implements deserialize via a synchronous internal ATTACH x.
+    // The gem maintains this counter only inside sqlite3_deserialize.
+    // No guest SQL or user callbacks run in that interval. Keep the
+    // attachment limit at zero, and deny every guest-issued ATTACH.
+    return ((sqlite3Ruby *)ctx)->deserializing && a && !strcmp(a, "x") &&
+                   !b && !db && !origin
+               ? SQLITE_OK
+               : SQLITE_DENY;
   case SQLITE_DETACH:
   case SQLITE_CREATE_VTABLE:
   case SQLITE_DROP_VTABLE:
@@ -253,7 +277,7 @@ static VALUE g_sql_open(VALUE mod) {
     sqlite3_limit(d->db, SQLITE_LIMIT_LENGTH, 65535);
     if (sqlite3_exec(d->db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL) !=
             SQLITE_OK ||
-        sqlite3_set_authorizer(d->db, g_sql_auth, NULL) != SQLITE_OK) {
+        sqlite3_set_authorizer(d->db, g_sql_auth, d) != SQLITE_OK) {
       g_sql_close(state, d);
       rb_raise(SQL_ERROR, "SQLite configuration failed");
     }
@@ -332,6 +356,51 @@ G_SQL_UNARY(last_insert_row_id)
 G_SQL_UNARY(transaction_active_p)
 G_SQL_UNARY(errmsg)
 G_SQL_UNARY(errcode_)
+static VALUE g_sql_can_deserialize(VALUE self) {
+  return call_serialize && call_deserialize && sqlite3_libversion_number() >= 3054000
+             ? Qtrue
+             : Qfalse;
+}
+static VALUE g_sql_serialize(VALUE self, VALUE db, VALUE schema) {
+  sqlite3Ruby *ctx = g_sql_db(db);
+  const char *name = NIL_P(schema) ? "main" : StringValueCStr(schema);
+  if (!call_serialize || sqlite3_db_readonly(ctx->db, name) < 0)
+    rb_raise(SQL_ERROR, "unable to serialize database %s", name);
+  // Reject oversized images before the gem allocates an owned SQLite
+  // buffer. A wire overflow must never jump past sqlite3_free.
+#if SQLITE_VERSION_NUMBER >= 3036000 && !defined(SQLITE_OMIT_DESERIALIZE)
+  sqlite3_int64 size = -1;
+  sqlite3_serialize(ctx->db, name, &size, SQLITE_SERIALIZE_NOCOPY);
+  if (size < 0 || size > 64000 || gruby_sdk_state.count > 4080 ||
+      (size_t)size + gruby_sdk_state.offset + 16 >= sizeof(gruby_sdk_state.strings))
+    rb_raise(SQL_ERROR, "cannot serialize database %s within SDK limits", name);
+  uintptr_t args[] = {(uintptr_t)schema};
+  return (VALUE)call_serialize(1, args, (uintptr_t)db);
+#else
+  rb_raise(SQL_ERROR, "SQLite serialization not supported");
+#endif
+}
+static VALUE g_sql_deserialize(VALUE self, VALUE db, VALUE data, VALUE schema) {
+  sqlite3Ruby *ctx = g_sql_db(db);
+  if (!call_deserialize || sqlite3_libversion_number() < 3054000)
+    rb_raise(SQL_ERROR, "SQLite deserialization requires SQLite 3.54 or later");
+  if (!NIL_P(schema) && sqlite3_stricmp(StringValueCStr(schema), "main"))
+    rb_raise(SQL_ERROR, "only main can be deserialized");
+  Check_Type(data, T_STRING);
+  if (sqlite3_next_stmt(ctx->db, NULL) || !sqlite3_get_autocommit(ctx->db))
+    rb_raise(SQL_ERROR, "database is busy");
+  uintptr_t args[] = {(uintptr_t)data, (uintptr_t)schema};
+  return (VALUE)call_deserialize(2, args, (uintptr_t)db);
+}
+static VALUE g_sql_set_statement_timeout(VALUE self, VALUE db, VALUE value) {
+  if (!RB_INTEGER_TYPE_P(value) || value->type == 'U' || NUM2LL(value) < 0 ||
+      NUM2LL(value) > INT_MAX)
+    rb_raise(rb_eArgError, "invalid statement timeout");
+  return (VALUE)call_set_statement_timeout((uintptr_t)db, (uintptr_t)value);
+}
+static VALUE g_sql_set_extended_result_codes(VALUE self, VALUE db, VALUE value) {
+  return (VALUE)call_set_extended_result_codes((uintptr_t)db, (uintptr_t)value);
+}
 static VALUE g_sql_set_busy_timeout(VALUE self, VALUE db, VALUE value) {
   if (!RB_INTEGER_TYPE_P(value) || value->type == 'U' || NUM2LL(value) < 0 ||
       NUM2LL(value) > INT_MAX)
@@ -381,5 +450,10 @@ void Init_gruby_sqlite(void) {
   G_SQL_METHOD(transaction_active_p, 1);
   G_SQL_METHOD(errmsg, 1);
   G_SQL_METHOD(errcode_, 1);
+  G_SQL_METHOD(can_deserialize, 0);
+  G_SQL_METHOD(serialize, 2);
+  G_SQL_METHOD(deserialize, 3);
+  G_SQL_METHOD(set_statement_timeout, 2);
+  G_SQL_METHOD(set_extended_result_codes, 2);
   G_SQL_METHOD(set_busy_timeout, 2);
 }

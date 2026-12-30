@@ -241,7 +241,11 @@ integer, float, container and header writers. The SDK adapter handles
 type dispatch and bounded storage. `MessagePack.pack` and `dump` use this
 path for simple values, UTF-8 and binary strings, arrays and hashes.
 The guest can write packed bytes to IO and StringIO. Options, registered
-types and unpacking retain the Wasm implementation.
+types and unpacking retain the Wasm implementation. The adapter limits
+recursive extension callbacks to 32 nested reads. For a complete string
+passed to load or unpack it checks the top-level map32 count before the
+Wasm decoder doubles it in a 32-bit word. This check does not cover
+streaming input or nested maps.
 Run `sh scripts/test-msgpack.sh` for byte comparisons and round trips.
 
 ### JSON generation and parsing
@@ -312,7 +316,11 @@ use this path. Files, custom VFS, extensions, strict mode and unrecognized
 options retain the Wasm VFS. Native queries are limited to 30000 SQL bytes,
 256 columns and one SDK frame per row. ATTACH, DETACH and virtual tables
 are disabled. User-defined SQL functions and busy callbacks are unsupported.
-The memory adapter supports errmsg, errcode and busy_timeout=.
+The memory adapter supports errmsg, errcode, busy_timeout=,
+statement_timeout= and extended_result_codes=. Database serialization
+requires a system SQLite build with serialization enabled and images
+that fit a 64,000-byte frame. Deserialization requires SQLite 3.54 or
+later, targets main only and rejects outstanding statements and transactions.
 The host library version can differ from SQLite in Wasm.
 
 Run `sh scripts/test-sqlite3.sh` for binding, GC, constraints, transaction

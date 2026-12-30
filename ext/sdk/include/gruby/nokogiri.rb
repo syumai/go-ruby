@@ -192,8 +192,27 @@ require_relative "nokogiri/html4/sax/parser_context"
 require_relative "nokogiri/html4/sax/parser"
 require_relative "nokogiri/html4/sax/push_parser"
 require_relative "nokogiri/html4/entity_lookup"
+require_relative "nokogiri/html4/element_description"
+require_relative "nokogiri/html4/encoding_reader"
 
 module Nokogiri
+  def self.HTML4(...) = HTML4::Document.parse(...)
+  def HTML4.fragment(...) = HTML4::DocumentFragment.parse(...)
+  def XML.fragment(...) = XML::DocumentFragment.parse(...)
+
+  class HTML4::ElementDescription
+    def self.[](name)
+      row = Native.html_element(name)
+      new(row) if row
+    end
+    def initialize(row) = @row = row
+    %i[name implied_start_tag? implied_end_tag? save_end_tag? empty? deprecated?
+       inline? description sub_elements default_sub_element optional_attributes
+       deprecated_attributes required_attributes].each_with_index do |method, index|
+      define_method(method) { @row[index] }
+    end
+  end
+
   class HTML4::EntityLookup
     alias __native_get get
     def get(name)

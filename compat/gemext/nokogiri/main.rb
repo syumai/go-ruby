@@ -4,6 +4,9 @@ raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
 [Nokogiri::Native.method(:read_memory), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
+raise unless Nokogiri::HTML4::ElementDescription["br"].empty?
+raise if Nokogiri::HTML4::ElementDescription["not-an-element"]
+raise unless Nokogiri.HTML4("<p>hi</p>").at_xpath("//p").text == "hi"
 entities = Nokogiri::HTML4::NamedCharacters
 raise unless entities["nbsp"] == 160 && entities.get("amp").name == "amp" && !entities["unknown"]
 doc = Nokogiri::XML("<doc><item>豆 &amp; tea</item></doc>")

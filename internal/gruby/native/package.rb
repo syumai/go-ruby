@@ -171,7 +171,8 @@ def compile(root, name, ext)
         file.puts "ossl.o: override CPPFLAGS += -DGR_OSSL_INIT"
         file.puts "ossl_cipher.o: override CPPFLAGS += -DGR_OSSL_CIPHER"
       elsif name == "nokogiri"
-        file.puts %Q{nokogiri.o xml_encoding_handler.o xml_reader.o xml_document.o html4_document.o xml_xpath_context.o html4_entity_lookup.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_api.h"}
+        file.puts %Q{nokogiri.o html4_element_description.o xml_encoding_handler.o xml_reader.o xml_document.o html4_document.o xml_xpath_context.o html4_entity_lookup.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_api.h"}
+        file.puts "html4_element_description.o: override CPPFLAGS += -DGR_NOKO_ELEMENT"
         file.puts "xml_encoding_handler.o: override CPPFLAGS += -DGR_NOKO_ENCODING"
         file.puts "xml_reader.o: override CPPFLAGS += -DGR_NOKO_STREAM"
         file.puts "nokogiri.o: override CPPFLAGS += -DGR_NOKO_INIT"
@@ -184,6 +185,7 @@ def compile(root, name, ext)
         file.puts "Call.o: override CPPFLAGS += -DGR_FFI_CALL"
       elsif name == "sqlite3"
         file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/sqlite_api.h"}
+        file.puts "database.o: override CPPFLAGS += -DGR_SQL_DB"
         file.puts "statement.o: override CPPFLAGS += -DGR_SQL_STMT"
       elsif name == "json"
         file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/json_api.h"}

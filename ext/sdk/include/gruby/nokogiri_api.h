@@ -1,5 +1,5 @@
 #if defined(GR_NOKO_INIT) || defined(GR_NOKO_DOC) || defined(GR_NOKO_XPATH) || \
-    defined(GR_NOKO_ENCODING) || defined(GR_NOKO_STREAM) || defined(GR_NOKO_ENTITY)
+    defined(GR_NOKO_ELEMENT) || defined(GR_NOKO_ENCODING) || defined(GR_NOKO_STREAM) || defined(GR_NOKO_ENTITY)
 #include "mri.h"
 #include <nokogiri.h>
 #define rb_const_set(...) ((void)0)
@@ -144,6 +144,34 @@ void gr_xml_entity(VALUE (*)(VALUE, VALUE));
 #define rb_const_get_at(...) Qnil
 VALUE gr_xml_description(VALUE *);
 #define rb_class_new_instance(n, a, c) gr_xml_description(a)
+#endif
+#ifdef GR_NOKO_ELEMENT
+// The descriptor returned by htmlTagLookup is a read-only libxml record.
+// Only pass it to upstream accessors in this translation unit.
+#undef TypedData_Get_Struct
+#define TypedData_Get_Struct(obj, type, desc, ptr) ((ptr) = (const type *)(uintptr_t)(obj))
+#undef TypedData_Wrap_Struct
+#define TypedData_Wrap_Struct(klass, type, data) ((VALUE)(uintptr_t)(data))
+void gr_xml_push(VALUE, VALUE);
+#define rb_ary_push(a, b) gr_xml_push(a, b)
+static VALUE get_description(VALUE, VALUE);
+static VALUE name(VALUE), implied_start_tag_eh(VALUE), implied_end_tag_eh(VALUE),
+    save_end_tag_eh(VALUE), empty_eh(VALUE), deprecated_eh(VALUE), inline_eh(VALUE),
+    description(VALUE), sub_elements(VALUE), default_sub_element(VALUE),
+    optional_attributes(VALUE), deprecated_attributes(VALUE), required_attributes(VALUE);
+VALUE gr_html_element(VALUE key) {
+  VALUE desc = get_description(Qnil, key);
+  if (!desc)
+    return Qnil;
+  static VALUE (*const fields[])(VALUE) = {
+      name, implied_start_tag_eh, implied_end_tag_eh, save_end_tag_eh,
+      empty_eh, deprecated_eh, inline_eh, description, sub_elements,
+      default_sub_element, optional_attributes, deprecated_attributes, required_attributes};
+  VALUE row = gr_xml_list();
+  for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i)
+    gr_xml_push(row, fields[i](desc));
+  return row;
+}
 #endif
 #ifdef GR_NOKO_ENCODING
 // Snapshot the name and release the iconv handler before calling the SDK.

@@ -19,6 +19,9 @@ void gr_sql_register(const char *, void (*)(void));
          (!strcmp(#f, "rb_sqlite3_open_v2") || !strcmp(#f, "changes") ||       \
           !strcmp(#f, "total_changes") || !strcmp(#f, "last_insert_row_id") || \
           !strcmp(#f, "transaction_active_p") || !strcmp(#f, "errmsg") ||      \
+          !strcmp(#f, "serialize") || !strcmp(#f, "deserialize") ||             \
+          !strcmp(#f, "set_statement_timeout") ||                              \
+          !strcmp(#f, "set_extended_result_codes") ||                          \
           !strcmp(#f, "errcode_") || !strcmp(#f, "set_busy_timeout"))) ||      \
         (!strcmp(#c, "cSqlite3Statement") &&                                   \
          (!strcmp(#f, "prepare") || !strcmp(#f, "sqlite3_rb_close") ||         \
@@ -68,6 +71,8 @@ void gr_sql_check(sqlite3 *, int);
 #define Qtrue gr_sql_bool(1)
 #define Qfalse gr_sql_bool(0)
 #define NIL_P(v) (!(v))
+#undef RTEST
+#define RTEST(v) ((v) && (v) != Qfalse)
 #undef TypedData_Get_Struct
 #define TypedData_Get_Struct(v, type, d, p)                                    \
   ((p) = (type *)gr_sql_get(v, !strcmp(#type, "sqlite3Ruby")))
@@ -145,6 +150,24 @@ static inline int gr_sql_type(VALUE v) {
 #define rb_sqlite3_push_callback_frame(x) ((void)(x))
 #define rb_sqlite3_pop_callback_frame(x) 0
 #define bignum_to_int64(v, n) 0
+#endif
+#ifdef GR_SQL_DB
+// database.c uses "01" and "11". Both adapters always pass the optional
+// schema slot, using nil for main. No Ruby varargs cross the ABI.
+#undef rb_scan_args
+static int gr_sql_args(int argc, VALUE *argv, VALUE **slots, size_t n) {
+  if (argc < 0 || (size_t)argc > n)
+    gr_sql_fail();
+  for (size_t i = 0; i < n; i++)
+    *slots[i] = i < (size_t)argc ? argv[i] : Qnil;
+  return argc;
+}
+#define rb_scan_args(n, a, fmt, ...)                                           \
+  gr_sql_args(n, a, (VALUE *[]){__VA_ARGS__},                                  \
+              sizeof((VALUE *[]){__VA_ARGS__}) / sizeof(VALUE *))
+#define rb_exc_new_str(...) Qnil
+#define rb_iv_set(...) Qnil
+#define rb_exc_raise(...) gr_sql_fail()
 #endif
 #undef rb_str_new_cstr
 #define rb_str_new_cstr(s) gr_sql_text(s, strlen(s))
