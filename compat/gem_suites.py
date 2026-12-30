@@ -195,7 +195,7 @@ def isolate_ffi(row, root, pattern, binary, timeout):
     (directory / "results.json").write_text(json.dumps(results, indent=2) + "\n")
 
 
-def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
+def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_modes=False):
     repo, tag, pattern, digest, count = RELEASES[name]
     rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
                  max_memory=1 << 30, passed=False) for m in ("link", "load")]
@@ -203,7 +203,6 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
         work = Path(work)
         root = work / "root"
         package = work / "ext.grubyext"
-        binary = work / "run"
         try:
             # Keep RBS's project Gemfile outside the ancestry of /tmp,
             # where collection commands create independent projects.
@@ -233,8 +232,10 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
             for row in rows:
                 row["error"] = str(exc)
             return rows
-        for row in rows:
+
+        def execute_mode(row):
             mode = row["mode"]
+            binary = work / f"run-{mode}"
             built = False
             path = REPORT / f"{name}.{mode}.log"
             with path.open("wb") as log:
@@ -245,7 +246,7 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
                     built = True
                     if name == "rbs":
                         run_rbs(row, project, pattern, binary, log, timeout, rbs_jobs)
-                        continue
+                        return
                     args = [binary, name, version, mode, pattern]
                     if name == "bootsnap":
                         args.append("--verbose")
@@ -272,10 +273,18 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
                                   and "Verified prebuilt FFI fixture " in output)
                 row["gc_enabled"] = "UPSTREAM_FFI_GC enabled" in output
                 row["loaded_all"] &= row["gc_enabled"]
-                # The previous mode's executable may still be on disk.
                 if isolate and built:
                     isolate_ffi(row, root, pattern, binary, timeout)
             row["passed"] = passed(row)
+
+        if parallel_modes:
+            # Both gruby builds read the same frozen input. Keep executables,
+            # guest filesystems and logs independent, and preserve row order.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(execute_mode, rows))
+        else:
+            for row in rows:
+                execute_mode(row)
     return rows
 
 
@@ -286,6 +295,8 @@ def main():
     parser.add_argument("--seed", type=int, help="Minitest seed for sqlite3, bootsnap and nokogiri")
     parser.add_argument("--isolate-ffi", action="store_true",
                         help="also run every FFI spec in a separate VM for diagnosis")
+    parser.add_argument("--parallel-modes", action="store_true",
+                        help="build and run link and load concurrently (RBS jobs apply per mode)")
     parser.add_argument("--rbs-jobs", type=int, default=1,
                         help="number of independent RBS batch VMs to run concurrently")
     args = parser.parse_args()
@@ -308,7 +319,7 @@ def main():
                 manifest.write_bytes((CONFIG / "test-gems.txt").read_bytes() + extra.read_bytes())
                 dependencies = Path(tmp) / name
                 subprocess.run([GRUBY, "gem", "install", "-dir", dependencies, manifest], check=True)
-            results = run(name, dependencies, args.timeout, args.seed, args.isolate_ffi, args.rbs_jobs)
+            results = run(name, dependencies, args.timeout, args.seed, args.isolate_ffi, args.rbs_jobs, args.parallel_modes)
             rows.extend(results)
             print(json.dumps(results), flush=True)
             (REPORT / f"{name}.json").write_text(json.dumps(results, indent=2) + "\n")

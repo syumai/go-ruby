@@ -209,3 +209,46 @@ func TestGuestAccount(t *testing.T) {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
+
+func TestGuestProcessMetadata(t *testing.T) {
+	r, err := Run(t.Context(), `
+ require "etc"
+ %i[uid euid gid egid].each do |field|
+   id = Process.public_send(field)
+   setter = :"#{field}="
+   raise unless Process.public_send(setter, id) == id
+   account = %i[uid euid].include?(field) ? Etc.getpwuid(id) : Etc.getgrgid(id)
+   raise unless Process.public_send(setter, account.name) == (field == :gid ? id : account.name)
+   begin
+     Process.public_send(setter, id+1)
+     raise "changed guest identity"
+   rescue Errno::EPERM
+   end
+ end
+ child = spawn("ruby", "-e", "exit 0")
+ raise unless Process.kill(0, child, Process.pid) == 2
+ raise unless Process.getpgid(child) == Process.getpgrp
+ raise unless Process.setpgid(0, 0) == 0
+ raise unless Process.getpriority(Process::PRIO_PROCESS, 0).zero?
+ raise unless Process.setpriority(Process::PRIO_PROCESS, child, 0).zero?
+ raise unless Process.getrlimit(:CORE) == [0, 0]
+ raise unless Process.setrlimit(Process::RLIMIT_CORE, 0).nil?
+ [-> { Process.kill(:KILL, child) }, -> { Process.setrlimit(:CORE, 1) },
+  -> { Process.setpgid(child, child) }, -> { Process.setpriority(Process::PRIO_PROCESS, 0, -1) }].each do |call|
+   begin
+     call.call
+     raise "accepted unsupported operation"
+   rescue Errno::ENOTSUP, Errno::EPERM
+   end
+ end
+ Process.wait(child)
+ begin
+   Process.kill(0, child)
+   raise "child still present"
+ rescue Errno::ESRCH
+ end
+`, Config{GuestProcesses: true})
+	if err != nil || r.Status != 0 {
+		t.Fatal(r, err)
+	}
+}

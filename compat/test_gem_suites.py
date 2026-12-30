@@ -244,3 +244,34 @@ class UpstreamReports(unittest.TestCase):
                 rspec_problems(invalid, row)
         with self.assertRaises(ValueError):
             rspec_problems(log, dict(row, errors=1))
+
+    def test_parallel_modes_use_separate_executables_and_logs(self):
+        from threading import Barrier
+        built = Barrier(2)
+
+        def command(argv, **options):
+            if argv[1] == "ext":
+                return
+            if argv[1] == "build":
+                argv[-1].write_text(options["env"]["GRUBYNATIVE"])
+                built.wait(timeout=5)
+                return
+            binary, name, version, mode, _ = argv
+            self.assertEqual(binary.read_text(), mode)
+            options["stdout"].write((
+                f"UPSTREAM {name} {version} {mode} 1 /gruby_entry_test\n"
+                f"UPSTREAM_LOADED {name} {mode} 1\n"
+                "1 runs, 2 assertions, 0 failures, 0 errors, 0 skips\n"
+            ).encode())
+            return subprocess.CompletedProcess(argv, 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp)
+            vendor = report / "vendor"
+            vendor.mkdir()
+            with (patch("gem_suites.REPORT", report),
+                  patch("gem_suites.prepare", return_value=("3.7.1", "test/*", 1)),
+                  patch("gem_suites.subprocess.run", side_effect=command)):
+                rows = run("date", vendor, 60, parallel_modes=True)
+            self.assertEqual([r["mode"] for r in rows], ["link", "load"])
+            self.assertTrue(all(r["passed"] for r in rows))

@@ -184,6 +184,13 @@ failures and errors. For these suites the comparison checks newly affected
 names and differences between modes. Their logs cannot identify a missing
 successful case by name.
 
+For long suites such as BigDecimal, run
+`python3 -B compat/gem_suites.py --parallel-modes --timeout 1800 bigdecimal`.
+The runner builds the extension once, then builds two executables and tests
+them concurrently in independent VMs. Logs stay separate. The default
+remains sequential. With RBS, `--rbs-jobs` is per mode, so enabling both
+options can double the number of concurrent VMs and their memory use.
+
 To reproduce Minitest ordering in both modes, use the seed printed in the
 log, for example `python3 -B compat/gem_suites.py --seed 60866 sqlite3`.
 This option applies to sqlite3, bootsnap and nokogiri. It changes execution

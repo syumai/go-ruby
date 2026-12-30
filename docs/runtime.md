@@ -29,6 +29,12 @@ grant privileges. The guest starts with a private `/tmp` of mode 01777.
 WASI platform. Named home lookup uses this account. These APIs do not
 consult host user or group databases.
 
+When guest processes are enabled, `Process.kill(0, pid)` checks the reactor
+and its pending children. The reactor has a single process group, normal
+priority and no core dumps. The identity, process group, priority and
+core limit setters accept their current values. Other values and nonzero
+signals are rejected. No host PID is queried or signalled.
+
 Guest Ractors
 run when joined. Their monitors receive exit or abort messages on join.
 The handles are guest proxies, so CRuby type checks for Ractor still differ.

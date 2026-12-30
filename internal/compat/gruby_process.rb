@@ -14,6 +14,7 @@ end
 module GuestProcess
   @pending = {}
   @serial = 10000
+  def self.pending?(pid) = @pending.key?(pid)
   def self.serial = (@serial += 1)
 
   def self.run(code)
@@ -505,6 +506,79 @@ module Kernel
 end
 
 module Process
+  # Each reactor owns its process namespace. There is one group, one
+  # scheduling priority, and no core dumps. Only idempotent changes are
+  # supported. Never forward a guest PID or a signal to the host.
+  PRIO_PROCESS = 0 unless const_defined?(:PRIO_PROCESS, false)
+  RLIMIT_CORE = 4 unless const_defined?(:RLIMIT_CORE, false)
+
+  class << self
+    %i[uid euid gid egid].each do |field|
+      define_method(:"#{field}=") do |value|
+        id = if (name = String.try_convert(value))
+          require "etc"
+          %i[uid euid].include?(field) ? Etc.getpwnam(name).uid : Etc.getgrnam(name).gid
+        else
+          guest_integer(value)
+        end
+        raise Errno::EPERM unless id == public_send(field)
+        # CRuby returns the resolved numeric ID only for the real group.
+        field == :gid ? id : value
+      end
+    end
+
+    def kill(signal, *targets)
+      raise ArgumentError, "missing pid" if targets.empty?
+      raise Errno::ENOTSUP unless 0 == signal
+      targets.each { |target| guest_target(target) }
+      targets.size
+    end
+
+    def getpgrp = pid
+    def getpgid(target)
+      guest_target(target)
+      getpgrp
+    end
+    def setpgid(target, group)
+      target = guest_target(target)
+      group = guest_integer(group)
+      raise Errno::EPERM unless (group.zero? ? target : group) == getpgrp
+      0
+    end
+
+    def getpriority(kind, target)
+      raise Errno::EINVAL unless guest_integer(kind) == PRIO_PROCESS
+      guest_target(target)
+      0
+    end
+    def setpriority(kind, target, priority)
+      raise Errno::ENOTSUP unless getpriority(kind, target) == guest_integer(priority)
+      0
+    end
+
+    def getrlimit(resource)
+      unless :CORE == resource || "CORE" == resource || Integer.try_convert(resource) == RLIMIT_CORE
+        raise Errno::ENOTSUP
+      end
+      [0, 0]
+    end
+    def setrlimit(resource, soft, hard = soft)
+      raise Errno::EPERM unless getrlimit(resource) == [guest_integer(soft), guest_integer(hard)]
+      nil
+    end
+
+    private
+    def guest_integer(value)
+      Integer.try_convert(value) or raise TypeError, "expected an integer"
+    end
+    def guest_target(target)
+      id = guest_integer(target)
+      return pid if id.zero? || id == pid
+      raise Errno::ESRCH unless GuestProcess.pending?(id)
+      id
+    end
+  end
+
   class << self
     def wait2(pid = -1, flags = 0) = GuestProcess.wait(pid, flags)
     def wait(pid = -1, flags = 0) = wait2(pid, flags).first
