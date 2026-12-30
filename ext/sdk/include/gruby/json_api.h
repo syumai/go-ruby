@@ -8,8 +8,19 @@
 #undef CLASS_OF
 #define NUM2INT(...) (gr_json_error(), 0)
 #define NUM2LL(...) (gr_json_error(), 0LL)
-#define TypedData_Get_Struct(...) gr_json_error()
-#define TypedData_Make_Struct(...) (gr_json_error(), Qnil)
+// Only the synchronous parser's stack spills need TypedData. Both
+// handles are created here from private call storage and die with it.
+#define TypedData_Get_Struct(obj, type, desc, ptr)                             \
+  do {                                                                         \
+    if (strcmp(#type, "json_frame_stack") && strcmp(#type, "rvalue_stack"))    \
+      gr_json_error();                                                         \
+    (ptr) = (type *)(uintptr_t)(obj);                                           \
+  } while (0)
+#define TypedData_Make_Struct(klass, type, desc, ptr)                          \
+  ((!strcmp(#type, "json_frame_stack") || !strcmp(#type, "rvalue_stack"))      \
+       ? (VALUE)(uintptr_t)((ptr) = ALLOC_N(type, 1))                          \
+       : (gr_json_error(), Qnil))
+#define HAVE_RUBY_TYPED_EMBEDDABLE 1
 #define OBJ_FREEZE(v) (v)
 #define RB_OBJ_FREEZE(v) (v)
 #define CLASS_OF(v) ((VALUE)gr_json_type(v))
@@ -37,7 +48,12 @@
 #undef HAVE_RB_EXT_RACTOR_SAFE
 #define rb_require(...) ((void)0)
 #define rb_path2class(...) Qnil
+#ifdef JSON_GENERATOR
 #define rb_const_get(...) Qnil
+#else
+VALUE gr_json_const(const char *);
+#define rb_const_get(obj, id) gr_json_const((const char *)(uintptr_t)(id))
+#endif
 #define rb_undef_alloc_func(...) ((void)0)
 #define rb_obj_hide(v) (v)
 #define rb_utf8_encindex() 1

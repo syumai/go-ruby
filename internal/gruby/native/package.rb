@@ -408,6 +408,8 @@ def prism_parser(root, lib, archive)
   format = ffi[/^    def raise_error_format_type.*?^    end$/m] or abort "missing Prism error formats"
   options = ffi[/^    def dump_options_command_line.*?^    def serialize_options.*?^    end$/m] or abort "missing Prism options"
   loader << "\nmodule Prism\n  class << self\n    private\n#{format}\n#{options}\n  end\nend\n"
+  query = ffi[/^      def query_version.*?^      end$/m] or abort "missing Prism string query"
+  loader << "\nmodule Prism\n  class StringQuery\n    class << self\n      private\n#{query}\n    end\n  end\nend\n"
   File.write("#{lib}/prism.rb", loader + File.read("#{SDK}/include/gruby/prism.rb"))
   ["ext/prism/extconf.rb"]
 end

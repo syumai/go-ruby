@@ -268,7 +268,9 @@ func buildProgram(ctx context.Context, tree fs.FS, server bool, args []string, o
 			return fail(err)
 		}
 		pkg := filepath.Base(filepath.Dir(chunk))
-		if info.Size() > 1200000 && pkg != vm {
+		// The first chunks contain large parser switches. SSA optimization
+		// of the two generated yy_symbol_value_print copies takes minutes.
+		if (info.Size() > 1200000 || pkg == "p7" || pkg == "p8") && pkg != vm {
 			build = append(build, "-gcflags="+prefix+"/"+pkg+"=-N -l")
 		}
 	}

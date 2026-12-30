@@ -126,6 +126,15 @@ static VALUE checked_cipher(VALUE name) {
   return mode;
 }
 typedef word (*ssl_fn1)(word);
+word gr_ssl_array(void) { return (word)rb_ary_new(); }
+word gr_ssl_push(word ary, word value) {
+  rb_ary_push((VALUE)ary, (VALUE)value);
+  return ary;
+}
+static ssl_fn1 call_ossl_get_errors;
+static VALUE g_ssl_errors(VALUE self) {
+  return (VALUE)call_ossl_get_errors((word)self);
+}
 static ssl_fn1 call_ossl_cipher_encrypt;
 static VALUE ossl_cipher_encrypt(VALUE a) {
   return (VALUE)call_ossl_cipher_encrypt((word)a);
@@ -220,6 +229,8 @@ static VALUE kdf_hkdf(int n, VALUE *args, VALUE owner) {
   return (VALUE)call_kdf_hkdf(n, words, (word)owner);
 }
 void gr_ssl_register(const char *name, void (*fn)(void)) {
+  if (!strcmp(name, "ossl_get_errors"))
+    call_ossl_get_errors = (ssl_fn1)fn;
   if (!strcmp(name, "ossl_cipher_encrypt"))
     call_ossl_cipher_encrypt = (ssl_fn1)fn;
   if (!strcmp(name, "ossl_cipher_decrypt"))
@@ -292,6 +303,9 @@ static VALUE g_digest(VALUE owner, VALUE hash, VALUE key, VALUE data) {
   gr_ssl_reset();
   return result;
 }
+static VALUE g_fips_mode(VALUE self) {
+  return EVP_default_properties_is_fips_enabled(NULL) ? Qtrue : Qfalse;
+}
 extern void Init_openssl(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_openssl
@@ -299,6 +313,8 @@ void Init_gruby_openssl(void) {
   Init_openssl();
   mOSSL = rb_define_module("OpenSSL");
   eOSSLError = rb_define_class_under(mOSSL, "OpenSSLError", rb_cObject);
+  rb_define_singleton_method(mOSSL, "errors", g_ssl_errors, 0);
+  rb_define_singleton_method(mOSSL, "fips_mode", g_fips_mode, 0);
   VALUE random = rb_define_module_under(mOSSL, "Random");
   eRandomError = rb_define_class_under(random, "RandomError", eOSSLError);
   rb_define_module_function(random, "random_bytes", ossl_rand_bytes, 1);

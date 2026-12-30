@@ -1,4 +1,10 @@
+// Parsed JSON is an acyclic value tree. Match JSON's default nesting
+// limit on replies without increasing the guest argument depth.
+#ifndef GR_JSON_GENERATOR
+#define GRUBY_RESULT_DEPTH 100
+#endif
 #include <ruby.h>
+#include <math.h>
 static uintptr_t nil_word, no_word, yes_word;
 _Noreturn void gr_json_error(void) {
   rb_raise(rb_eArgError, "unsupported JSON input or SDK frame exceeded");
@@ -18,7 +24,25 @@ static uintptr_t wrap(VALUE v) {
          : v == Qtrue  ? yes_word
                        : (uintptr_t)v;
 }
+// Init_parser caches these constants across calls. Store immutable tokens,
+// not VALUEs allocated in the transient SDK arena.
+static const char positive_inf, negative_inf, not_number;
+uintptr_t gr_json_const(const char *name) {
+  if (!strcmp(name, "Infinity"))
+    return (uintptr_t)&positive_inf;
+  if (!strcmp(name, "MinusInfinity"))
+    return (uintptr_t)&negative_inf;
+  if (!strcmp(name, "NaN"))
+    return (uintptr_t)&not_number;
+  return nil_word;
+}
 static VALUE unwrap(uintptr_t v) {
+  if (v == (uintptr_t)&positive_inf)
+    return rb_float_new(INFINITY);
+  if (v == (uintptr_t)&negative_inf)
+    return rb_float_new(-INFINITY);
+  if (v == (uintptr_t)&not_number)
+    return rb_float_new(NAN);
   if (v == nil_word)
     return Qnil;
   if (v == no_word)

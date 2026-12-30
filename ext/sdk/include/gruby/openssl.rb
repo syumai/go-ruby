@@ -28,9 +28,11 @@ module OpenSSL
 end
 
 class OpenSSL::Cipher
+  CIPHERS = %w[aes-128-gcm aes-192-gcm aes-256-gcm aes-128-cbc aes-192-cbc aes-256-cbc aes-128-ctr aes-192-ctr aes-256-ctr].map(&:freeze).freeze
+  def self.ciphers = CIPHERS.dup
   def initialize(name)
     @mode = name.downcase
-    raise CipherError unless %w[aes-128-gcm aes-192-gcm aes-256-gcm aes-128-cbc aes-192-cbc aes-256-cbc aes-128-ctr aes-192-ctr aes-256-ctr].include?(@mode)
+    raise CipherError unless CIPHERS.include?(@mode)
     @size = authenticated? ? 12 : 16
     encrypt
   end

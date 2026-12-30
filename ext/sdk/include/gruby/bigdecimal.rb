@@ -12,6 +12,7 @@ class BigDecimal
   end
   %i[< <= > >= ==].each do |op|
     original = instance_method(op)
+    remove_method(op)
     define_method(op) do |other|
       if __sdk_decimal_pair?(other)
         BigDecimal.__native_decimal(split, other.split, false).public_send(op, 0)

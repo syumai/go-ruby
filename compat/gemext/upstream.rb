@@ -4,6 +4,7 @@ ENV["MT_CPU"] = "0" # WASI has no worker threads. These suites run serially.
 abort "wrong runtime" unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_MODE == mode &&
   GRUBY_NATIVE_GEMS.fetch(name) == version
 $LOAD_PATH.unshift("/test", "/test/lib", "/spec", *Dir["/vendor/*/lib"])
+require "rubygems"
 require(name == "nio4r" ? "nio" : name == "io-console" ? "io/console" : name)
 entry = case name
 when "date" then Date.method(:__native_valid)

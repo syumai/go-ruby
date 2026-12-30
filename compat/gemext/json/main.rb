@@ -1,6 +1,11 @@
 require "json"
 raise unless JSON.method(:__native_parse).source_location.first.include?("/gruby_entry_")
 raise unless JSON.__native_parse(%q({"a":[1,true,null,"雪"]})) == {"a"=>[1,true,nil,"雪"]}
+nested = JSON.__native_parse("[" * 100 + "42" + "]" * 100)
+100.times { nested = nested.fetch(0) }
+raise unless nested == 42
+raise unless JSON.__native_parse("1e4294967296") == Float::INFINITY
+raise unless JSON.__native_parse("-1e400") == -Float::INFINITY
 raise unless JSON.parse(%q({"a":1}), symbolize_names: true) == {a: 1}
 begin
   JSON.parse("[")

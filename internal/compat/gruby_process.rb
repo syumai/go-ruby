@@ -190,6 +190,7 @@ end
 
 class Thread
   def self.new(*args, &block) = GuestProcess::Task.new(*args, &block)
+  def self.start(*args, &block) = new(*args, &block)
 end
 
 # Isolated, one-shot Ractors. Use the source retained by the VM, never

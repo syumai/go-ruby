@@ -161,7 +161,15 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 				signature = strings.TrimPrefix(args+",&block", ",")
 				forward = ",&block"
 			}
+			// Libprism consumes the option buffer serialized by its Ruby binding.
+			prism := match[1] == "Prism" && args == "a" && (match[3] == "dump" || match[3] == "parse_success?" || match[3] == "parse_failure?")
+			if prism {
+				signature += ",**options"
+			}
 			fmt.Fprintf(&b, "def %s%s(%s)\n", receiver, match[3], signature)
+			if prism {
+				fmt.Fprintf(&b, " return __with_options(:%s, a, options) unless options.empty?\n", match[3])
+			}
 			if match[2] == "^" {
 				args = strings.TrimSuffix("self,"+args, ",")
 			} else if match[2] == "@" {
@@ -186,7 +194,13 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 					call = "resumable"
 				}
 			}
+			if prism && match[3] == "dump" {
+				b.WriteString(" result = ")
+			}
 			fmt.Fprintf(&b, " ::GrubyExtension.%s(%q,%d,[%s]%s)\n", call, name, i, args, forward)
+			if prism && match[3] == "dump" {
+				b.WriteString(" __receive(result)\n")
+			}
 			if html {
 				b.WriteString(" result.equal?(a) ? a : result.force_encoding(a.encoding)\n")
 			}

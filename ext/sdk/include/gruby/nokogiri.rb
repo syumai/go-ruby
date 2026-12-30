@@ -2,6 +2,14 @@ require_relative "../../../nokogiri"
 require "gruby_nokogiri"
 require "rubygems" unless defined?(Gem::Platform)
 require_relative "nokogiri/version"
+require_relative "nokogiri/class_resolver"
+require_relative "nokogiri/css"
+require_relative "nokogiri/xml/builder"
+require_relative "nokogiri/html4/builder"
+require_relative "nokogiri/xml/sax"
+require_relative "nokogiri/html4/sax/parser_context"
+require_relative "nokogiri/html4/sax/parser"
+require_relative "nokogiri/html4/sax/push_parser"
 require_relative "nokogiri/html4/entity_lookup"
 
 module Nokogiri
@@ -14,6 +22,7 @@ module Nokogiri
   end
   HTML4::NamedCharacters = HTML4::EntityLookup.new
 
+  XML::Node.include(ClassResolver)
   class XML::Document
     attr_reader :errors
 

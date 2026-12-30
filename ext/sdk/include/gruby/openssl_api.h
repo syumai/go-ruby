@@ -15,7 +15,8 @@ VALUE gr_ssl_bool(int);
 void gr_ssl_register(const char *, void (*)(void));
 #define GR_SSL_METHOD(c, n, f, a)                                              \
   do {                                                                         \
-    if (!strcmp(#f, "ossl_crypto_fixed_length_secure_compare") ||              \
+    if (!strcmp(#f, "ossl_get_errors") ||                                    \
+        !strcmp(#f, "ossl_crypto_fixed_length_secure_compare") ||              \
         !strcmp(#f, "ossl_rand_bytes") || !strcmp(#f, "kdf_pbkdf2_hmac") ||    \
         !strcmp(#f, "kdf_hkdf") || !strcmp(#f, "ossl_hmac_initialize") ||      \
         !strcmp(#f, "ossl_hmac_update") || !strcmp(#f, "ossl_hmac_digest") ||  \
@@ -75,6 +76,17 @@ int gr_ssl_scan(int, VALUE *, const char *, VALUE **);
 #define rb_str_modify(...) gr_ssl_fail(1)
 #define rb_str_modify_expand(...) gr_ssl_fail(1)
 #ifdef GR_OSSL_INIT
+VALUE gr_ssl_array(void);
+VALUE gr_ssl_push(VALUE, VALUE);
+#undef rb_ary_new
+#undef rb_ary_push
+#undef rb_str_new2
+#define rb_ary_new() gr_ssl_array()
+#define rb_ary_push gr_ssl_push
+#define rb_str_new2(s) gr_ssl_cstr(s)
+static inline VALUE gr_ssl_cstr(const char *s) {
+  return gr_ssl_new(s, strlen(s));
+}
 #define rb_eArgError Qnil
 #define rb_exc_raise(...) gr_ssl_fail(0)
 #define rb_vsprintf(...) Qnil

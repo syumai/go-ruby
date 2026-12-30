@@ -172,8 +172,11 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
   return v;
 }
 
+#ifndef GRUBY_RESULT_DEPTH
+#define GRUBY_RESULT_DEPTH 16
+#endif
 static int g_encode(VALUE v, unsigned char *out, int cap, int depth) {
-  if (cap < 1 || depth > 16)
+  if (cap < 1 || depth > GRUBY_RESULT_DEPTH)
     g_fail();
   if (v && v->ref) {
     if (cap < 5)

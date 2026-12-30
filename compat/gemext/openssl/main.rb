@@ -1,7 +1,10 @@
 require "openssl"
 raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("openssl") == "4.1.0"
-[OpenSSL.method(:fixed_length_secure_compare), OpenSSL::Random.method(:random_bytes),
+raise unless OpenSSL.errors == [] && [true, false].include?(OpenSSL.fips_mode)
+raise unless OpenSSL::Cipher.ciphers.include?("aes-128-gcm")
+[OpenSSL.method(:errors), OpenSSL.method(:fips_mode),
+ OpenSSL.method(:fixed_length_secure_compare), OpenSSL::Random.method(:random_bytes),
  OpenSSL::KDF.method(:__native_pbkdf2_hmac), OpenSSL::KDF.method(:__native_hkdf),
  OpenSSL::HMAC.method(:__native_digest)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})

@@ -10,8 +10,8 @@ fi
 for file in "$root"/p*/p*_pure.go; do
     # Extension sets change the position of the interpreter loop.
     case "$file" in */"$vm_package"/"$vm_package"_pure.go) continue ;; esac
-    if [ "$(wc -c < "$file")" -gt 1200000 ]; then
-        dir=${file%/*}
+    dir=${file%/*}
+    if [ "$(wc -c < "$file")" -gt 1200000 ] || [ "${dir##*/}" = p7 ] || [ "${dir##*/}" = p8 ]; then
         echo "-gcflags='$prefix/${dir##*/}=-N -l'"
     fi
 done

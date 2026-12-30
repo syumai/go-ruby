@@ -3,6 +3,7 @@
 #include <ruby.h>
 #include <prism.h>
 #include <prism/serialize.h>
+#include <prism/string_query.h>
 
 // pm_options_read has no end pointer. Validate all lengths, counts and
 // discriminants before libprism can read from the borrowed option string.
@@ -50,6 +51,47 @@ static const char *gr_prism_options(VALUE opts) {
     gr_prism_bad_options();
   return RSTRING_PTR(opts);
 }
+// Large serialized trees outlive a single SDK frame, never the VM. Copy
+// from the upstream arena before it is freed and drain sequentially.
+typedef struct {
+  char *bytes;
+  size_t len, pos;
+} gr_prism_output;
+static void gr_prism_release(void *ptr) {
+  gr_prism_output *output = ptr;
+  free(output->bytes);
+  memset(output, 0, sizeof(*output));
+}
+static gr_prism_output *gr_prism_pending(void) {
+  return gruby_vm_data(sizeof(gr_prism_output), gr_prism_release);
+}
+static VALUE gr_prism_result(const char *bytes, size_t n) {
+  if (n <= 65000 && n < sizeof(gruby_sdk_state.strings) - gruby_sdk_state.offset)
+    return rb_str_new(bytes, n);
+  if (n > (16u << 20))
+    return NULL;
+  gr_prism_output *output = gr_prism_pending();
+  gr_prism_release(output);
+  output->bytes = malloc(n);
+  if (!output->bytes)
+    return NULL;
+  memcpy(output->bytes, bytes, n);
+  output->len = n;
+  return INT2NUM(n);
+}
+static VALUE gr_prism_next(VALUE self) {
+  gr_prism_output *output = gr_prism_pending();
+  if (!output->bytes)
+    return Qnil;
+  size_t n = output->len - output->pos;
+  if (n > 64000)
+    n = 64000;
+  VALUE part = rb_str_new(output->bytes + output->pos, n);
+  output->pos += n;
+  if (output->pos == output->len)
+    gr_prism_release(output);
+  return part;
+}
 static VALUE g_prism_options(VALUE self, VALUE input, VALUE operation,
                              VALUE opts) {
   const char *data = NIL_P(opts) ? NULL : gr_prism_options(opts);
@@ -57,11 +99,17 @@ static VALUE g_prism_options(VALUE self, VALUE input, VALUE operation,
   const uint8_t *src = (const uint8_t *)RSTRING_PTR(input);
   size_t len = RSTRING_LEN(input);
   long op = NUM2LONG(operation);
-  if (op < 0 || op > 6)
+  if (op == 7)
+    return pm_serialize_parse_success_p(src, len, data) ? Qtrue : Qfalse;
+  if (op < 0 || op > 8)
     rb_raise(rb_eArgError, "unknown Prism operation");
   pm_buffer_t *out = pm_buffer_new();
   int level = -1;
   switch (op) {
+  case 8:
+    pm_serialize_parse(out, src, len, data);
+    pm_buffer_free(out);
+    return Qnil;
   case 0:
     pm_serialize_parse(out, src, len, data);
     break;
@@ -80,16 +128,33 @@ static VALUE g_prism_options(VALUE self, VALUE input, VALUE operation,
     break;
   }
   size_t n = pm_buffer_length(out);
-  if (n > 65000 ||
-      n >= sizeof(gruby_sdk_state.strings) - gruby_sdk_state.offset) {
-    pm_buffer_free(out);
-    rb_raise(rb_eArgError, "Prism result exceeds SDK frame");
-  }
-  VALUE result = rb_str_new(pm_buffer_value(out), n);
+  VALUE result = gr_prism_result(pm_buffer_value(out), n);
   pm_buffer_free(out);
+  if (!result)
+    rb_raise(rb_eArgError, "Prism result exceeds transfer limit");
   if (op >= 4)
     return rb_ary_new_from_args(2, INT2NUM(level), result);
   return result;
+}
+static VALUE g_prism_query(VALUE self, VALUE op, VALUE input, VALUE enc,
+                           VALUE version) {
+  Check_Type(input, T_STRING);
+  Check_Type(enc, T_STRING);
+  if (!NIL_P(version))
+    Check_Type(version, T_STRING);
+  const char *v = NIL_P(version) ? NULL : RSTRING_PTR(version);
+  size_t n = v ? RSTRING_LEN(version) : 0;
+  static pm_string_query_t (*const queries[])(const uint8_t *, size_t,
+                                             const char *, size_t,
+                                             const char *, size_t) = {
+      pm_string_query_local, pm_string_query_constant,
+      pm_string_query_method_name, pm_string_query_keyword};
+  long i = NUM2LONG(op);
+  if (i < 0 || i >= 4)
+    rb_raise(rb_eArgError, "unknown string query");
+  int result = queries[i]((const uint8_t *)RSTRING_PTR(input), RSTRING_LEN(input),
+                          RSTRING_PTR(enc), RSTRING_LEN(enc), v, n);
+  return INT2NUM(result);
 }
 static VALUE g_prism_serialize(VALUE self, VALUE input, VALUE operation) {
   return g_prism_options(self, input, operation, Qnil);
@@ -103,10 +168,7 @@ static uintptr_t g_true_word;
 const char *gr_prism_ptr(uintptr_t v) { return RSTRING_PTR((VALUE)v); }
 long gr_prism_len(uintptr_t v) { return RSTRING_LEN((VALUE)v); }
 uintptr_t gr_prism_bytes(const char *s, long n) {
-  if (n < 0 || n > 65000 ||
-      (size_t)n >= sizeof(gruby_sdk_state.strings) - gruby_sdk_state.offset)
-    return 0; // allow dump_input to release the arena before raising
-  return (uintptr_t)rb_str_new(s, n);
+  return n < 0 ? 0 : (uintptr_t)gr_prism_result(s, (size_t)n);
 }
 _Noreturn void gr_prism_error(void) {
   rb_raise(rb_eArgError, "Prism binding error");
@@ -133,6 +195,8 @@ void gr_prism_define(const char *name, gr_prism_fn fn, uintptr_t truth) {
   g_true_word = truth;
   if (!strcmp(name, "dump")) {
     g_dump = fn;
+    rb_define_singleton_method(mod, "__native_next", gr_prism_next, 0);
+    rb_define_singleton_method(mod, "__native_query", g_prism_query, 4);
     rb_define_singleton_method(mod, name, g_prism_dump, 1);
     rb_define_singleton_method(mod, "__native_options", g_prism_options, 3);
     rb_define_singleton_method(mod, "__native_serialize", g_prism_serialize, 2);

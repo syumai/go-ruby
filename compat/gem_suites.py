@@ -35,10 +35,13 @@ def prepare(name, root):
         raise ValueError(f"corrupt archive for {name}")
     # Never import the checkout's lib/ in place of the packaged extension.
     tree = pattern.split("/")[0]
+    trees = {tree}
+    if name == "rbs":
+        trees.update(("schema", "core", "stdlib"))
     with tarfile.open(archive, "r:gz") as tar:
         for item in tar:
             parts = Path(item.name).parts[1:]
-            if not item.isfile() or not parts or parts[0] != tree:
+            if not item.isfile() or not parts or parts[0] not in trees:
                 continue
             if ".." in parts:
                 raise ValueError(item.name)
@@ -126,7 +129,14 @@ def main():
         subprocess.run([GRUBY, "gem", "install", "-dir", vendor,
                         CONFIG / "test-gems.txt"], check=True)
         for name in names:
-            results = run(name, vendor, args.timeout)
+            dependencies = vendor
+            extra = CONFIG / f"{name}-gems.txt"
+            if extra.exists():
+                manifest = Path(tmp) / f"{name}.txt"
+                manifest.write_bytes((CONFIG / "test-gems.txt").read_bytes() + extra.read_bytes())
+                dependencies = Path(tmp) / name
+                subprocess.run([GRUBY, "gem", "install", "-dir", dependencies, manifest], check=True)
+            results = run(name, dependencies, args.timeout)
             rows.extend(results)
             print(json.dumps(results), flush=True)
             (REPORT / f"{name}.json").write_text(json.dumps(results, indent=2) + "\n")
