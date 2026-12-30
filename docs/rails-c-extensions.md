@@ -68,7 +68,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |
 | sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間のバックアップ。ファイル DB は Wasm の VFS で再読込 |
-| nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性取得、HTML4 実体参照と要素情報。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。DOM 編集は SDK の部分対応。SAX・HTML5・XSLT は未対応 |
+| nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性取得、HTML4 実体参照と要素情報。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。DOM 編集は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5・XSLT は未対応 |
 | openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、HMAC、AES（128/192/256 ビットの GCM・CBC・CTR）、乱数、固定長比較、PKey.read、Digest.digest に上流 C または libcrypto を使用。HMAC はゲストで入力を蓄積。TLS、証明書、ストリーミングは対象外 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby、libev と FD 操作は未対応 |
 | bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流のキャッシュパス計算を単体で検証。ホストのディレクトリを開かずゲストで列挙。ISeq・YAML は VM 内のみ。永続化は未対応 |
@@ -258,6 +258,14 @@ Nokogiri は go-ruby `1b330c2` で全 101 ファイルを seed 4321 で再実行
 内訳は libxml2 の名前空間パッチ、実行時間の判定、未宣言の実体参照、JRuby 専用の XSLT 試験。
 この 4 件も合格には含めていない。
 
+go-ruby `2fe29d4` で Nokogiri の全 101 ファイルを同じ seed 4321 で再実行した。
+両モードで上流 39 ファイルの一致とネイティブ登録を確認し、各 6,869 アサーションを実行した。
+XML・HTML4 の SAX と PushParser に対応し、成功は各 1,593 件に増えた。
+詳細ログで従来の成功 1,440 件をすべて確認した。PushParser は 29 件成功、2 件スキップ。
+新たにスキップとなった 2 件は TestSaxEntityReference で、準備中のエラーが解消して
+上流の `MockServer not supported` 判定に到達した。成功数には含めていない。
+SAX には外部実体、空パスの判定、大きな実体展開の課題が残る。
+
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
 両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
@@ -276,7 +284,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] nio4r 2.8.1 | 0 / 0 / 3 / 0 / 0（読込未完了） | 0 / 0 / 3 / 0 / 0（読込未完了） |
 | [ ] ffi 1.17.4 | 0 / 0 / 37 / 0 / 0（読込未完了） | 0 / 0 / 37 / 0 / 0（読込未完了） |
 | [ ] bootsnap 1.27.1 | 195 / 11 / 10 / 13 / 0 | 195 / 11 / 10 / 13 / 0 |
-| [ ] nokogiri 1.20.0 | 2358 / 169 / 619 / 130 / 0 | 2358 / 169 / 619 / 130 / 0 |
+| [ ] nokogiri 1.20.0 | 2358 / 154 / 479 / 132 / 0 | 2358 / 154 / 479 / 132 / 0 |
 | [ ] sqlite3 2.12.0 | 465 / 7 / 9 / 44 / 0 | 465 / 7 / 9 / 44 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
