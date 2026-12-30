@@ -9,7 +9,18 @@ are opt-in. IO.pipe uses single-threaded streams in the guest filesystem.
 tasks and synchronous Ruby children in separate Wasm sessions.
 Blocking `Process.wait`, `waitpid`, `wait2` and `waitpid2` reap virtual
 children. CRuby supplies the resulting `Process::Status` and updates `$?`.
-Combined file redirections collect stdout followed by stderr. Guest Ractors
+Combined file redirections collect stdout followed by stderr. Open3
+receives a cooperative `Process::Waiter`. Simple `echo` and `:` invocations
+are handled in the guest, with no host shell. Single-string `echo $NAME`
+expands one variable from the guest environment. Shell pipelines and
+command substitution remain unavailable.
+
+`Dir.fchdir` verifies the directory descriptor against its virtual path.
+For private memory files, `File#chmod` requires the original path to refer
+to the same file. A request to keep the existing owner and group is
+accepted. Changing ownership remains unsupported.
+
+Guest Ractors
 run when joined. Their monitors receive exit or abort messages on join.
 The handles are guest proxies, so CRuby type checks for Ractor still differ.
 Timeout uses cooperative line tracing.
