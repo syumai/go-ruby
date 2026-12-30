@@ -702,8 +702,12 @@ module Nokogiri::XML
       raise ArgumentError, "invalid sibling" if Attr === self || !parent || node.equal?(self)
       raise ArgumentError, "cycle" if ancestors.include?(node)
       node.retain_children if node.path && node.element?
+      # Resolve the destination while its XPath cache still maps this
+      # node to the original wrapper. Unlink may rebuild the same tree.
+      owner = parent
+      owner.children
       node.unlink
-      siblings = parent.children
+      siblings = owner.children
       index = siblings.index(self)
       raise ArgumentError, "detached sibling" unless index
       siblings.insert(index + offset, node)

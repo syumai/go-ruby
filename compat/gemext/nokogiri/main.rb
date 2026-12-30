@@ -191,6 +191,10 @@ raise unless root.at_xpath("y").previous_element.name == "x"
 reader = Nokogiri::XML::Reader.from_memory("<r><a/></r>")
 raise unless reader.read && reader.outer_xml == "<r><a/></r>" && reader.inner_xml == "<a/>"
 raise unless reader.read && reader.name == "a"
+moving = Nokogiri.XML("<r><src><x/></src><dst><y/></dst></r>")
+moving.at_xpath("//y").add_previous_sibling(moving.at_xpath("//x"))
+raise unless moving.xpath("//dst/*").map(&:name) == %w[x y]
+raise unless moving.xpath("//src/*").empty?
 large = Nokogiri::HTML4("<p>" + "x" * 70000 + "</p>")
 raise unless large.text.size == 70000
 
