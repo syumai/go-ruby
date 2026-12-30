@@ -70,7 +70,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間のバックアップ。ファイル DB は Wasm の VFS で再読込 |
 | nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性取得、HTML4 実体参照と要素情報。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。DOM 編集は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5・XSLT は未対応 |
 | openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、HMAC、AES（128/192/256 ビットの GCM・CBC・CTR）、乱数、固定長比較、PKey.read、Digest.digest に上流 C または libcrypto を使用。HMAC はゲストで入力を蓄積。TLS、証明書、ストリーミングは対象外 |
-| nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby、libev と FD 操作は未対応 |
+| nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby。VM 内の TCP・UDP とパイプの監視に対応。libev とホスト FD 操作は未対応 |
 | bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流のキャッシュパス計算を単体で検証。ホストのディレクトリを開かずゲストで列挙。ISeq・YAML は VM 内のみ。永続化は未対応 |
 | ffi 1.17.4 | 部分 | 部分 | libffi 経由で libc の strlen、strcmp、memcmp、abs、strspn、strcspn、strncmp。バッファ長を検査。任意の関数、ライブラリ、ポインタは対象外 |
 | prism 2.3.0 | 部分 | 部分 | 上流 libprism で構文木、トークン、コメント、エラーを生成。parse_success? は構文木の転送なしで直接判定。Gem の Ruby デシリアライザーを使用。MRI 用バインディングと詳細オプションは対象外 |
@@ -281,7 +281,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] prism 2.3.0 | 22623 / 1 / 0 / 0 / 0 | 22623 / 1 / 0 / 0 / 0 |
 | [ ] rbs 4.4.1 | 4689 / 26 / 353 / 76 / 0 | 4689 / 26 / 353 / 76 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
-| [ ] nio4r 2.8.1 | 0 / 0 / 3 / 0 / 0（読込未完了） | 0 / 0 / 3 / 0 / 0（読込未完了） |
+| [ ] nio4r 2.8.1 | 114 / 5 / 0 / 0 / 1 | 114 / 5 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 0 / 0 / 37 / 0 / 0（読込未完了） | 0 / 0 / 37 / 0 / 0（読込未完了） |
 | [ ] bootsnap 1.27.1 | 195 / 11 / 10 / 13 / 0 | 195 / 11 / 10 / 13 / 0 |
 | [ ] nokogiri 1.20.0 | 2358 / 154 / 479 / 132 / 0 | 2358 / 154 / 479 / 132 / 0 |
@@ -297,7 +297,15 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 - **bigdecimal** では wasm32 の指数範囲を超える演算にエラーが出る。上流は `EXPONENT_MAX` の値によって 1 件を省略する。
 - **prism** は各 2,530,034 アサーションを完走。正規表現のコメント中の非 ASCII 文字をめぐり、parse.y と Prism が返すエンコーディングが異なる。同じ [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) がホスト版 CRuby 4.1.0 と Prism 2.3.0 でも失敗した。
 - **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。Git を使う依存関係の解決、GC 圧縮、OpenSSL、ソケット、Ractor の分離実行などに失敗が残る。
-- **ffi** はテスト用共有ライブラリのビルド、**nio4r** はソケット関連の依存関係で読み込みに失敗した。
+- **ffi** は 37 ファイルすべてでテスト用共有ライブラリの準備中に失敗した。
+  `FFI::Platform::LIBSUFFIX` が未定義で、ゲストの `system` からホストの make も呼べない。
+  macOS arm64 上で同じアーカイブの `spec/ffi/fixtures` 内で make を実行し、無変更で
+  `libtest.dylib` を生成できた。ゲストからの利用は未確認。
+- **nio4r** は go-ruby `6f4bcb5` で両モードとも全 8 ファイルを読み込み、各 114 件中 108 件に成功した。
+  上流ソース 26 ファイルの一致を確認した。`5c5cb82` で再実行し、RSpec の処理ファイル一覧と
+  ByteBuffer の 8 メソッドのネイティブ登録も確認した。Selector と Monitor は上流 Ruby 版。
+  失敗 5 件は TLS 1.2 で、`OpenSSL::SSL::SSLContext` が未実装。TLS 1.3 は上流の条件により未実行。
+  保留 1 件は上流の UDP 書き込み不能時の試験。いずれも成功に含めていない。
 - **sqlite3** ではファイル DB とメモリ DB をまたぐバックアップ、巨大な関数引数、例外後の集約オブジェクトの回収などが残る。ホストファイルを開く ATTACH は禁止している。
 - **bootsnap** は永続キャッシュの形式とファイル権限操作、**openssl** は鍵生成・X509・SSL、**nokogiri** は SAX と DOM 操作などに未対応部分がある。
 
