@@ -19,6 +19,38 @@ func TestGuestProcesses(t *testing.T) {
    p IO.popen({"FOO"=>"guest"}, ["ruby", "-e", "print ENV['FOO']"], &:read)
    p IO.popen("ruby -v", &:read).strip == RUBY_DESCRIPTION
  end`, "\"123\\n\"\n\"from guest\\n\"\n\"from guest\\n\"\n\"guest\"\ntrue\n"},
+		{`queue = Queue.new
+ failed = Thread.new { raise "worker failed" }
+ producer = Thread.new { queue << :ok }
+ p queue.pop
+ producer.join
+ begin; failed.value; rescue RuntimeError => e; puts e.message; end
+`, ":ok\nworker failed\n"},
+		{`events = []
+ worker = Thread.new { events << 1; sleep 0; events << 3 }
+ Kernel.sleep(0)
+ events << 2
+ worker.join
+ p events
+`, "[1, 2, 3]\n"},
+		{`requests, replies = Queue.new, Queue.new
+ worker = Thread.new do
+   replies << :ready
+   replies << requests.shift.reverse
+   requests.deq
+ end
+ p replies.pop, worker.alive?
+ requests << "abc"
+ p replies.deq
+ requests.close
+ p worker.value
+ begin; replies.pop(true); rescue ThreadError; p :empty; end
+ mutex = Mutex.new.lock
+ blocked = Thread.new { replies << :waiting; mutex.lock; mutex.unlock; :done }
+ p replies.pop, blocked.alive?
+ mutex.unlock
+ p blocked.value
+`, ":ready\ntrue\n\"cba\"\nnil\n:empty\n:waiting\ntrue\n:done\n"},
 		{`m = Mutex.new
  cv = ConditionVariable.new
  ready = false

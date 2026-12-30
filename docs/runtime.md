@@ -3,8 +3,10 @@
 The embedded library includes RubyGems sources, JSON, YAML, Date, BigDecimal,
 StringIO, StringScanner, Ripper, Pathname, zlib and selected encodings.
 Supply vendored pure Ruby dependencies. Dynamic extensions, native threads,
-guest sockets and subprocesses are unavailable. SQL pools are opt-in. IO.pipe uses
-in-memory single-threaded streams. Timeout uses cooperative line tracing.
+guest sockets and host subprocesses are unavailable by default. SQL pools
+are opt-in. IO.pipe uses single-threaded streams in the guest filesystem.
+[GuestProcesses](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles) enables cooperative
+tasks and synchronous Ruby children in separate Wasm sessions. Timeout uses cooperative line tracing.
 Use Go deadlines as an outer limit. The OpenSSL compatibility layer uses
 Go crypto for SHA-family HMAC, HKDF, PBKDF2 and single-update AES-256-CTR, CBC or GCM. It does not
 provide TLS, certificates, RSA or EC keys. This is experimental hosting

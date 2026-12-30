@@ -152,6 +152,11 @@ comparison only means the counts did not regress. Use the checkboxes and
 the exit status of `gem_suites.py` for the full pass criterion. Review
 failures individually because unchanged counts can hide different failures.
 
+To reproduce Minitest ordering in both modes, use the seed printed in the
+log, for example `python3 -B compat/gem_suites.py --seed 60866 sqlite3`.
+This option applies to sqlite3, bootsnap and nokogiri. It changes execution
+order only. The runner records the requested seed in each applicable report.
+
 Per-mode logs, build logs and per-gem JSON reports are in `bin/gemtests`.
 The reports record suite-level native loading. Individual calls can still use
 the fallbacks documented in the [extension checklist](../docs/rails-c-extensions.md).
@@ -182,11 +187,12 @@ the writer closes can raise EAGAIN. Nonblocking reads can return
 `:wait_readable`. Timed Ractor port receives poll the CRuby port without
 entering an unsupported WASI thread wait.
 
-This mode supports a subset of Ruby argv, buffered pipe redirection, tasks
-that run on join or while waiting for a condition variable, and one-shot
-Ractors using retained source and marshalled arguments. A condition wait
-releases the guest mutex and runs queued tasks synchronously. Waiting
-indefinitely with no runnable task raises ThreadError. A timeout cannot
-preempt another task. It does not implement parallel scheduling, shared writable files,
-general subprocesses, Ractor messaging or arbitrary block captures. Passing
-these tests does not establish parallelism or host terminal support.
+This mode supports a subset of Ruby argv, buffered pipe redirection and
+one-shot Ractors using retained source and marshalled arguments. Tasks run
+cooperatively on join and at selected wait points. A condition wait releases
+the guest mutex. An untimed blocking Queue pop or explicit Mutex lock can
+yield to another runnable task. Nonblocking and timed pops use CRuby's own
+queue operations. A timed sleep blocks the VM and yields after it returns.
+A timeout cannot preempt another task. There is no parallel scheduling,
+shared writable filesystem, general subprocess support, Ractor messaging
+or arbitrary block capture. Passing these tests does not establish parallelism or host terminal support.

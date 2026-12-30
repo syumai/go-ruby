@@ -212,21 +212,55 @@ module GuestProcess
     @ready = []
     class << self
       attr_reader :ready
+
+      def step
+        task = ready.find(&:runnable?)
+        return false unless task
+        task.resume
+        true
+      end
+
+      def suspend(&blocked)
+        task = Thread.current[:gruby_guest_task]
+        return step unless task
+        task.suspend(blocked)
+        true
+      end
     end
 
     def initialize(*args, &block)
-      @fiber = Fiber.new { block.call(*args) }
+      @fiber = Fiber.new do
+        Thread.current[:gruby_guest_task] = self
+        block.call(*args)
+      end
       Task.ready << self
+    end
+    def runnable? = alive? && !@blocked&.call
+    def suspend(blocked)
+      @blocked = blocked
+      Fiber.yield
+      @blocked = nil
+    end
+    def resume
+      Task.ready.delete(self)
+      @value = @fiber.resume
+      Task.ready << self if alive?
+    rescue Exception => e
+      # A waiter may have resumed an unrelated worker. Deliver the worker's
+      # exception to its joiner, never to the caller of Task.step.
+      @error = e
     end
     def join(timeout = nil)
       return nil if alive? && timeout == 0
-      Task.ready.delete(self)
-      @value = @fiber.resume while alive?
+      while alive?
+        if runnable?
+          resume
+        elsif !Task.step
+          raise ThreadError, "no runnable guest task can unblock join"
+        end
+      end
       raise @error if @error
       self
-    rescue Exception => e
-      @error = e
-      raise
     end
     def value
       join
@@ -370,8 +404,8 @@ module GuestProcess::ConditionWait
       while queue.include?(token)
         remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC) if deadline
         break if remaining && remaining <= 0
-        if (task = GuestProcess::Task.ready.first)
-          task.join
+        if GuestProcess::Task.step
+          next
         elsif remaining
           sleep remaining
         else
@@ -396,6 +430,50 @@ module GuestProcess::ConditionWait
   end
 end
 Thread::ConditionVariable.prepend(GuestProcess::ConditionWait)
+
+# Let another task make progress between timed retries. Sleep still blocks
+# the VM, so a long sleep can delay other tasks beyond their deadlines.
+module GuestProcess::SleepWait
+  def sleep(...)
+    elapsed = super
+    if Thread.current[:gruby_guest_task]
+      Fiber.yield
+    else
+      GuestProcess::Task.step
+    end
+    elapsed
+  end
+end
+Kernel.prepend(GuestProcess::SleepWait.dup.tap { |mod| mod.send(:private, :sleep) })
+Kernel.singleton_class.prepend(GuestProcess::SleepWait)
+
+# A guest task waiting for another task must return control to its caller.
+# Preserve CRuby's nonblocking, closed-queue and timed pop semantics.
+module GuestProcess::QueueWait
+  def pop(non_block = false, timeout: nil)
+    if !non_block && timeout.nil?
+      while empty? && !closed?
+        unless GuestProcess::Task.suspend { empty? && !closed? }
+          raise ThreadError, "no runnable guest task can fill this queue"
+        end
+      end
+    end
+    super
+  end
+  alias shift pop
+  alias deq pop
+end
+Thread::Queue.prepend(GuestProcess::QueueWait)
+
+module GuestProcess::MutexWait
+  def lock
+    while locked? && !owned?
+      break unless GuestProcess::Task.suspend { locked? }
+    end
+    super
+  end
+end
+Thread::Mutex.prepend(GuestProcess::MutexWait)
 
 class Thread
   def self.new(*args, &block) = GuestProcess::Task.new(*args, &block)

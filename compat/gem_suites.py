@@ -149,7 +149,7 @@ def run_rbs(row, root, pattern, binary, log, timeout):
     row["passed"] = passed(row)
 
 
-def run(name, vendor, timeout):
+def run(name, vendor, timeout, seed=None):
     repo, tag, pattern, digest, count = RELEASES[name]
     rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
                  max_memory=1 << 30, passed=False) for m in ("link", "load")]
@@ -184,7 +184,11 @@ def run(name, vendor, timeout):
                     if name == "rbs":
                         run_rbs(row, root, pattern, binary, log, timeout)
                         continue
-                    result = subprocess.run([binary, name, version, mode, pattern],
+                    args = [binary, name, version, mode, pattern]
+                    if seed is not None and name in ("sqlite3", "bootsnap", "nokogiri"):
+                        args.extend(["--seed", str(seed)])
+                        row["seed"] = seed
+                    result = subprocess.run(args,
                                             env=dict(os.environ, GRUBY_GUEST_PROCESSES='1',
                                                      GRUBY_MAX_MEMORY=str(row['max_memory'])),
                                             stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
@@ -205,6 +209,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gems", nargs="*")
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--seed", type=int, help="Minitest seed for sqlite3, bootsnap and nokogiri")
     args = parser.parse_args()
     names = args.gems or list(RELEASES)
     if set(names) - RELEASES.keys():
@@ -223,7 +228,7 @@ def main():
                 manifest.write_bytes((CONFIG / "test-gems.txt").read_bytes() + extra.read_bytes())
                 dependencies = Path(tmp) / name
                 subprocess.run([GRUBY, "gem", "install", "-dir", dependencies, manifest], check=True)
-            results = run(name, dependencies, args.timeout)
+            results = run(name, dependencies, args.timeout, args.seed)
             rows.extend(results)
             print(json.dumps(results), flush=True)
             (REPORT / f"{name}.json").write_text(json.dumps(results, indent=2) + "\n")
