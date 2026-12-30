@@ -140,6 +140,18 @@ func TestGuestProcesses(t *testing.T) {
  child, status = Process.waitpid2
  p child == other, $?.equal?(status), status.success?
  p system("ruby", "-e", "exit 5"), $?.exitstatus`, "true\nProcess::Status\ntrue\n17\n\"42\\ndone\\n\"\n:reaped\ntrue\ntrue\ntrue\nfalse\n5\n"},
+		{`IO.pipe do |r, w|
+  t = Thread.start { w.write("hello"); w.close }
+  p r.read_nonblock(1, exception: false), r.read(0), r.read, r.read
+  t.join
+end
+IO.pipe do |r, w|
+  t = Thread.start { r.read }
+  Thread.pass
+  w.write("world")
+  w.close
+  p t.value
+end`, ":wait_readable\n\"\"\n\"hello\"\n\"\"\n\"world\"\n"},
 		{`i,w = IO.pipe; r,o=IO.pipe
  pid=spawn("ruby",in:i,out:o)
  i.close; o.close

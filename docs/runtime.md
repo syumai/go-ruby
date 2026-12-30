@@ -7,6 +7,10 @@ external network sockets and host subprocesses are unavailable by default. SQL p
 are opt-in. IO.pipe uses single-threaded streams in the guest filesystem.
 [GuestProcesses](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles) enables cooperative
 tasks and synchronous Ruby children in separate Wasm sessions.
+An empty guest pipe can yield a blocking read to a runnable task, including
+a writer started by `Thread.start`. Zero-length reads and `read_nonblock`
+do not schedule another task. A main-thread read with an open writer,
+no data and no runnable task still raises `Errno::EAGAIN`.
 Backticks and `%x` capture the guest command's stdout, forward stderr
 and update `$?`. Ruby command strings and `IO.popen` accept quoted
 literal arguments, including a single-quoted `-e` script containing

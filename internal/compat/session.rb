@@ -95,7 +95,13 @@ class IO
       super(length, buffer, exception: exception)
     end
     reader.define_singleton_method(:read) do |*args|
-      raise Errno::EAGAIN if !writer.closed? && eof? && args.first != 0
+      # Blocking reads can be the first scheduling point after Thread.start.
+      # Leave read_nonblock alone and do not spin when no writer can run.
+      while args.first != 0 && !guest_readable?
+        unless defined?(GuestProcess::Task) && GuestProcess::Task.suspend { !guest_readable? }
+          raise Errno::EAGAIN
+        end
+      end
       super(*args)
     end
     return reader, writer unless block_given?
