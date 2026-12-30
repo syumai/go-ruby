@@ -17,7 +17,7 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 ## ネイティブ SDK の検証状況
 
 標準同梱の Wasm 版とは別に、明示的に `-ext` を指定した場合を集計する。
-両モードで対象の API を確認したのは標準アプリの **6/19 件**。残る 13 件も表に記載する。
+両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 1 件、未対応 12 件。
 各チェックは対象 API を実行し、`wasm32-wasi`、実行モード、Gem バージョン、
 SDK が生成したメソッドの定義元を確認する。Gem 全体の互換性は別途検証する。
 
@@ -34,7 +34,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack | 未 | 未 | 文字列バッファ API |
 | sqlite3 | 未 | 未 | timespec、DB ハンドルの寿命管理 |
-| nokogiri | 未 | 未 | CRuby ヘッダー、libxml2、libxslt、Gumbo |
+| nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込みと実体参照。CSS・XPath・DOM は互換層。HTML5・XSLT は未対応 |
 | openssl | 未 | 未 | ruby/io.h、libcrypto、libssl |
 | nio4r | 未 | 未 | ruby/io.h、ruby/thread.h |
 | bootsnap | 未 | 未 | ファイルパスとシステム例外の API |
@@ -50,6 +50,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 ```sh
 make gruby
 sh scripts/test-gem-extensions.sh
+sh scripts/test-nokogiri.sh
 ```
 
 [固定バージョン](../compat/gemext/sdk/Gemfile.lock) と
@@ -133,6 +134,8 @@ sh scripts/test-gem-extensions.sh
 | racc | あり | 1.8.1 |
 | puma | あり、SSL 除外 | 8.2.1 の HTTP パーサー |
 | nokogiri、openssl、nio4r、pg、mysql2 | なし | 対象外 |
+
+Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers) で検証。ビルド時と実行時にシステムの libxml2 が必要。
 
 - [ ] **P0** Nokogiri と依存ライブラリを組み込み、上流 Loofah、rails-html-sanitizer、Action Text の試験後に[独自サニタイザー](../internal/compat/rails-html-sanitizer.rb)への依存を解消する。
 - [ ] **P0** OpenSSL の上流拡張と libcrypto、libssl を組み込み、既存アプリの credentials とセッションの互換性を確認する。

@@ -15,6 +15,7 @@ SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
+NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
 KNOWN = %w[
   bcrypt bigdecimal bootsnap date debug erb json msgpack prism puma racc rbs
   sqlite3 stringio strscan websocket-driver nokogiri pg mysql2 nio4r openssl
@@ -53,6 +54,7 @@ def inputs(sources)
       next File.absolute_path(source) if source.end_with?(".gem")
       name, version = source.split("@", 2)
       pinned, sha = DEFAULTS[name]
+      pinned, sha = "1.20.0", NOKOGIRI_SOURCE_SHA if name == "nokogiri"
       version ||= pinned
       abort "specify #{name}@VERSION" unless version
       fetch(name, version, version == pinned ? sha : nil)
@@ -147,9 +149,44 @@ def compile(root, name, ext)
       run("objcopy", "--keep-global-symbol=#{entry}", obj)
     end
     strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-pthread", "-Wl,-z,defs"]
-    run(*cc, "-shared", *strict, obj, "-o", "#{output}/module.so")
+    libs = name == "nokogiri" ? ["-lxml2"] : []
+    run(*cc, "-shared", *strict, obj, *libs, "-o", "#{output}/module.so")
     {feature: feature, entry: entry}
   end
+end
+
+# This explicit profile compiles two unmodified functions from the pinned
+# source gem. Avoid registering it as a complete lockfile replacement.
+def nokogiri_readers(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == NOKOGIRI_SOURCE_SHA
+    abort "native Nokogiri readers require the 1.20.0 source gem"
+  end
+  warn "Nokogiri native subset: XML/HTML4 memory readers and HTML4 entities only (system libxml2)"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  FileUtils.cp("#{SDK}/include/gruby/nokogiri.rb", "#{lib}/nokogiri.rb")
+  File.open("#{dir}/readers.inc", "w") do |out|
+    {"xml_document" => "noko_xml_document_s_read_memory",
+     "html4_document" => "rb_html_document_s_read_memory"}.each do |file, method|
+      source = File.read("#{root}/ext/nokogiri/#{file}.c")
+      out.puts source[/^static VALUE\n#{method}\(.*?^\}/m] || abort("missing #{method}")
+    end
+  end
+  entity = File.read("#{root}/ext/nokogiri/html4_entity_lookup.c")
+  File.write("#{dir}/entity.inc", entity.sub("#include <nokogiri.h>", ""))
+  File.write("#{dir}/reader.c", "#include <gruby/nokogiri.h>\n")
+  File.write("#{dir}/extconf.rb", <<~'RUBY')
+    require "mkmf"
+    if RUBY_PLATFORM.include?("darwin")
+      sdk = IO.popen(["xcrun", "--show-sdk-path"], &:read).strip
+      $CPPFLAGS << " -I#{sdk}/usr/include/libxml2"
+    else
+      pkg_config("libxml-2.0")
+    end
+    abort "libxml2 headers required" unless have_header("libxml/HTMLparser.h")
+    create_makefile("gruby_nokogiri")
+  RUBY
+  ["gruby/extconf.rb"]
 end
 
 gems = {}
@@ -196,7 +233,8 @@ inputs(sources).each do |archive|
       FileUtils.cp(path, notices) if File.file?(path)
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
-    features = spec.extensions.map { |ext| compile(root, name, ext) }
+    extensions = name == "nokogiri" ? nokogiri_readers(root, lib, archive) : spec.extensions
+    features = extensions.map { |ext| compile(root, name, ext) }
     gems[name] = {version: spec.version.to_s, sha: Digest::SHA256.file(archive).hexdigest, features: features}
   end
 end

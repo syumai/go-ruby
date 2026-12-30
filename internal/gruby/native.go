@@ -123,6 +123,11 @@ func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]stri
 			if err := writeAdapter(adapter, mode, f.Entry); err != nil {
 				return nil, err
 			}
+			if name == "nokogiri" && f.Feature == "gruby_nokogiri" && mode == "link" {
+				if err := os.WriteFile(filepath.Join(adapter, "xml.go"), []byte("package extension\n// #cgo LDFLAGS: -lxml2\nimport \"C\"\n"), 0600); err != nil {
+					return nil, err
+				}
+			}
 			object := map[string]string{"link": "module.o", "load": "module.so"}[mode]
 			if err := copyGemFile(filepath.Join(pkg, "modules", f.Entry, object), filepath.Join(adapter, object)); err != nil {
 				return nil, err

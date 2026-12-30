@@ -99,6 +99,31 @@ Local .gem files are trusted directly. Other mkmf gems can be tried
 explicitly when their methods fit the SDK. Rebuild older host-CRuby
 packages before passing them to this version of gruby.
 
+### Nokogiri memory readers
+
+Select the 1.20.0 source gem explicitly. This partial implementation is
+excluded from automatic lockfile selection. Install system libxml2 headers
+and libraries (macOS Command Line Tools or libxml2-dev and pkg-config on Linux).
+Both modes require a compatible libxml2 on the target.
+
+```sh
+gruby ext build -o readers.grubyext nokogiri@1.20.0
+GRUBYNATIVE=link gruby build -ext readers.grubyext -o linked main.rb
+GRUBYNATIVE=load gruby build -ext readers.grubyext -o shared main.rb
+```
+
+The build compiles Nokogiri's XML and HTML4 memory reader functions and
+HTML4 entity lookup from a checksum-pinned archive. A small SDK adapter
+copies the root markup, text and first diagnostic into the guest and frees
+the native document before returning. Inputs are UTF-8. The adapter always
+sets NONET and honors only the recovery bit in parser options. XML documents
+with a DTD are rejected. The output must fit the 64 KiB SDK frame.
+The Ruby and Go adapters still handle DOM nodes, XPath and CSS. HTML5
+parsing with Gumbo, XSLT and full Nokogiri API compatibility are outstanding.
+
+Run `sh scripts/test-nokogiri.sh` from the repository root after `make gruby`.
+The script validates both modes and checks the license reports.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),
