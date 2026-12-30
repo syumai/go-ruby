@@ -164,6 +164,47 @@ key = OpenSSL::PKey::EC.generate("prime256v1")
 other = OpenSSL::PKey::EC.generate("prime256v1")
 pub = OpenSSL::PKey.read(key.public_to_der)
 raise unless key.derive(other) == other.derive(pub)
+%i[__ec_field __ec_point __ec_operation __ec_check __ec_curves].each do |entry|
+  raise unless OpenSSL::PKey.method(entry).source_location.first.include?("/gruby_entry_")
+end
+raise unless key.check_key && pub.check_key && pub.private_key.nil?
+raise unless key.group == OpenSSL::PKey::EC::Group.new(key.group.to_der)
+raise unless key.public_key == pub.public_key
+raise unless OpenSSL::PKey::EC::Point.new(key.group, pub.public_key.to_octet_string(:compressed)) == key.public_key
+raise unless key.group.generator.mul(key.private_key) == key.public_key
+raise unless key.dh_compute_key(other.public_key) == other.dh_compute_key(key.public_key)
+
+if OpenSSL::OPENSSL_VERSION_NUMBER >= 0x30200000
+  %i[__hpke_setup __hpke].each do |entry|
+    raise unless OpenSSL.method(entry).source_location.first.include?("/gruby_entry_")
+  end
+  suite = OpenSSL::HPKE::Suite.new("X25519", "hkdf-sha256", "aes-128-gcm")
+  recipient = OpenSSL::HPKE.keygen(suite)
+  sender = OpenSSL::HPKE::Context::Sender.new(suite)
+  receiver = OpenSSL::HPKE::Context::Receiver.new(suite)
+  enc = sender.encap(recipient.raw_public_key, "context")
+  receiver.decap(enc, recipient, "context")
+  3.times do |i|
+    text = "message-#{i}\0"
+    raise unless receiver.open("meta", sender.seal("meta", text)) == text
+  end
+  raise unless receiver.export(32, "data") == sender.export(32, "data")
+  begin
+    receiver.open("wrong", sender.seal("meta", "secret"))
+    raise "accepted incorrect associated data"
+  rescue OpenSSL::HPKE::HPKEError
+  end
+  old = sender.instance_variable_get(:@token)
+  sender.close
+  receiver.close
+  replacement = OpenSSL::HPKE::Context::Sender.new(suite)
+  begin
+    OpenSSL.__hpke(old, 5, [])
+    raise "stale HPKE handle accepted"
+  rescue ArgumentError
+  end
+  replacement.close
+end
 raise unless key.get_param("group") == "prime256v1"
 sig = key.sign("SHA256", "message")
 raise unless pub.verify("SHA256", sig, "message")

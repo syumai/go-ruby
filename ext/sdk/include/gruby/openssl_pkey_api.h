@@ -75,6 +75,12 @@ EVP_PKEY *gr_generate_rsa(VALUE name, int bits, unsigned long exponent) {
   return (EVP_PKEY *)ossl_pkey_s_generate_key(2, args, Qnil);
 }
 
+static VALUE ossl_pkey_compare(VALUE, VALUE);
+VALUE gr_key_compare(EVP_PKEY *left, EVP_PKEY *right) {
+  struct gr_key_view a = {left, 0}, b = {right, 0};
+  return ossl_pkey_compare((VALUE)&a, (VALUE)&b);
+}
+
 static VALUE ossl_pkey_derive(int, VALUE *, VALUE);
 VALUE gr_derive(EVP_PKEY *key, EVP_PKEY *peer) {
   struct gr_key_view local = {key, 1}, remote = {peer, 0};

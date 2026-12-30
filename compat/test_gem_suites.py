@@ -245,6 +245,25 @@ class UpstreamReports(unittest.TestCase):
                     lines[:-1] + [lines[-1].replace("aa", "bb")]):
             self.assertFalse(native_entry("\n".join(bad), "nokogiri", marker))
 
+    def test_openssl_ec_and_hpke_origins(self):
+        from gem_suites import native_entry
+        marker = "UPSTREAM openssl 4.1.0 link 36 "
+        origin = "/gruby_entry_" + "a" * 64 + ".rb"
+        common = [marker + origin] + [
+            f"UPSTREAM_NATIVE openssl {name} {origin}"
+            for name in ("__crl", "__revoked", "__store_verify", "__pkcs12")
+        ]
+        ec = "__ec_field __ec_point __ec_operation __ec_check __ec_curves"
+        both = ec + " __hpke_setup __hpke"
+        for version, methods in (("3.0.0", ec), ("3.2.0", both), ("3.10.1", both)):
+            lines = common + [f"UPSTREAM_OPENSSL OpenSSL {version} / OpenSSL 3.5.10"]
+            binding = f"UPSTREAM_OPENSSL_BINDINGS {methods} {origin}"
+            self.assertTrue(native_entry("\n".join(lines + [binding]), "openssl", marker))
+            for bad in ([], [binding] * 2, [binding.replace("__ec_field ", "")],
+                        [binding.replace(origin, "/other.rb")],
+                        [binding.replace(methods, both if methods == ec else ec)]):
+                self.assertFalse(native_entry("\n".join(lines + bad), "openssl", marker))
+
     def test_rspec_problems(self):
         log = ("Pending: (expected)\n  1) callback in a fork\n"
                "Failures:\n  1) callback with GC\n     Failure/Error: raise\n"

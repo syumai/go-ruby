@@ -40,11 +40,19 @@ if name == "openssl"
              OpenSSL::ASN1.method(:__decode), OpenSSL::ASN1.method(:__encode),
              OpenSSL::X509.method(:__certificate), OpenSSL::X509.method(:__request),
              OpenSSL::PKey.method(:__signature), OpenSSL.method(:__config),
-             OpenSSL.method(:__bn), OpenSSL.method(:__tls), OpenSSL::PKey.method(:__derive),
+             OpenSSL.method(:__bn), OpenSSL.method(:__tls), OpenSSL::PKey.method(:__derive), OpenSSL::PKey.method(:__compare),
              OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__generate),
              OpenSSL::PKey.method(:__export), OpenSSL::PKey.method(:__rsa_public),
              OpenSSL::PKey.method(:__generate_progress), OpenSSL::PKey.method(:__operate)]
+  ec = %i[__ec_field __ec_point __ec_operation __ec_check __ec_curves].map { |method| OpenSSL::PKey.method(method) }
+  hpke = if OpenSSL::OPENSSL_VERSION_NUMBER >= 0x30200000
+    [OpenSSL.method(:__hpke_setup), OpenSSL.method(:__hpke)]
+  else
+    []
+  end
+  methods.concat(ec).concat(hpke)
   abort "wrong OpenSSL bindings" unless methods.all? { |m| m.source_location&.first == origin }
+  puts "UPSTREAM_OPENSSL_BINDINGS #{(ec + hpke).map(&:name).join(' ')} #{origin}"
 end
 abort "wrong extension" unless origin.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 bindings = case name

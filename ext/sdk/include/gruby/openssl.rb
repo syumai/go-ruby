@@ -253,7 +253,14 @@ module OpenSSL::PKey
     rescue ArgumentError => error
       raise PKeyError, error.message
     end
+    def compare?(other)
+      raise TypeError, "expected PKey" unless OpenSSL::PKey::PKey === other
+      OpenSSL::PKey.__compare(public_to_der, other.public_to_der)
+    rescue ArgumentError => error
+      raise PKeyError, error.message
+    end
     def get_param(name)
+      name = String.try_convert(name) || raise(TypeError, "expected parameter name")
       value = OpenSSL::PKey.__param(@private_der || public_to_der, private?, name)
       Array === value ? OpenSSL::BN.new(value.first, 2) : value
     rescue ArgumentError => error
@@ -359,9 +366,7 @@ module OpenSSL::PKey
       define_method(name) { get_param(parameter) if private? || name == "n" || name == "e" }
     end
   end
-  class EC < PKey
-    def self.generate(curve) = OpenSSL::PKey.generate_key("EC", "ec_paramgen_curve" => curve)
-  end
+  class EC < PKey; end
   class DSA < PKey
     def p = get_param("p")
     def q = get_param("q")
@@ -442,8 +447,10 @@ module OpenSSL::PKey
 end
 
 require_relative "openssl/gruby_bn"
+require_relative "openssl/gruby_ec"
 require_relative "openssl/pkey"
 require_relative "openssl/gruby_asn1"
 require_relative "openssl/gruby_config"
 require_relative "openssl/gruby_x509"
 require_relative "openssl/gruby_tls"
+require_relative "openssl/gruby_hpke"

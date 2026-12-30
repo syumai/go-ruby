@@ -60,6 +60,11 @@ typedef struct {
   EVP_PKEY *key;
   EVP_PKEY *peer;
   BIGNUM *param;
+  EC_GROUP *group;
+  EC_POINT *point, *other_point;
+  void *point_result;
+  BIGNUM *ec_params[7];
+  BN_CTX *bn_ctx;
   X509_NAME *names[2];
   X509 *certs[2];
   X509_CRL *crl;
@@ -85,6 +90,12 @@ static void g_crypto_free(void *storage) {
   EVP_PKEY_free(state->key);
   EVP_PKEY_free(state->peer);
   BN_clear_free(state->param);
+  EC_POINT_free(state->point);
+  EC_POINT_free(state->other_point);
+  EC_POINT_free(state->point_result);
+  for (int i = 0; i < 7; ++i) BN_clear_free(state->ec_params[i]);
+  EC_GROUP_free(state->group);
+  BN_CTX_free(state->bn_ctx);
   X509_CRL_free(state->crl);
   PKCS12_free(state->p12);
   X509_REVOKED_free(state->revoked);
@@ -113,8 +124,17 @@ static void g_crypto_free(void *storage) {
 // Short-lived crypto scratch is reset between calls. TLS sessions live until
 // explicit shutdown or VM teardown, independently of scratch resets.
 #define G_TLS_LIMIT 128
+#ifdef G_HAS_HPKE
+#define G_HPKE_LIMIT 128
+void gr_hpke_free(void *);
+#endif
 typedef struct {
   g_crypto scratch;
+#ifdef G_HAS_HPKE
+  void *hpke[G_HPKE_LIMIT];
+  int hpke_ids[G_HPKE_LIMIT], hpke_sequence;
+  bool hpke_sender[G_HPKE_LIMIT];
+#endif
   SSL *sessions[G_TLS_LIMIT];
   long ids[G_TLS_LIMIT], sequence;
 } g_crypto_vm;
@@ -122,6 +142,10 @@ static void g_crypto_close(void *storage) {
   g_crypto_vm *vm = storage;
   for (int i = 0; i < G_TLS_LIMIT; ++i)
     SSL_free(vm->sessions[i]);
+#ifdef G_HAS_HPKE
+  for (int i = 0; i < G_HPKE_LIMIT; ++i)
+    gr_hpke_free(vm->hpke[i]);
+#endif
   g_crypto_free(&vm->scratch);
 }
 static g_crypto_vm *g_crypto_sessions(void) {
@@ -485,6 +509,8 @@ static VALUE g_fips_mode(VALUE self) {
 }
 #include <gruby/openssl_bn.h>
 #include <gruby/openssl_pkey.h>
+#include <gruby/openssl_hpke.h>
+#include <gruby/openssl_ec.h>
 #include <gruby/openssl_name.h>
 #include <gruby/openssl_asn1.h>
 #include <gruby/openssl_cert.h>
@@ -504,6 +530,10 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(mOSSL, "fips_mode", g_fips_mode, 0);
   rb_define_singleton_method(rb_define_module_under(mOSSL, "PKey"),
                              "__native_read", g_key_read, 2);
+#ifdef G_HAS_HPKE
+  rb_define_singleton_method(mOSSL, "__hpke_setup", g_hpke_setup, 2);
+  rb_define_singleton_method(mOSSL, "__hpke", g_hpke, 3);
+#endif
   rb_define_singleton_method(mOSSL, "__tls", g_tls, 3);
   rb_define_singleton_method(mOSSL, "__tls_open", g_tls_open, 4);
   rb_define_singleton_method(mOSSL, "__store_verify", g_store_verify, 4);
@@ -519,6 +549,12 @@ void Init_gruby_openssl(void) {
   VALUE pkey = rb_define_module_under(mOSSL, "PKey");
   rb_define_singleton_method(pkey, "__export", g_key_export, 4);
   rb_define_singleton_method(pkey, "__rsa_public", g_rsa_public, 1);
+  rb_define_singleton_method(pkey, "__ec_check", g_ec_check, 2);
+  rb_define_singleton_method(pkey, "__ec_curves", g_ec_curves, 0);
+  rb_define_singleton_method(pkey, "__ec_field", g_ec_field, 3);
+  rb_define_singleton_method(pkey, "__ec_point", g_ec_point, 4);
+  rb_define_singleton_method(pkey, "__ec_operation", g_ec_operation, 4);
+  rb_define_singleton_method(pkey, "__compare", g_key_compare, 2);
   rb_define_singleton_method(pkey, "__derive", g_key_derive, 2);
   rb_define_singleton_method(pkey, "__param", g_key_param, 3);
   rb_define_singleton_method(pkey, "__operate", g_key_operation, 4);

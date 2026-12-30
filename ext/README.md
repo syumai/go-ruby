@@ -388,6 +388,24 @@ The adapter accepts only `rsa_padding_mode`, `rsa_pss_saltlen`, `rsa_mgf1_md`
 and `rsa_oaep_md` as operation controls. It also supports named-curve EC key
 generation and selected raw keys, subject to the linked OpenSSL provider.
 The guest holds DER copies, including private bytes for private keys.
+`PKey#compare?` passes decoded public keys to the gem's comparison function.
+
+The EC adapter calls the original `ossl_pkey_ec.c` for curve listing,
+key checks, group properties, point conversion and point operations.
+It reconstructs groups and points from guest data for each call. Key
+generation requires a named curve. The four-argument group constructor
+accepts prime fields. Custom parameters and nonnegative scalars are
+limited to 80 bytes each. Binary-field construction and array arguments
+to `Point#mul` are unavailable.
+
+When the source gem detects the HPKE API, the adapter uses the original
+`ossl_hpke.c` for base-mode suites, key generation, encapsulation,
+authenticated messages and export. Each VM can have up to 128 live sender
+and receiver contexts combined. Call `close` on each context when finished.
+VM teardown releases any remaining contexts. The guest holds a handle
+and the provider retains the message sequence state. A context cannot be
+copied or transferred between VMs. Output must fit the SDK string arena
+(64 KiB including scratch space).
 
 `OpenSSL::PKCS12.create`, `.new`, `#to_der` and `#set_mac` use the
 upstream `ossl_pkcs12.c`. Creation accepts up to 64 additional certificates

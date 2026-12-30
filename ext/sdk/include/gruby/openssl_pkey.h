@@ -130,6 +130,27 @@ static VALUE g_key_signature(VALUE mod, VALUE der, VALUE digest, VALUE data, VAL
 }
 
 extern word gr_derive(EVP_PKEY *, EVP_PKEY *);
+extern word gr_key_compare(EVP_PKEY *, EVP_PKEY *);
+static VALUE g_key_compare(VALUE mod, VALUE lhs, VALUE rhs) {
+  Check_Type(lhs, T_STRING);
+  Check_Type(rhs, T_STRING);
+  const unsigned char *a = (const unsigned char *)RSTRING_PTR(lhs);
+  const unsigned char *b = (const unsigned char *)RSTRING_PTR(rhs);
+  gr_ssl_reset();
+  ERR_clear_error();
+  g_crypto *state = g_crypto_state();
+  state->key = d2i_PUBKEY(NULL, &a, RSTRING_LEN(lhs));
+  state->peer = d2i_PUBKEY(NULL, &b, RSTRING_LEN(rhs));
+  if (!state->key || !state->peer) gr_ssl_fail(0);
+  if (EVP_PKEY_id(state->key) != EVP_PKEY_id(state->peer)) {
+    gr_ssl_reset();
+    rb_raise(rb_eTypeError, "cannot match different PKey types");
+  }
+  VALUE result = (VALUE)gr_key_compare(state->key, state->peer);
+  gr_ssl_reset();
+  return result;
+}
+
 static VALUE g_key_derive(VALUE mod, VALUE priv, VALUE pub) {
   Check_Type(priv, T_STRING);
   Check_Type(pub, T_STRING);

@@ -31,6 +31,18 @@ def native_entry(text, name, marker):
     origins = [line[len(marker):] for line in lines if line.startswith(marker)]
     if len(origins) != 1 or "/gruby_entry_" not in origins[0]:
         return False
+    if name == "openssl":
+        # Feature selection is based on the headers used at build time.
+        # The second version in the log identifies the loaded library.
+        versions = re.findall(r"^UPSTREAM_OPENSSL OpenSSL (\d+)\.(\d+)\.", text, re.M)
+        if len(versions) != 1:
+            return False
+        methods = "__ec_field __ec_point __ec_operation __ec_check __ec_curves"
+        if tuple(map(int, versions[0])) >= (3, 2):
+            methods += " __hpke_setup __hpke"
+        bindings = [line for line in lines if line.startswith("UPSTREAM_OPENSSL_BINDINGS ")]
+        if bindings != [f"UPSTREAM_OPENSSL_BINDINGS {methods} {origins[0]}"]:
+            return False
     if name not in REQUIRED_BINDINGS:
         return True
     prefix = f"UPSTREAM_NATIVE {name} "

@@ -179,6 +179,8 @@ def compile(root, name, ext)
         file.puts %Q{ossl_x509name.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_name_api.h"}
         file.puts %Q{ossl_ssl.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_tls_api.h"}
         file.puts %Q{ossl_x509store.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_store_api.h"}
+        file.puts %Q{ossl_hpke.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_hpke_api.h"}
+        file.puts %Q{ossl_pkey_ec.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_ec_api.h"}
         file.puts %Q{ossl_pkcs12.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_pkcs12_api.h"}
         file.puts %Q{ossl_x509crl.o ossl_x509revoked.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_crl_api.h"}
         file.puts "ossl_x509revoked.o: override CPPFLAGS += -DGR_OSSL_REVOKED"
@@ -289,6 +291,11 @@ def compile(root, name, ext)
     when "rbs" then ["-include", "gruby/rbs.h", "-I#{root}/include", "-I#{root}"]
     when "prism" then ["-include", "gruby/prism.h", "-I#{root}/include"]
     else []
+    end
+    # Use the gem's own feature probe so the adapter and ossl_hpke.o
+    # agree even on a provider build without HPKE support.
+    if name == "openssl" && File.read("extconf.h").match?(/^#define HAVE_OSSL_HPKE_CTX_NEW\b/)
+      adapter << "-DG_HAS_HPKE"
     end
     adapter << "-DGR_FFI_BINDINGS" if name == "ffi" && @ffi_objects
     run(*cc, "-fPIC", "-O2", *flags, *adapter, state, "-I#{SDK}/include", "-DGRUBY_INIT=#{symbol}",
@@ -871,7 +878,7 @@ def openssl_subset(root, lib, archive)
   end
   warn "OpenSSL native subset: KDF, HMAC, AES, random bytes, PKey, ASN.1, X.509 and memory BIO TLS (system libssl and libcrypto)"
   FileUtils.cp("#{SDK}/include/gruby/openssl.rb", "#{lib}/openssl.rb")
-  %w[asn1 bn config x509 tls].each do |part|
+  %w[asn1 bn config x509 tls hpke ec].each do |part|
     FileUtils.cp("#{SDK}/include/gruby/openssl_#{part}.rb", "#{lib}/openssl/gruby_#{part}.rb")
   end
   File.write("#{lib}/openssl/openssl.cnf", "# Guest defaults. No host providers or configuration files.\n[default]\noid_section = new_oids\n[new_oids]\n")

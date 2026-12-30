@@ -127,7 +127,10 @@ file and reported no errors outside examples. The nio4r suite also checks
 that ByteBuffer operations and selector backend discovery share the
 generated native entry point. It bundles the pinned OpenSSL extension,
 checks its TLS binding and runs the TLS 1.2 and 1.3 selector specs.
-The OpenSSL runner verifies that the BN, TLS, PKey and other native methods share the same generated entry point.
+The OpenSSL runner checks that the BN, TLS, PKey and other native methods
+share the same generated entry point. It records the EC bindings and, for
+OpenSSL 3.2 or later, HPKE bindings in `UPSTREAM_OPENSSL_BINDINGS`. The
+audit checks those names and their origin against the compiled version.
 [openssl-gems.txt](gemext/openssl-gems.txt) adds the optional `prime`
 dependency so the upstream suite defines `OpenSSL::TestBN#test_prime`.
 The runner fails if that test is missing.
