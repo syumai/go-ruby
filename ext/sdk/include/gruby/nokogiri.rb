@@ -694,3 +694,155 @@ module Nokogiri::XML
     end
   end
 end
+
+module Nokogiri::XML::SAX
+  class Parser
+    def initialize_native
+      @native_parser = Nokogiri::Native.method(:sax_parse)
+    end
+    private :initialize_native
+
+    def parse_events(data, html, encoding, recovery, stream, last)
+      raise ArgumentError, "SAX input exceeds 1 MiB" if data.bytesize > 1_048_576
+      offset = 0
+      loop do
+        chunk = data.byteslice(offset, 32768)
+        Nokogiri::Native.sax_feed(chunk, offset.zero?)
+        offset += chunk.bytesize
+        break if offset == data.bytesize
+      end
+      id, error = @native_parser.call(html, encoding, recovery, [stream, last])
+      events = []
+      while (page = Nokogiri::Native.sax_read)
+        events.concat(page)
+      end
+      [id, error, events]
+    end
+
+    def dispatch_events(events, replace)
+      events.each do |event, position, args|
+        next if replace && event == "reference" && args[1]
+        yield position if block_given?
+        if event == "start_element_namespace"
+          args[1].map! do |attr|
+            attr[3] = attr[3].gsub("&#38;", "&") if replace && attr[3]
+            Parser::Attribute.new(*attr)
+          end
+        end
+        document.public_send(event, *args)
+      end
+    end
+  end
+
+  class ParserContext
+    attr_accessor :recovery, :replace_entities
+    attr_reader :line, :column
+
+    class << self
+      def native_memory(input, encoding)
+        unless String === input
+          raise TypeError, "wrong argument type #{input.nil? ? "nil" : input.class} (expected String)"
+        end
+        raise "input string cannot be empty" if input.empty?
+        allocate.tap { |ctx| ctx.send(:initialize, input, encoding) }
+      end
+
+      def native_io(input, encoding)
+        raise TypeError, "argument expected to respond to :read" unless input.respond_to?(:read)
+        allocate.tap { |ctx| ctx.send(:initialize, input, encoding) }
+      end
+
+      def native_file(path, encoding)
+        require "stringio"
+        data = File.binread(path, 1_048_577) || "".b
+        raise ArgumentError, "SAX input exceeds 1 MiB" if data.bytesize > 1_048_576
+        if data.start_with?("\x1f\x8b".b)
+          require "zlib"
+          data = Zlib::GzipReader.wrap(StringIO.new(data)) { |gz| gz.read(1_048_577) || "" }
+        end
+        native_io(StringIO.new(data), encoding)
+      end
+    end
+
+    def initialize(input, encoding)
+      @source = input
+      @encoding = encoding&.name
+      @recovery = @replace_entities = false
+    end
+
+    def parse_with(parser)
+      raise ArgumentError, "expected a SAX parser" unless Parser === parser
+      html = Nokogiri::HTML4::SAX::ParserContext === self
+      stream = offset = 0
+      loop do
+        if String === @source
+          chunk = @source.byteslice(offset, 8192)
+          offset += chunk.bytesize
+          last = offset == @source.bytesize
+        else
+          chunk = @source.read(8192) || ""
+          last = chunk.empty?
+        end
+        stream, error, events = parser.parse_events(chunk, html, @encoding, recovery, stream, last)
+        parser.dispatch_events(events, replace_entities) do |position|
+          @line, @column = position.split(":").map!(&:to_i)
+        end
+        break if last || error
+      end
+      nil
+    ensure
+      Nokogiri::Native.sax_close(stream) if stream && stream != 0
+    end
+  end
+
+  module NativePush
+    def options
+      check_parser
+      @options
+    end
+
+    def options=(value)
+      check_parser
+      @options = Integer(value)
+    end
+
+    def replace_entities
+      check_parser
+      @replace_entities
+    end
+
+    def replace_entities=(value)
+      check_parser
+      @replace_entities = !!value
+    end
+
+    private
+
+    def check_parser
+      raise "Uninitialized #{self.class} struct" unless @sax_parser
+    end
+
+    def initialize_native(parser, filename, encoding = nil)
+      @stream = @options = 0
+      @replace_entities = false
+      @native_encoding = encoding
+    end
+
+    def native_write(chunk, last)
+      check_parser
+      raise @error if @error
+      raise Nokogiri::XML::SyntaxError, "parser already finished" if @finished
+      html = Nokogiri::HTML4::SAX::PushParser === self
+      recovery = (options & Nokogiri::XML::ParseOptions::RECOVER) != 0
+      @stream, message, events = @sax_parser.parse_events(chunk || "", html, @native_encoding, recovery, @stream, last)
+      @finished = last
+      @error = Nokogiri::XML::SyntaxError.new(message) if message
+      @sax_parser.dispatch_events(events, replace_entities)
+      raise @error if @error
+      self
+    end
+  end
+
+  PushParser.include(NativePush)
+  Nokogiri::HTML4::SAX::PushParser.include(NativePush)
+end

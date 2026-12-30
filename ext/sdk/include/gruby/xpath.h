@@ -1,6 +1,7 @@
 // The guest gets values, never pointers into the libxml tree. Keep pending
 // allocations reachable until the next call or VM close if the SDK raises.
 #include <assert.h>
+#include "nokogiri_sax.h"
 #include <libxml/xpath.h>
 #include <libxml/xpathInternals.h>
 #include <libxml/xmlreader.h>
@@ -32,11 +33,34 @@ static void g_xpath_clear(void *data) {
   memset(s, 0, sizeof(*s));
 }
 typedef struct {
+  xmlParserCtxtPtr ctx;
+  unsigned id;
+  int html;
+  size_t bytes;
+} g_sax_stream;
+
+static void g_sax_release(g_sax_stream *stream) {
+  if (stream->ctx) {
+    xmlDocPtr doc = stream->ctx->myDoc;
+    xmlFreeParserCtxt(stream->ctx);
+    xmlFreeDoc(doc);
+    memset(stream, 0, sizeof(*stream));
+  }
+}
+
+typedef struct {
+  g_sax_stream streams[32];
+  unsigned next_stream;
   g_xpath_state xpath;
+  gr_sax_queue *sax;
   int watch;
   unsigned errors;
 } g_xml_session;
 static void g_xml_cleanup(void *data) {
+  g_xml_session *s = data;
+  for (size_t i = 0; i < sizeof(s->streams) / sizeof(*s->streams); ++i)
+    g_sax_release(&s->streams[i]);
+  free(s->sax);
   g_xpath_clear(&((g_xml_session *)data)->xpath);
 }
 static g_xml_session *g_xml_data(void) {

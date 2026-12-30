@@ -163,6 +163,7 @@ static VALUE g_entity(VALUE self, VALUE name) {
 }
 #define NOKOGIRI_STR_NEW2(ptr) rb_utf8_str_new_cstr((const char *)(ptr))
 #include <gruby/xpath.h>
+#include <gruby/nokogiri_sax_adapter.h>
 
 // libxml installs handlers per OS thread. A guest may resume on another
 // thread, so install its observer only for the duration of a native call.
@@ -389,6 +390,11 @@ void Init_gruby_nokogiri(void) {
   rb_define_method(rb_define_class_under(html, "EntityLookup", rb_cObject),
                    "get", g_entity, 1);
   VALUE xml = rb_define_module_under(noko, "XML");
+  VALUE native = rb_define_module_under(noko, "Native");
+  rb_define_singleton_method(native, "sax_feed", g_sax_feed, 2);
+  rb_define_singleton_method(native, "sax_parse", g_sax_parse, 4);
+  rb_define_singleton_method(native, "sax_close", g_sax_close, 1);
+  rb_define_singleton_method(native, "sax_read", g_sax_read, 0);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "attribute_xml",
                              g_attribute_xml, 4);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "element_xml",

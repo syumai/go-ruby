@@ -1,4 +1,4 @@
-#if defined(GR_NOKO_INIT) || defined(GR_NOKO_DOC) || defined(GR_NOKO_XPATH) || \
+#if defined(GR_NOKO_SAX) || defined(GR_NOKO_INIT) || defined(GR_NOKO_DOC) || defined(GR_NOKO_XPATH) || \
     defined(GR_NOKO_ELEMENT) || defined(GR_NOKO_ENCODING) || defined(GR_NOKO_STREAM) || defined(GR_NOKO_ENTITY)
 #include "mri.h"
 #include <nokogiri.h>
@@ -47,6 +47,9 @@ void gr_xml_fail(VALUE) __attribute__((noreturn));
 #define rb_ary_entry(v, i) gr_xml_first(v)
 #define rb_raise(...) gr_xml_fail(Qnil)
 #define rb_exc_raise(e) gr_xml_fail(e)
+#ifdef GR_NOKO_SAX
+#include "nokogiri_sax.h"
+#endif
 #ifdef GR_NOKO_INIT
 // Keep the system allocator and avoid installing global XSLT extensions.
 #define xmlMemSetup(...) 0

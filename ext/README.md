@@ -124,7 +124,7 @@ CRuby. Native code runs with host privileges in both modes. Only build and
 run trusted gems. Run `sh scripts/test-rails-extensions.sh` to verify the
 manifests against fresh extractions and exercise the profiles together.
 
-### Nokogiri memory readers
+### Nokogiri memory readers and SAX
 
 Select the 1.20.0 source gem explicitly. This partial implementation is
 excluded from automatic lockfile selection. Install system libxml2 and libxslt headers
@@ -167,7 +167,20 @@ remain incomplete.
 The XML reader snapshots at most 128 nodes from up to 64,000 bytes of UTF-8
 input with strict options and no DTD. It uses upstream C getters on a
 libxml2 cursor and captures attributes and namespace declarations before
-moving on. Streaming IO, SAX, HTML5 with Gumbo and XSLT remain unsupported.
+moving on. The XML reader does not stream IO. HTML5 with Gumbo and XSLT
+remain unsupported.
+
+The XML and HTML4 SAX adapters compile Nokogiri's original C callbacks.
+The SDK drives libxml2 incrementally and queues events during each native
+call. Ruby handlers run after the call returns. PushParser retains a native
+context per open stream in the VM. Call `finish` to release it. Abandoned
+streams count toward the 32-stream limit until VM shutdown. File input
+comes from the guest filesystem. External entity loading is disabled even
+when `replace_entities` is set. Entity substitution and parser options
+are partial. Input is limited to 1 MiB per document. Each native call
+can buffer 1 MiB of event text and 65,535 entries including metadata.
+Individual events must also fit the SDK response limits.
+
 Encoding aliases and error observers are VM-local. The adapter delivers
 libxml2 notifications after native calls return.
 

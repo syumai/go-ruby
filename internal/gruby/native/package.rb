@@ -172,10 +172,12 @@ def compile(root, name, ext)
         file.puts "ossl.o: override CPPFLAGS += -DGR_OSSL_INIT"
         file.puts "ossl_cipher.o: override CPPFLAGS += -DGR_OSSL_CIPHER"
       elsif name == "nokogiri"
-        file.puts %Q{nokogiri.o html4_element_description.o xml_encoding_handler.o xml_reader.o xml_document.o html4_document.o xml_xpath_context.o html4_entity_lookup.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_api.h"}
+        file.puts %Q{nokogiri.o xml_sax_parser.o html4_sax_parser.o html4_element_description.o xml_encoding_handler.o xml_reader.o xml_document.o html4_document.o xml_xpath_context.o html4_entity_lookup.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts "html4_element_description.o: override CPPFLAGS += -DGR_NOKO_ELEMENT"
         file.puts "xml_encoding_handler.o: override CPPFLAGS += -DGR_NOKO_ENCODING"
         file.puts "xml_reader.o: override CPPFLAGS += -DGR_NOKO_STREAM"
+        file.puts "xml_sax_parser.o html4_sax_parser.o: override CPPFLAGS += -DGR_NOKO_SAX"
+        file.puts "html4_sax_parser.o: override CPPFLAGS += -DGR_NOKO_HTML_SAX"
         file.puts "nokogiri.o: override CPPFLAGS += -DGR_NOKO_INIT"
         file.puts "html4_document.o xml_document.o: override CPPFLAGS += -DGR_NOKO_DOC"
         file.puts "xml_xpath_context.o: override CPPFLAGS += -DGR_NOKO_XPATH"

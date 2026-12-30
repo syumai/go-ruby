@@ -1,7 +1,7 @@
 require "nokogiri"
 raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
-[Nokogiri::Native.method(:read_memory), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
+[Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 raise unless Nokogiri::HTML4::ElementDescription["br"].empty?
@@ -100,4 +100,36 @@ begin
   raise "unexpected remote include"
 rescue Nokogiri::XML::SyntaxError
 end
+handler = Class.new(Nokogiri::XML::SAX::Document) do
+  attr_reader :tags, :text
+  def initialize
+    @tags = []
+    @text = +""
+  end
+
+  def start_element_namespace(name, attrs, prefix, uri, ns)
+    @tags << [name, attrs.map(&:value), prefix, uri]
+  end
+
+  def characters(chunk)
+    @text << chunk
+  end
+end
+left, right = Array.new(2) { Nokogiri::XML::SAX::PushParser.new(handler.new) }
+left << '<a:x xmlns:a="urn:a" id="one">'
+right << "<y>other"
+left << "first</a:x>"
+right << "</y>"
+right.finish
+left.finish
+raise unless left.document.tags == [["x", ["one"], "a", "urn:a"]]
+raise unless left.document.text == "first" && right.document.text == "other"
+many = handler.new
+Nokogiri::XML::SAX::Parser.new(many).parse_memory("<r>" + ("<i>" + "x" * 160 + "</i>") * 500 + "</r>")
+raise unless many.tags.size == 501 && many.text.size == 80000
+external = handler.new
+Nokogiri::XML::SAX::Parser.new(external).parse_memory(
+  '<!DOCTYPE r [<!ENTITY ext SYSTEM "file:///etc/hosts">]><r>&ext;</r>'
+) { |ctx| ctx.replace_entities = true }
+raise unless external.text.empty?
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} nokogiri 1.20.0 readers"
