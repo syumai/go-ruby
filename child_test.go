@@ -7,6 +7,17 @@ import (
 
 func TestGuestProcesses(t *testing.T) {
 	for _, test := range []struct{ script, want string }{
+		{`out = %x(/usr/local/bin/ruby -Ilib -e 'print "tea"; exit 7')
+ p out, $?.exitstatus, out.encoding == Encoding.default_external
+ p Kernel.send(:"\x60", "ruby -e 'print 123'")
+ p IO.popen("ruby -e 'print 1; print 2'", &:read)
+ ["ruby -v; echo bad", "ruby -v | cat", "ruby -v > file", "ruby -e $(echo bad)", "ruby -e 'broken", "/bin/sh"].each do |command|
+   begin
+     Kernel.send(:"\x60", command)
+     raise "unsupported command accepted"
+   rescue Errno::ENOENT
+   end
+ end`, "\"tea\"\n7\ntrue\n\"123\"\n\"12\"\n"},
 		{`require "tmpdir"
  require "open3"
  Dir.mktmpdir do |dir|

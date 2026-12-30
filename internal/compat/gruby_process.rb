@@ -142,6 +142,17 @@ module GuestProcess
     {"stdout"=>"", "stderr"=>errors, "extra"=>"", "status"=>errors.empty? ? 0 : 1}
   end
 
+  # Recognize literal argv only. A semicolon in a quoted -e script is
+  # data, but an unquoted separator would need a shell. Never spawn one.
+  def self.literal_argv(command)
+    raise ArgumentError, "command contains null byte" if command.include?("\0")
+    unless /\A(?:[^'"\\;&|<>$`\n]|'[^']*'|"(?:[^"\\$`]|\\.)*"|\\.)*\z/.match?(command)
+      raise Errno::ENOENT, "shell"
+    end
+    require "shellwords"
+    Shellwords.split(command)
+  end
+
   def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: temporary_tree(cwd))
     env = ENV.to_h
     env.update(args.shift) if Hash === args.first
@@ -170,9 +181,7 @@ module GuestProcess
       return {"stdout"=>output, "stderr"=>"", "extra"=>"", "status"=>0}
     end
     if args.length == 1 && String === args.first && %r{\A(?:/usr/local/bin/)?ruby[ \t]}.match?(args.first)
-      raise Errno::ENOENT, "shell" if args.first.match?(/[;&|<>$`\n]/)
-      require "shellwords"
-      args = Shellwords.split(args.first)
+      args = literal_argv(args.first)
     end
     exe = args.shift
     raise Errno::ENOENT, exe.to_s unless ["ruby", "/usr/local/bin/ruby"].include?(exe)
@@ -440,10 +449,8 @@ class << IO
       env = env.merge(args.shift) if Hash === args.first
       args.map! { |arg| String.try_convert(arg) || raise(TypeError, "expected command string") }
     else
-      require "shellwords"
       text = String.try_convert(command) || raise(TypeError, "expected command")
-      raise Errno::ENOENT, text if text.match?(/[;&|<>$`\n]/)
-      args = Shellwords.split(text)
+      args = GuestProcess.literal_argv(text)
     end
     cwd = File.expand_path(opts.delete(:chdir) || Dir.pwd)
     result = GuestProcess.execute([env, *args], "", nil, cwd)
@@ -471,6 +478,15 @@ class << IO
 end
 
 module Kernel
+  def `(command)
+    text = String.try_convert(command) || raise(TypeError, "expected command")
+    result = GuestProcess.execute([text], "", nil)
+    $stderr.write(result["stderr"])
+    GrubyExtension.__child_status(GuestProcess.serial, result["status"] & 255)
+    result["stdout"].force_encoding(Encoding.default_external)
+  end
+  module_function :`
+
   def spawn(*args) = GuestProcess.spawn(args)
   def system(*args)
     opts = Hash === args.last ? args.pop.dup : {}

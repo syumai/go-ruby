@@ -7,6 +7,10 @@ external network sockets and host subprocesses are unavailable by default. SQL p
 are opt-in. IO.pipe uses single-threaded streams in the guest filesystem.
 [GuestProcesses](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles) enables cooperative
 tasks and synchronous Ruby children in separate Wasm sessions.
+Backticks and `%x` capture the guest command's stdout, forward stderr
+and update `$?`. Ruby command strings and `IO.popen` accept quoted
+literal arguments, including a single-quoted `-e` script containing
+semicolons. The guest never passes the string to a host shell.
 Blocking `Process.wait`, `waitpid`, `wait2` and `waitpid2` reap virtual
 children. CRuby supplies the resulting `Process::Status` and updates `$?`.
 Combined file redirections collect stdout followed by stderr. Open3
