@@ -86,6 +86,7 @@ module FFI
     class << self
       attr_reader :symbols, :cells
     end
+    def self.registered?(name) = @libraries.key?(name)
     def self.register(name, functions, variables)
       @libraries[name] = new(name, functions, variables)
     end
@@ -573,6 +574,7 @@ end
 require "ffi/library"
 require "ffi/function"
 require_relative "gruby_ffi_variadic"
+require_relative "gruby_ffi_ractor" if defined?(GuestProcess)
 
 # Fiddle ships an FFI backend but CRuby normally selects fiddle.so.
 # Fall back only when that extension itself is missing.

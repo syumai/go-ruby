@@ -255,6 +255,26 @@ File.open("/tmp/ffi-roundtrip", "rb") do |f|
   raise "content" unless p.read_string == "Hello"
 end
 File.unlink("/tmp/ffi-roundtrip")
+module SharedProbe
+  module Arithmetic
+    extend FFI::Library
+    ffi_lib "probe"
+    callback :unary, [:int], :int
+    attach_function :probe_twice, [:int, :unary], :int
+    freeze
+  end
+  module Increment
+    def self.call(n) = n + 1
+  end
+  fn = Ractor.make_shareable(FFI::Function.new(:int, [:int], Increment))
+  record = Class.new(FFI::Struct) { layout :n, :int }.new
+  record[:n] = 40
+  value = Ractor.new(fn, Ractor.make_shareable(record)) do |callback, item|
+    raise unless item.frozen? && ::FFI::Type::INT
+    Arithmetic.probe_twice(item[:n], callback)
+  end.value
+  raise unless value == 42
+end
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} ffi static bindings"
 RB
 for mode in link load; do

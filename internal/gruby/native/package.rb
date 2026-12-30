@@ -692,6 +692,7 @@ def ffi_calls(root, lib, archive, notices)
   FileUtils.cp("#{SDK}/include/gruby/ffi_struct.rb", "#{lib}/gruby_ffi_struct.rb")
   FileUtils.cp("#{SDK}/include/gruby/ffi_variadic.rb", "#{lib}/gruby_ffi_variadic.rb")
   FileUtils.cp("#{SDK}/include/gruby/ffi_dispatcher.rb", "#{lib}/gruby_ffi_dispatcher.rb")
+  FileUtils.cp("#{SDK}/include/gruby/ffi_ractor.rb", "#{lib}/gruby_ffi_ractor.rb")
   @ffi_objects = ffi_bindings(lib, notices)
   path = "#{lib}/ffi/library.rb"
   library = File.read(path).sub("require 'ffi/dynamic_library'", "")

@@ -58,7 +58,9 @@ module FFI
     def bounds(offset, length)
       raise NullPointerError if length > 0 && @opaque && null?
       raise ArgumentError, "opaque pointer" if length > 0 && @opaque
-      raise RuntimeError, "released memory" if @bytes.frozen?
+      # Ractor.make_shareable freezes live storage. Only release_storage
+      # clears the backing string for every outstanding slice.
+      raise RuntimeError, "released memory" if @bytes.frozen? && @bytes.empty? && size.positive?
       raise IndexError, "memory access out of bounds" if offset < 0 || length < 0 || offset + length > size
     end
     private :bounds

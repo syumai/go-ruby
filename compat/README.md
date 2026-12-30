@@ -211,7 +211,16 @@ the writer closes can raise EAGAIN. Nonblocking reads can return
 entering an unsupported WASI thread wait.
 
 This mode supports a subset of Ruby argv, buffered pipe redirection and
-one-shot Ractors using retained source and marshalled arguments. Tasks run
+one-shot Ractors using retained source and marshalled arguments. A child VM
+can reconstruct frozen FFI library definitions directly referenced by a
+block, including enums, callback signatures, scalar struct layouts and
+registered library paths. It resolves bindings against its own SDK. A
+shareable function argument can use a named module's Ruby `def self.call`
+with retained source. Anonymous scalar records are copied by layout and
+bytes. Parent globals, arbitrary methods, closures and native handles
+are outside this transfer protocol.
+
+Tasks run
 cooperatively on join and at selected wait points. A condition wait releases
 the guest mutex. An untimed blocking Queue pop or explicit Mutex lock can
 yield to another runnable task. Nonblocking and timed pops use CRuby's own

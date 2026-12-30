@@ -535,16 +535,22 @@ class Thread
 end
 
 # Isolated, one-shot Ractors. Use the source retained by the VM, never
-# re-read a potentially replaced file. Only explicit arguments cross VMs.
-class Ractor
-  def self.new(*args, &block)
-    iseq = RubyVM::InstructionSequence.of(block)
-    lines = iseq.script_lines or raise IsolationError, "no retained source"
+# re-read a potentially replaced file. FFI can also export frozen bindings.
+module GuestProcess
+  def self.retained_source(iseq)
+    lines = iseq.script_lines or raise Ractor::IsolationError, "no retained source"
     first, start, last, finish = iseq.to_a[4][:code_location]
     parts = lines[(first - 1)..(last - 1)]
     parts[-1] = parts.last.byteslice(0, finish)
     parts[0] = parts.first.byteslice(start..)
-    src = parts.join
+    parts.join
+  end
+end
+
+class Ractor
+  def self.new(*args, &block)
+    iseq = RubyVM::InstructionSequence.of(block)
+    src = GuestProcess.retained_source(iseq)
     raise IsolationError unless src.start_with?("{", "do")
     setup = +"$LOAD_PATH.replace(#{$LOAD_PATH.inspect})\n"
     if defined?(GRUBY_NATIVE_GEMS)
@@ -553,8 +559,15 @@ class Ractor
         setup << "require #{lib.dump}\n" if $".any? { |path| path.end_with?("/#{lib}.rb") }
       end
     end
+    payload = if defined?(FFI::RactorBindings)
+      FFI::RactorBindings.setup(setup, block, iseq, args)
+    else
+      args
+    end
+    immutable = args.each_index.select { |i| shareable?(args[i]) }
     setup << <<~RUBY
-      args = Marshal.load(#{Marshal.dump(args).dump}.b)
+      args = Marshal.load(#{Marshal.dump(payload).dump}.b)
+      #{immutable.inspect}.each { |i| Ractor.make_shareable(args[i]) }
       value = proc #{src}
       result = value.call(*args)
       File.binwrite('/.rack-out', Marshal.dump([args, result]))
