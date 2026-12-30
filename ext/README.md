@@ -216,9 +216,11 @@ GRUBYNATIVE=load gruby build -ext crypto.grubyext -o shared main.rb
 
 The adapter registers upstream KDF, HMAC, cipher, random
 and comparison functions. It supports PBKDF2, HKDF, scrypt, HMAC.digest, random
-bytes, fixed-length comparison and one-shot AES in GCM, CBC and CTR modes
-with 128, 192 or 256-bit keys within the SDK frame limit. GCM decryption
-requires a 16-byte tag. The Ruby wrapper normalizes digest names and
+bytes, fixed-length comparison and one-shot AES in GCM, GCM-SIV, CBC, CTR, ECB,
+CFB, OFB and padded key wrap modes, subject to the linked provider and
+the SDK frame limit. GCM decryption requires a 16-byte tag. Call `update`
+once and append the result of `final`. A failed GCM authentication returns
+no plaintext and raises `AuthTagError` on `final`. The Ruby wrapper normalizes digest names and
 finishes authentication before returning plaintext. Incremental HMAC
 and Digest objects buffer input in the guest. The upstream C extension
 replays it in a fresh native context on each digest. XOF reads regenerate
@@ -355,12 +357,14 @@ classification logic without opening host paths. The cache store uses
 MessagePack. The upstream path and FNV-1a helpers compute cache
 locations, version keys and source digests. ISeq and YAML handlers write
 32-byte headers and serialized data under the guest cache directory.
-Records are limited to 256 KiB of source plus serialized data, with a
-65,535-byte source limit for the native hash call.
+The native hash runs in 32 KiB chunks. Records are limited to 1 MiB of
+source plus serialized data.
 
 Only entries generated in the current VM are reused. The in-memory
 cache tracks up to 64 entries and 1 MiB of source and serialized bytes,
-excluding compiled objects. Direct ISeq hits compare the source bytes.
+excluding compiled objects. Direct ISeq hits compare the source bytes and
+check the mirrored file against the in-memory record. CRuby loads only
+the VM-owned copy of the compiled instruction sequence.
 The generic handler follows Bootsnap’s file size and modification time
 checks, with an optional content check when the timestamp changes.
 Files on disk are never deserialized as bytecode. Cross-VM reuse and
