@@ -13,7 +13,7 @@ doc = Nokogiri::XML("<doc><item>豆 &amp; tea</item></doc>")
 raise unless doc.text == "豆 & tea" && doc.errors.empty?
 raise unless doc.at_xpath("//item").text == doc.text
 raise unless Nokogiri::Native.method(:xpath).source_location.first.include?("/gruby_entry_")
-staff = Nokogiri.XML(<<~XML)
+staff = Nokogiri.XML(<<~XML, &:noent)
   <!DOCTYPE staff SYSTEM "missing.dtd" [
     <!ENTITY city "Dallas">
     <!ENTITY entry "<name>Marie</name>">
@@ -53,6 +53,29 @@ end
   rescue Nokogiri::XML::SyntaxError
   end
 end
+preserved = Nokogiri.XML('<!DOCTYPE r [<!ENTITY row "one">]><r><item>&row;</item></r>')
+preserved.root["id"] = "a"
+item = preserved.at_xpath("//item")
+raise unless item.child.is_a?(Nokogiri::XML::EntityReference) && item.child.name == "row"
+raise unless item.to_xml == "<item>&row;</item>" && item.text == "one"
+File.write("/tmp/records.dtd", '<!ELEMENT records ANY><!ELEMENT entry (#PCDATA)><!ENTITY row SYSTEM "row.xml">')
+File.write("/tmp/row.xml", '<entry key="a">東京</entry>')
+records = '<!DOCTYPE records SYSTEM "records.dtd"><records>&row;</records>'
+expanded = Nokogiri.XML(records, "/tmp/data.xml") { |cfg| cfg.dtdload.noent }
+raise unless expanded.at_xpath("//entry").text == "東京"
+raise unless expanded.external_subset.entities["row"].system_id == "row.xml"
+reader = Nokogiri::XML::Reader(records, "/tmp/") { |cfg| cfg.dtdload.noent }
+raise unless reader.map(&:value).compact == ["東京"]
+unexpanded = Nokogiri::XML::Reader(records, "/tmp/") { |cfg| cfg.dtdload }
+raise if unexpanded.map(&:value).compact.include?("東京")
+File.write("/tmp/blocked.dtd", '<!ENTITY row SYSTEM "../private.xml">')
+begin
+  Nokogiri.XML(records.sub("records.dtd", "blocked.dtd"), "/tmp/") { |cfg| cfg.dtdload.noent }
+  raise "accepted non-sibling entity"
+rescue Nokogiri::XML::SyntaxError
+end
+blocked = '<!DOCTYPE r [<!ENTITY ext SYSTEM "file:///etc/hosts">]><r>&ext;</r>'
+raise unless Nokogiri::XML::Reader(blocked).map(&:value).compact.empty?
 catalog = Nokogiri::XML('<books><b id="1">豆</b><b id="2">茶</b></books>')
 raise unless catalog.xpath("count(//b)") == 2.0 && catalog.xpath("boolean(//b)")
 raise unless catalog.xpath("string(//b[2])") == "茶"

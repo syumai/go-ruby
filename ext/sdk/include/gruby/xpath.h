@@ -118,6 +118,12 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
                                              Qnil, Qnil, INT2NUM(node->type), Qnil, Qnil));
       continue;
     }
+    if (node->type == XML_ENTITY_REF_NODE) {
+      rb_ary_push(list, rb_ary_new_from_args(10, NOKOGIRI_STR_NEW2(node->name), Qnil,
+                                             Qnil, Qnil, Qnil, Qnil, Qnil,
+                                             INT2NUM(node->type), Qnil, Qnil));
+      continue;
+    }
     if (node->type != XML_ELEMENT_NODE && node->type != XML_ATTRIBUTE_NODE &&
         node->type != XML_TEXT_NODE && node->type != XML_CDATA_SECTION_NODE &&
         node->type != XML_COMMENT_NODE && node->type != XML_PI_NODE)
@@ -225,7 +231,10 @@ static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {
   g_xpath_state *s = g_xpath_data();
   g_xpath_clear(s);
   s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), RTEST(html));
-  if (!s->doc || (!RTEST(html) && s->doc->intSubset))
+  size_t remaining = sizeof(gruby_sdk_state.strings);
+  if (!s->doc || (!RTEST(html) && s->doc->intSubset &&
+                  (s->doc->extSubset ||
+                   !g_inline_entities(xmlDocGetRootElement(s->doc), &remaining, 0, 1))))
     rb_raise(g_syntax, "%s", g_diagnostic[0] ? g_diagnostic : "invalid XPath input");
   s->ctx = xmlXPathNewContext(s->doc);
   if (!s->ctx)
@@ -247,7 +256,16 @@ static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {
     xmlXPathFreeObject(s->result);
     s->result = NULL;
   }
-  s->result = xmlXPathEvalExpression(expression, s->ctx);
+  // XPath has no entity-reference axis. The DOM child list does.
+  if (s->doc->intSubset && s->ctx->node->type == XML_ELEMENT_NODE &&
+      xmlStrEqual(expression, BAD_CAST "./node()")) {
+    s->result = xmlXPathNewNodeSet(NULL);
+    for (xmlNodePtr child = s->ctx->node->children; child; child = child->next)
+      if (!s->result || xmlXPathNodeSetAddUnique(s->result->nodesetval, child) < 0)
+        rb_raise(g_syntax, "cannot collect child nodes");
+  } else {
+    s->result = xmlXPathEvalExpression(expression, s->ctx);
+  }
   if (!s->result)
     rb_raise(g_syntax, "%s",
              g_diagnostic[0] ? g_diagnostic : "invalid XPath expression");

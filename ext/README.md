@@ -142,11 +142,10 @@ The adapter calls Nokogiri's XML and HTML4 memory readers and HTML4 entity
 lookup. It copies markup, text and the first diagnostic into the guest,
 including XML comments and processing instructions outside the root.
 Document readers default to UTF-8 and accept an explicit libxml2 input
-encoding. Output is UTF-8. The parser sets NONET and
-only accepts the recovery bit from the guest. It does not request external
-DTD loading or entity substitution. Before discarding the DTD the adapter
-copies simple internal entity replacements already parsed by libxml2.
-Nested or external references are unsupported. Both the replacement budget
+encoding. Output is UTF-8. Native parsing always uses NONET.
+The SDK keeps entity references in the DOM by default. With NOENT it
+copies simple internal replacements already parsed by libxml2. Nested
+references are unsupported. Both the replacement budget
 and the SDK string buffer are 64 KiB. For larger results the parser
 writes markup and text directly into a mutable guest buffer, up to 1 MiB
 combined. When the buffer is too small the guest retries once using the
@@ -162,11 +161,17 @@ of an unedited XML document preserves its original entity references.
 Validation messages share a 32 KiB buffer. Creating an entity updates the
 guest declaration table but does not rewrite the serialized subset.
 
-With explicit `DTDLOAD`, a simple sibling filename may supply declarations
-from the guest filesystem (under 64 KiB). The adapter exposes them through
-`external_subset`. It does not enable URL fetching, nested DTD loads or
-external entity expansion. The external subset is parsed separately and
-does not apply default attributes to the document.
+With explicit `DTDLOAD` or `DTDVALID`, the DOM adapter reads a sibling
+DTD through the guest filesystem and exposes its declarations through
+`external_subset`. The document URL may specify a file or a directory
+ending in a slash. A standalone SYSTEM declaration can supply general
+entities. With `NOENT`, referenced external parsed entities can also
+supply UTF-8 XML from sibling files. Files must be regular files under
+64 KiB each. Expose only guest files that the application may include in
+the result. The native parser receives memory input without a base URI,
+external loading flags or a network loader. Nested loads, combinations
+with internal overrides and applying external default attributes remain
+unsupported. DOM validation uses the supplied in-memory DTD.
 
 Explicit XInclude processing reads local XML or text through the guest
 filesystem. No guest path is passed to libxml2 for loading. Each included
@@ -209,15 +214,17 @@ validation, a document snapshot (each up to 65,535 bytes). They return
 up to 32 structured diagnostics. The guest retains the grammar bytes.
 External schema references, includes and DTDs are unsupported.
 
-The XML reader accepts up to 1 MiB of input without a DTD. It snapshots
+The XML reader accepts up to 1 MiB of input. It snapshots
 strings at creation and buffers IO in chunks on demand. A native call
 replays the buffered bytes and returns up to 96 cursor positions. This
 keeps libxml2 pointers local to the call. Reading long documents or
 repeatedly requesting fragments can take quadratic time. Individual
 fields, attribute sets and fragments must fit the SDK response limit.
 The reader supports libxml2 encoding detection and explicit encoding.
-It always uses NONET and suppresses warnings. DTDATTR is accepted for
-documents without a DTD. Other parser options remain unsupported.
+Native cursors have external loading, validation and entity substitution
+disabled. DTDLOAD and NOENT use the guest preparation described above
+and require buffering IO before the first event. DTDATTR is accepted
+without applying defaults. The reader reports unresolved entity warnings.
 HTML5 with Gumbo and XSLT
 remain unsupported.
 

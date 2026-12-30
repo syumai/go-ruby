@@ -21,6 +21,13 @@ static void g_xml_error(void *context, const xmlError *error) {
 static void g_xml_error(void *context, xmlError *error) {
 #endif
   (void)context;
+  if (!g_diagnostic[0] && error && error->message &&
+      error->code == XML_WAR_UNDECLARED_ENTITY) {
+    snprintf(g_diagnostic, sizeof(g_diagnostic), "%d:%d: %s: %s",
+             error->line, error->int2,
+             error->level == XML_ERR_WARNING ? "WARNING" : "ERROR", error->message);
+    g_diagnostic[strcspn(g_diagnostic, "\n")] = 0;
+  }
   if (!g_diagnostic[0] && error && error->message)
     snprintf(g_diagnostic, sizeof(g_diagnostic), "%s", error->message);
 }
@@ -47,20 +54,34 @@ static void g_handler(VALUE errors) {
 // root. Only copy nodes already parsed by libxml. Never request DTD loading
 // or XML_PARSE_NOENT, which could open files outside the guest. Bound the
 // sum of replacements and reject nested references, including in attributes.
-static int g_inline_entities(xmlNodePtr first, size_t *remaining, int nested) {
+static _Thread_local int g_keep_references;
+static int g_inline_entities(xmlNodePtr first, size_t *remaining, int nested, int keep) {
   for (xmlNodePtr node = first, next; node; node = next) {
     next = node->next;
     if (node->type == XML_ENTITY_REF_NODE) {
       if (nested)
         return 0;
       xmlEntityPtr ent = xmlGetDocEntity(node->doc, node->name);
+      // An unloaded external subset may leave an unresolved reference.
+      // Keep the reference inert. Never ask libxml to open the system ID.
+      if ((!ent && node->doc->intSubset && node->doc->intSubset->SystemID) ||
+          (ent && ent->etype == XML_EXTERNAL_GENERAL_PARSED_ENTITY && ent->SystemID &&
+           (!xmlStrncmp(ent->SystemID, BAD_CAST "http://", 7) ||
+            !xmlStrncmp(ent->SystemID, BAD_CAST "https://", 8)))) {
+        if (!keep) {
+          xmlUnlinkNode(node);
+          xmlFreeNode(node);
+        }
+        continue;
+      }
       if (!ent || ent->etype != XML_INTERNAL_GENERAL_ENTITY || !ent->content ||
           (!ent->children && ent->content[0]))
         return 0;
       size_t cost = (size_t)xmlStrlen(ent->content) + 1;
-      if (cost > *remaining || !g_inline_entities(ent->children, remaining, 1))
+      if (cost > *remaining || !g_inline_entities(ent->children, remaining, 1, keep))
         return 0;
       *remaining -= cost;
+      if (keep) continue;
       for (xmlNodePtr part = ent->children; part; part = part->next) {
         xmlNodePtr copy = xmlDocCopyNode(part, node->doc, 1);
         if (!copy)
@@ -74,9 +95,9 @@ static int g_inline_entities(xmlNodePtr first, size_t *remaining, int nested) {
       xmlFreeNode(node);
     } else if (node->type == XML_ELEMENT_NODE) {
       for (xmlAttrPtr a = node->properties; a; a = a->next)
-        if (!g_inline_entities(a->children, remaining, nested))
+        if (!g_inline_entities(a->children, remaining, nested, keep))
           return 0;
-      if (!g_inline_entities(node->children, remaining, nested))
+      if (!g_inline_entities(node->children, remaining, nested, keep))
         return 0;
     }
   }
@@ -107,7 +128,7 @@ static VALUE g_snapshot(xmlDocPtr doc) {
   int n = -1;
   size_t remaining = sizeof(gruby_sdk_state.strings);
   if (root && output && (html || !doc->intSubset ||
-                         (!doc->extSubset && g_inline_entities(root, &remaining, 0)))) {
+                         (!doc->extSubset && g_inline_entities(root, &remaining, 0, g_keep_references)))) {
     if (html) {
       n = g_html_dump(output, doc, root);
     } else {
@@ -245,7 +266,11 @@ static VALUE g_xml_save(VALUE owner, VALUE input, VALUE encoding) {
   g_xpath_state *s = g_xpath_data();
   g_xpath_clear(s);
   s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 0);
-  if (!s->doc || s->doc->intSubset || !(s->buffer = xmlBufferCreate()))
+  size_t remaining = sizeof(gruby_sdk_state.strings);
+  if (!s->doc || (s->doc->intSubset &&
+                  (s->doc->extSubset ||
+                   !g_inline_entities(xmlDocGetRootElement(s->doc), &remaining, 0, 1))) ||
+      !(s->buffer = xmlBufferCreate()))
     rb_raise(g_syntax, "invalid XML input");
   xmlSaveCtxtPtr save = xmlSaveToBuffer(s->buffer, name, 0);
   if (!save) {
@@ -351,6 +376,7 @@ static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover, VALUE o
   VALUE flags =
       INT2NUM(XML_PARSE_NONET | (RTEST(recover) ? XML_PARSE_RECOVER : 0));
   if (!g_input_encoding(encoding)) encoding = rb_str_new_cstr("UTF-8");
+  g_keep_references = RTEST(rb_ary_entry(options, 2));
   g_snapshot_buffer = buffer;
   VALUE result = (VALUE)read_doc[!!RTEST(html)]((word)owner, (word)input, 0, (word)encoding,
                                         (word)flags);
@@ -422,10 +448,17 @@ static VALUE g_reader_rows(VALUE owner, VALUE input, VALUE encoding, VALUE fragm
     rb_raise(g_syntax, "failed to allocate XML input");
   memcpy(s->source, source, n);
   s->source[n] = 0;
-  if (strstr(s->source, "<!DOCTYPE"))
-    rb_raise(g_syntax, "unsupported XML input");
-  s->reader = xmlReaderForMemory(s->source, (int)n, NULL, charset,
-                                XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+  // Parse declarations as events only. Only the guest can supply an
+  // external subset. Never forward guest flags or a base URI to libxml.
+  int flags = XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING;
+#if LIBXML_VERSION >= 21300
+  flags |= XML_PARSE_NO_XXE;
+#endif
+  s->reader = xmlReaderForMemory(s->source, (int)n, NULL, charset, flags);
+  if (s->reader && (xmlTextReaderGetParserProp(s->reader, XML_PARSER_LOADDTD) ||
+                    xmlTextReaderGetParserProp(s->reader, XML_PARSER_SUBST_ENTITIES) ||
+                    xmlTextReaderGetParserProp(s->reader, XML_PARSER_VALIDATE)))
+    rb_raise(g_syntax, "external resources disabled");
   g_diagnostic[0] = 0;
   if (s->reader)
     xmlTextReaderSetStructuredErrorHandler(s->reader, g_xml_error, NULL);
@@ -433,8 +466,6 @@ static VALUE g_reader_rows(VALUE owner, VALUE input, VALUE encoding, VALUE fragm
   int status = -1;
   unsigned count = 0;
   while (s->reader && (status = xmlTextReaderRead(s->reader)) == 1) {
-    if (xmlTextReaderNodeType(s->reader) == XML_READER_TYPE_DOCUMENT_TYPE)
-      rb_raise(g_syntax, "unsupported XML input");
     if (++count <= (unsigned)offset) continue;
     if (!page && !requested && count > 128) break;
     if (requested) {
@@ -479,7 +510,8 @@ static VALUE g_reader_rows(VALUE owner, VALUE input, VALUE encoding, VALUE fragm
   g_xpath_clear(s);
   if (page && !g_reader_overflow) {
     VALUE error = status ? NOKOGIRI_STR_NEW2(g_diagnostic[0] ? g_diagnostic : "invalid XML input") : Qnil;
-    return rb_ary_new_from_args(3, rows, Qfalse, error);
+    VALUE warning = !status && g_diagnostic[0] ? NOKOGIRI_STR_NEW2(g_diagnostic) : Qnil;
+    return rb_ary_new_from_args(4, rows, Qfalse, error, warning);
   }
   if (status)
     rb_raise(g_syntax, "%s", g_diagnostic[0] ? g_diagnostic : "invalid or oversized XML reader input");

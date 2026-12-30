@@ -215,6 +215,83 @@ require_relative "nokogiri/xml/dtd"
 require_relative "nokogiri/xml/notation"
 
 module Nokogiri::XML
+  # Resolve SYSTEM declarations only through guest IO. Native parsers
+  # always get memory input with no base URI or external loading flags.
+  module GuestSubset
+    module_function
+
+    def sibling(base, file)
+      return unless file && !file.match?(/[:\\\0]/)
+      dir = File.expand_path(base ? (base.end_with?("/") ? base : File.dirname(base)) : ".")
+      return if file.include?("/") && !file.start_with?("/")
+      return if file.split("/").intersect?([".", ".."])
+      path = File.expand_path(file, dir)
+      return unless File.dirname(path) == dir && File.file?(path) && !File.symlink?(path)
+      bytes = File.binread(path, 65536)
+      return unless bytes && bytes.bytesize < 65536
+      bytes.force_encoding("UTF-8")
+      bytes if bytes.valid_encoding?
+    rescue SystemCallError
+      nil
+    end
+
+    def declarations(name, base, system_id)
+      bytes = sibling(base, system_id)
+      return unless bytes && !bytes.match?(/<!ENTITY\s+%|<!DOCTYPE|\]>/)
+      Nokogiri::Native.subset("<!DOCTYPE #{name} [#{bytes}]><#{name}/>", false)
+    end
+
+    # A parsed general entity is turned into an internal literal only
+    # after its data is bounded and copied out of the guest filesystem.
+    def literal(base, system_id)
+      bytes = sibling(base, system_id)
+      raise SyntaxError, "unavailable guest entity" unless bytes
+      bytes = bytes.sub(/\A<\?xml\s+[^?]*\?>/, "")
+      raise SyntaxError, "nested DTD in entity" if bytes.include?("<!DOCTYPE")
+      bytes.gsub("%", "&#37;").gsub('"', "&#34;")
+    end
+
+    def prepare(source, base, options)
+      return source if (options & (ParseOptions::DTDLOAD | ParseOptions::DTDVALID)).zero?
+      return source unless source.include?("<!DOCTYPE")
+      # Only replace a standalone external subset in the prolog. Do not
+      # rewrite comments, CDATA, or documents with internal overrides.
+      match = /\A(?:<\?xml\s+[^?]*\?>)?\s*(<!DOCTYPE\s+([^\s>]+)\s+SYSTEM\s+(["'])([^"']+)\3\s*>)/n.match(source.b)
+      return source unless match
+      name, file = match[2], match[4]
+      data = declarations(name, base, file)
+      return source unless data
+      entries = +""
+      data[3].each do |kind, key, _, fields|
+        next unless kind == Node::ENTITY_DECL
+        body = case fields[0]
+        when EntityDecl::INTERNAL_GENERAL then fields[3].to_s.gsub('"', "&#34;")
+        when EntityDecl::EXTERNAL_GENERAL_PARSED
+          if (options & ParseOptions::NOENT) != 0 && source.b.include?("&#{key};".b)
+            literal(base, fields[2])
+          else
+            ""
+          end
+        else next
+        end
+        entries << %Q{<!ENTITY #{key} "#{body}">}
+        raise SyntaxError, "oversized guest subset" if entries.bytesize >= 65536
+      end
+      return source if entries.empty?
+      source.b.sub(match[1]) { "<!DOCTYPE #{name} [#{entries}]>".b }
+    end
+  end
+
+  class EntityReference
+    def initialize(document, name)
+      raise TypeError, "expected document" unless Document === document
+      @name = String(name)
+      raise ArgumentError, "invalid entity name" unless /\A(?:#(?:x[0-9a-fA-F]+|[0-9]+)|[[:alpha:]_:][[:alnum:]_:.\-]*)\z/.match?(@name)
+      @document, @node_type, @format = document, ENTITY_REF_NODE, "xml"
+      @markup, @text, @attrs = "&#{@name};", "", {}
+    end
+  end
+
   class Node
     def internal_subset = document&.internal_subset
     def external_subset = document&.external_subset
@@ -257,13 +334,8 @@ module Nokogiri::XML
     def load_guest_subset
       dtd = internal_subset
       file = dtd&.system_id
-      return unless file && /\A[^:\/\\\0]+\z/.match?(file) && ![".", ".."].include?(file)
-      path = File.join(@url ? File.dirname(@url) : ".", file)
-      return unless File.file?(path)
-      declarations = File.binread(path, 65536)
-      return unless declarations && declarations.bytesize < 65536
-      source = "<!DOCTYPE #{dtd.name} [#{declarations}]><#{dtd.name}/>"
-      data = Nokogiri::Native.subset(source, false)
+      return unless file
+      data = GuestSubset.declarations(dtd.name, @url, file)
       return unless data
       data[1], data[2] = dtd.external_id, file
       @external_subset = DTD.new(self, *data)
@@ -406,11 +478,22 @@ module Nokogiri::XML
     def self.from_memory(source, url = nil, encoding = nil, options = 0)
       reader = create(source, url, encoding, options)
       bytes = String.try_convert(source) || raise(TypeError, "expected XML string")
+      bytes = GuestSubset.prepare(bytes, url, options)
+      if (options & ParseOptions::NOENT) != 0 && bytes.include?("<!DOCTYPE")
+        bytes = Document.read_memory(bytes, url, encoding, options).instance_variable_get(:@markup)
+      end
       reader.instance_variable_set(:@input, bytes.dup.freeze)
       reader
     end
 
     def self.from_io(source, url = nil, encoding = nil, options = 0)
+      if options & (ParseOptions::DTDLOAD | ParseOptions::NOENT) != 0
+        bytes = source.read(1048577)
+        raise SyntaxError, "oversized reader input" if bytes && bytes.bytesize > 1048576
+        reader = from_memory(bytes, url, encoding, options)
+        reader.instance_variable_set(:@source, source)
+        return reader
+      end
       reader = create(source, url, encoding, options)
       reader.instance_variable_set(:@input, "".b)
       reader.send(:read_chunk, 4)
@@ -419,8 +502,8 @@ module Nokogiri::XML
 
     def self.create(source, url, encoding, options)
       raise ArgumentError, "input cannot be nil" if source.nil?
-      # DTDs are always rejected, so DTDATTR cannot load external data.
-      allowed = ParseOptions::NONET | ParseOptions::NOWARNING | ParseOptions::DTDATTR
+      allowed = ParseOptions::DEFAULT_XML | ParseOptions::NOWARNING | ParseOptions::DTDATTR |
+                ParseOptions::DTDLOAD | ParseOptions::NOENT
       raise ArgumentError, "unsupported XML reader options" unless (options & ~allowed).zero?
       allocate.tap do |reader|
         reader.send(:initialize, source, url, encoding)
@@ -468,7 +551,8 @@ module Nokogiri::XML
     def read
       loop do
         if !@rows || (@rows.empty? && @more)
-          @rows, @more, @parse_error = Nokogiri::Native.reader_rows(@input, @encoding, [@position])
+          @rows, @more, @parse_error, warning = Nokogiri::Native.reader_rows(@input, @encoding, [@position])
+          errors << SyntaxError.new(warning) if warning && @input.frozen?
         end
         break unless @rows.empty?
         next if read_chunk
@@ -960,6 +1044,11 @@ module Nokogiri
 
 
     def native_write_to(io, encoding, indent, options)
+      if @query_dtd && encoding && !@markup.empty?
+        data = Native.save_xml(@query_dtd + @markup, encoding.to_s)
+        io.write(data) if data
+        return io
+      end
       if @emit_subset || @subset_source&.match?(/<!DOCTYPE\s/i)
         if (subset = internal_subset)
           header = subset.to_xml + "\n"
@@ -1026,6 +1115,7 @@ module Nokogiri
         source = @format == "html" ? "<html><body><div>#{source}</div></body></html>" : "<root>#{source}</root>"
       end
       return XML::NodeSet.new(self) if source.empty?
+      source = @query_dtd + source if @query_dtd
       bindings = namespaces.map { |k, v| [k.to_s.delete_prefix("xmlns:"), v.to_s] }
       params = variables.map { |k, v| [k.to_s, v.to_s] }
       query = [expression, context == "/" ? nil : context, bindings, params]
@@ -1039,6 +1129,7 @@ module Nokogiri
       detached = !tree.equal?(self)
       nodes = result.map do |name, text, markup, attrs, ns, definitions, line, type, location, position|
         markup = source.byteslice(*markup) if Array === markup
+        next XML::EntityReference.new(self, name) if type == 5
         next self if type == 9 || type == 13
         next XML::Namespace.new(self, *ns) if type == 18
         wrapper = tree.fragment? ? (@format == "html" ? "/html/body/div" : "/root") : nil
@@ -1092,11 +1183,14 @@ module Nokogiri
     def self.read_memory(source, url, encoding, options)
       html = self <= HTML4::Document
       recover = options.nil? || (Integer(options) & 1) != 0
+      flags = options ? Integer(options) : 0
+      input = html ? source : XML::GuestSubset.prepare(source, url, flags)
+      keep = !html && (flags & XML::ParseOptions::NOENT).zero? && source.include?("<!DOCTYPE")
       markup = text = errors = nil
       charset = encoding&.to_s
       buffer = "\0".b * [source.bytesize * 2, 1_048_576].min if source.bytesize >= 32_768
       2.times do |attempt|
-        markup, text, errors = Native.read_memory(html, source, recover, [charset, buffer])
+        markup, text, errors = Native.read_memory(html, input, recover, [charset, buffer, keep])
         break unless Integer === markup
         if buffer && buffer.bytesize >= markup + text
           text = buffer.byteslice(markup, text).force_encoding("UTF-8")
@@ -1109,12 +1203,22 @@ module Nokogiri
       doc = new({"Markup" => markup, "Text" => text, "Attrs" => {}}, html ? "html" : "xml")
       doc.encoding = encoding
       if html || source.include?("<!DOCTYPE")
+        # Reparse the normalized snapshot, not the original (possibly
+        # malformed) input. Retain declarations across edits and moves.
+        if keep && markup.match?(/&(?!(?:amp|apos|lt|gt|quot);)[[:alpha:]_:]/)
+          doc.instance_variable_set(:@query_dtd, Native.subset(input, false)&.last)
+        end
         doc.instance_variable_set(:@subset_source, source.dup.freeze)
         doc.instance_variable_set(:@subset_root, markup.dup.freeze) unless html
       end
       doc.instance_variable_set(:@url, url)
-      doc.send(:load_guest_subset) if !html && options && (Integer(options) & XML::ParseOptions::DTDLOAD) != 0
+      if !html && (flags & (XML::ParseOptions::DTDLOAD | XML::ParseOptions::DTDVALID)) != 0
+        doc.send(:load_guest_subset)
+      end
       doc.instance_variable_set(:@errors, errors.map { |message| XML::SyntaxError.new(message) })
+      if !html && (flags & XML::ParseOptions::DTDVALID) != 0 && doc.external_subset
+        doc.errors.concat(doc.external_subset.validate(doc))
+      end
       doc
     end
   end
