@@ -167,6 +167,7 @@ def compile(root, name, ext)
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
       if name == "openssl"
+        file.puts "ossl_kdf.o: override CPPFLAGS += -DGR_OSSL_KDF"
         file.puts %Q{ossl.o ossl_cipher.o ossl_hmac.o ossl_kdf.o ossl_rand.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_api.h"}
         file.puts %Q{ossl_digest.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_digest_api.h"}
         file.puts %Q{ossl_config.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_config_api.h"}

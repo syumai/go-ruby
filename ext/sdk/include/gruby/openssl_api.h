@@ -18,7 +18,7 @@ void gr_ssl_register(const char *, void (*)(void));
     if (!strcmp(#f, "ossl_get_errors") ||                                    \
         !strcmp(#f, "ossl_crypto_fixed_length_secure_compare") ||              \
         !strcmp(#f, "ossl_rand_bytes") || !strcmp(#f, "kdf_pbkdf2_hmac") ||    \
-        !strcmp(#f, "kdf_hkdf") || !strcmp(#f, "ossl_hmac_initialize") ||      \
+        !strcmp(#f, "kdf_scrypt") || !strcmp(#f, "kdf_hkdf") || !strcmp(#f, "ossl_hmac_initialize") ||      \
         !strcmp(#f, "ossl_hmac_update") || !strcmp(#f, "ossl_hmac_digest") ||  \
         !strcmp(#f, "ossl_cipher_initialize") ||                               \
         !strcmp(#f, "ossl_cipher_encrypt") ||                                  \
@@ -66,6 +66,8 @@ int gr_ssl_scan(int, VALUE *, const char *, VALUE **);
 #define RSTRING_PTR gr_ssl_ptr
 #define RSTRING_LEN gr_ssl_len
 #define RSTRING_LENINT(v) ((int)gr_ssl_len(v))
+#undef NUM2UINT64T
+#define NUM2UINT64T(v) ((uint64_t)gr_ssl_num(v))
 #define NUM2LEN gr_ssl_num
 #define NUM2INT(v) ((int)gr_ssl_num(v))
 #define NUM2LONG gr_ssl_num
@@ -137,7 +139,12 @@ VALUE gr_ssl_get(ID);
 #else
 #define GR_CIPHER 0
 #endif
+#ifdef GR_OSSL_KDF
+_Noreturn void gr_kdf_error(const char *);
+#define ossl_raise(klass, operation) gr_kdf_error(operation)
+#else
 #define ossl_raise(...) gr_ssl_fail(GR_CIPHER)
+#endif
 #define RTYPEDDATA_DATA(o) (*gr_ssl_slot(GR_CIPHER))
 #define TypedData_Get_Struct(o, t, d, p) ((p) = (t *)RTYPEDDATA_DATA(o))
 #endif

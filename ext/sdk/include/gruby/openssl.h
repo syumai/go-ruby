@@ -33,11 +33,18 @@ static int rb_get_kwargs(VALUE hash, const ID *keys, int required, int optional,
     if (NIL_P(values[i]))
       rb_raise(rb_eArgError, "missing keyword: %s", keys[i]);
     if (!strcmp(keys[i], "iterations") &&
-        (NUM2LONG(values[i]) < 1 || NUM2LONG(values[i]) > 10000000))
+        (NUM2LONG(values[i]) < 0 || NUM2LONG(values[i]) > 10000000))
       rb_raise(rb_eArgError, "iterations out of range");
     if (!strcmp(keys[i], "length") &&
         (NUM2LONG(values[i]) < 1 || NUM2LONG(values[i]) > 65535))
       rb_raise(rb_eArgError, "length out of range");
+  }
+  // Bound memory and CPU before passing work factors to libcrypto, even
+  // when callers enter through the generated native method directly.
+  if (required == 5 && !strcmp(keys[1], "N")) {
+    long n = NUM2LONG(values[1]), r = NUM2LONG(values[2]), p = NUM2LONG(values[3]);
+    if (n < 2 || r < 1 || p < 1 || n > 262144 / r || n * r > 1048576 / p)
+      rb_raise(rb_eArgError, "scrypt work factors outside SDK limits");
   }
   return required;
 }
@@ -241,23 +248,29 @@ static VALUE ossl_cipher_get_auth_tag(int n, VALUE *args, VALUE owner) {
     words[i] = (word)args[i];
   return (VALUE)call_ossl_cipher_get_auth_tag(n, words, (word)owner);
 }
-static ssl_fn0 call_kdf_pbkdf2_hmac;
-static VALUE kdf_pbkdf2_hmac(int n, VALUE *args, VALUE owner) {
-  word words[2];
-  if (n < 0 || n > 2)
-    gr_ssl_fail(0);
-  for (int i = 0; i < n; i++)
-    words[i] = (word)args[i];
-  return (VALUE)call_kdf_pbkdf2_hmac(n, words, (word)owner);
+static ssl_fn0 call_kdf_pbkdf2_hmac, call_kdf_hkdf, call_kdf_scrypt;
+_Noreturn void gr_kdf_error(const char *operation) {
+  const char *reason = ERR_reason_error_string(ERR_peek_last_error());
+  char message[256];
+  snprintf(message, sizeof(message), "%s: %s", operation, reason ? reason : "operation failed");
+  ERR_clear_error();
+  rb_raise(rb_eArgError, "%s", message);
 }
-static ssl_fn0 call_kdf_hkdf;
-static VALUE kdf_hkdf(int n, VALUE *args, VALUE owner) {
-  word words[2];
-  if (n < 0 || n > 2)
+static VALUE g_kdf(ssl_fn0 fn, int n, VALUE *args, VALUE owner) {
+  if (!fn || n != 2)
     gr_ssl_fail(0);
-  for (int i = 0; i < n; i++)
-    words[i] = (word)args[i];
-  return (VALUE)call_kdf_hkdf(n, words, (word)owner);
+  word words[2] = {(word)args[0], (word)args[1]};
+  ERR_clear_error();
+  return (VALUE)fn(n, words, (word)owner);
+}
+static VALUE kdf_pbkdf2_hmac(int n, VALUE *args, VALUE owner) {
+  return g_kdf(call_kdf_pbkdf2_hmac, n, args, owner);
+}
+static VALUE kdf_hkdf(int n, VALUE *args, VALUE owner) {
+  return g_kdf(call_kdf_hkdf, n, args, owner);
+}
+static VALUE kdf_scrypt(int n, VALUE *args, VALUE owner) {
+  return g_kdf(call_kdf_scrypt, n, args, owner);
 }
 void gr_ssl_register(const char *name, void (*fn)(void)) {
   if (!strcmp(name, "ossl_get_errors"))
@@ -294,6 +307,8 @@ void gr_ssl_register(const char *name, void (*fn)(void)) {
     call_ossl_cipher_get_auth_tag = (ssl_fn0)fn;
   if (!strcmp(name, "kdf_pbkdf2_hmac"))
     call_kdf_pbkdf2_hmac = (ssl_fn0)fn;
+  if (!strcmp(name, "kdf_scrypt"))
+    call_kdf_scrypt = (ssl_fn0)fn;
   if (!strcmp(name, "kdf_hkdf"))
     call_kdf_hkdf = (ssl_fn0)fn;
 }
@@ -414,5 +429,7 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(cipher, "__native_crypt", g_crypt, -1);
   VALUE kdf = rb_define_module_under(mOSSL, "KDF");
   rb_define_module_function(kdf, "pbkdf2_hmac", kdf_pbkdf2_hmac, -1);
+  if (call_kdf_scrypt)
+    rb_define_module_function(kdf, "__native_scrypt", kdf_scrypt, -1);
   rb_define_module_function(kdf, "hkdf", kdf_hkdf, -1);
 }

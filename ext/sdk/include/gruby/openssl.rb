@@ -30,12 +30,13 @@ class OpenSSL::Digest < ::Digest::Class
 
   def update(data)
     raise DigestError, "cannot update after squeeze" if @offset > 0
-    @input << data.b
+    @input << (String.try_convert(data) || raise(TypeError, "expected string")).b
     self
   end
   alias << update
 
   def squeeze(length)
+    length = Integer.try_convert(length) || raise(TypeError, "expected integer")
     raise ArgumentError, "invalid length" if length < 0
     bytes = OpenSSL.__digest(@algorithm, @input, @offset + length)
     @offset += length
@@ -64,20 +65,41 @@ module OpenSSL
   def self.__gruby_digest_name(hash)
     return hash if String === hash
     return hash.name if OpenSSL::Digest === hash
-    klass = Class === hash ? hash : hash.class
-    raise TypeError, "expected a digest" unless klass < OpenSSL::Digest
+    converted = String.try_convert(hash)
+    return converted if converted
+    klass = hash
+    raise TypeError, "expected a digest" unless Class === klass && klass < OpenSSL::Digest
     klass.name.split("::").last
   end
   module KDF
+    class KDFError < OpenSSL::OpenSSLError; end
     class << self
       alias __native_pbkdf2_hmac pbkdf2_hmac
       alias __native_hkdf hkdf
-      def pbkdf2_hmac(password, hash:, **options)
-        __native_pbkdf2_hmac(password, hash: OpenSSL.__gruby_digest_name(hash), **options)
+      def pbkdf2_hmac(password, hash:, salt:, iterations:, length:)
+        __native_pbkdf2_hmac(bytes(password), hash: OpenSSL.__gruby_digest_name(hash),
+          salt: bytes(salt), iterations: number(iterations), length: number(length))
+      rescue ArgumentError => error
+        raise KDFError, error.message
       end
-      def hkdf(key, hash:, **options)
-        __native_hkdf(key, hash: OpenSSL.__gruby_digest_name(hash), **options)
+      def hkdf(key, hash:, salt:, info:, length:)
+        __native_hkdf(bytes(key), hash: OpenSSL.__gruby_digest_name(hash),
+          salt: bytes(salt), info: bytes(info), length: number(length))
+      rescue ArgumentError => error
+        raise KDFError, error.message
       end
+      if method_defined?(:__native_scrypt)
+        def scrypt(password, salt:, r:, p:, length:, **options)
+          raise ArgumentError, "expected N" unless options.keys == [:N]
+          __native_scrypt(bytes(password), salt: bytes(salt), N: number(options[:N]),
+            r: number(r), p: number(p), length: number(length))
+        rescue ArgumentError => error
+          raise KDFError, error.message
+        end
+      end
+      private
+      def bytes(value) = String.try_convert(value) || raise(TypeError, "expected string")
+      def number(value) = Integer.try_convert(value) || raise(TypeError, "expected integer")
     end
   end
   # Keep the incremental input in guest memory. The upstream C HMAC
