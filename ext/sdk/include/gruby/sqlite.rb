@@ -71,7 +71,18 @@ module SQLite3
       raise SQLite3::Exception, "database is already open" if @native_id
       @native_id = MemoryHandles.open(self)
     end
+    def track_backup(backup)
+      (@staged ||= ObjectSpace::WeakMap.new)[backup] = true
+    end
+    private :track_backup
     def close
+      if @staged
+        active = @staged.keys
+        if active.any?(&:running?)
+          raise SQLite3::Exception, "cannot close a database while a backup to it is running a step"
+        end
+        active.each(&:finish)
+      end
       MemoryHandles.disconnect(@native_id) if @native_id
       @native_id = nil
       self
@@ -198,7 +209,12 @@ module SQLite3
     def serialize(schema = nil)
       NativeMemory.serialize(@native_id, schema)
     end
+    def untrack_backup(backup)
+      @staged.delete(backup)
+    end
+    private :untrack_backup
     def deserialize(data, schema = nil)
+      raise BusyException, "cannot deserialize with an unfinished backup" if @staged && @staged.size > 0
       bytes = String.try_convert(data)
       if @trace_handler
         NativeMemory.traced_deserialize(@native_id, bytes, schema, self)
@@ -255,11 +271,65 @@ module SQLite3
     end
   end
 
+  # SQLite cannot share handles across the VM boundary. Stage the image
+  # on the Wasm side so file locks and busy callbacks stay in its VFS.
+  class StagedBackup < Backup
+    def initialize(dst, dst_name, src, src_name)
+      raise ArgumentError, "cannot backup from a closed database" if src.closed?
+      raise ArgumentError, "cannot backup to a closed database" if dst.closed?
+      @stage = Database.new(":memory:", flags: Constants::Open::READWRITE | Constants::Open::CREATE)
+      if MemoryDatabase === src
+        @stage.deserialize(src.serialize(src_name))
+        @backup = Backup.new(dst, dst_name, @stage, "main")
+      else
+        raise SQLite3::SQLException, "only main can be deserialized" unless "main".casecmp?(dst_name)
+        @backup = Backup.new(@stage, "main", src, src_name)
+        @target = dst
+        dst.__send__(:track_backup, self)
+      end
+    rescue Exception
+      @stage&.close
+      raise
+    end
+
+    def step(pages)
+      backup = handle
+      @running = true
+      begin
+        code = backup.step(pages)
+        if @target && !@copied && code == Constants::ErrorCode::DONE
+          NativeMemory.deserialize(@target.native_id, @stage.serialize("main"), "main")
+          @copied = true
+        end
+        code
+      ensure
+        @running = false
+      end
+    end
+    def remaining = handle.remaining
+    def pagecount = handle.pagecount
+    def running? = @running
+    def finish
+      handle.finish
+      @target&.__send__(:untrack_backup, self)
+      @backup = @target = nil
+      @stage.close
+      @stage = nil
+    end
+
+    private
+    def handle
+      raise SQLite3::Exception, "cannot use a backup while it is running a step" if @running
+      @backup or raise SQLite3::Exception, "cannot use a closed backup"
+    end
+  end
+  private_constant :StagedBackup
+
   class << Backup
     def new(dst, dst_name, src, src_name)
       if self == Backup && (MemoryDatabase === dst || MemoryDatabase === src)
         unless MemoryDatabase === dst && MemoryDatabase === src
-          raise SQLite3::Exception, "backup cannot cross native and Wasm connections"
+          return StagedBackup.new(dst, dst_name, src, src_name)
         end
         return MemoryBackup.new(dst, dst_name, src, src_name)
       end
@@ -354,6 +424,10 @@ module SQLite3
   # Preserve the Wasm VFS for files and non-default connection options.
   class << Database
     def new(file, options = {}, vfs = nil, &block)
+      if defined?(Ractor) && Ractor.respond_to?(:main?) && !Ractor.main? &&
+          SQLite3.respond_to?(:ractor_safe?) && !SQLite3.ractor_safe?
+        raise Ractor::UnsafeError, "SQLite3 was built without Ractor support"
+      end
       if self == Database && file == ":memory:" && !vfs && options.is_a?(Hash) &&
           !options[:strict] && Array(options[:extensions]).empty? &&
           (options.keys - %i[adapter database pool reaping_frequency strict extensions pragmas results_as_hash default_transaction_mode]).empty?

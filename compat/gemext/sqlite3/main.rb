@@ -103,6 +103,27 @@ if SQLite3::NativeMemory.can_deserialize
   rescue SQLite3::AuthorizationException
   end
   copy.close
+  disk = SQLite3::Database.new("/tmp/backup.db")
+  restored = SQLite3::Database.new(":memory:")
+  bridge = SQLite3::Backup.new(disk, "main", db, "main")
+  raise unless bridge.step(-1) == SQLite3::Constants::ErrorCode::DONE
+  bridge.finish
+  raise unless disk.get_first_value("select title from books") == "雪"
+  disk.execute("create table blobs as select zeroblob(4096) as value")
+  5.times { disk.execute("insert into blobs select * from blobs") }
+  bridge = SQLite3::Backup.new(restored, "main", disk, "main")
+  raise unless bridge.step(1) == SQLite3::Constants::ErrorCode::OK
+  raise unless bridge.remaining > 0
+  begin
+    restored.deserialize(db.serialize)
+    raise "deserialized during backup"
+  rescue SQLite3::BusyException
+  end
+  raise unless bridge.step(-1) == SQLite3::Constants::ErrorCode::DONE
+  bridge.finish
+  raise unless restored.get_first_value("select count(*) from blobs") == 32
+  restored.close
+  disk.close
 end
 db.define_function("double_it") { |number| number * 2 }
 raise unless db.execute_batch2("select double_it(21); select null;") == [["42"], [nil]]

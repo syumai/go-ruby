@@ -587,6 +587,7 @@ class Ractor
         begin
           @value = run.call(@messages)
         rescue Exception => error
+          error.instance_variable_set(:@ractor, self) if RemoteError === error
           @error = error
         ensure
           @messages.clear
@@ -635,9 +636,20 @@ class Ractor
     setup << <<~RUBY
       args = Marshal.load(#{Marshal.dump(payload).dump}.b)
       #{immutable.inspect}.each { |i| Ractor.make_shareable(args[i]) }
+      def Ractor.main? = false
       value = proc #{src}
-      result = value.call(*args)
-      File.binwrite('/.rack-out', Marshal.dump([args, result]))
+      begin
+        result = value.call(*args)
+      rescue Exception => error
+        begin
+          output = Marshal.dump([nil, nil, error])
+        rescue TypeError
+          output = Marshal.dump([nil, nil, RuntimeError.new(error.message)])
+        end
+      else
+        output = Marshal.dump([args, result, nil])
+      end
+      File.binwrite('/.rack-out', output)
     RUBY
     Guest.new(name) do |messages|
       inbox = messages.map { |bytes| "Ractor.current.send(Marshal.load(#{bytes.dump}.b))\n" }.join
@@ -650,7 +662,8 @@ class Ractor
     $stdout.write(reply["stdout"])
     raise IsolationError, reply["stderr"] unless reply["status"].zero?
     $stderr.write(reply["stderr"])
-    copies, value = Marshal.load(reply["extra"])
+    copies, value, error = Marshal.load(reply["extra"])
+    raise RemoteError, "thrown by remote Ractor.", cause: error if error
     identities = {}.compare_by_identity
     copies.each_with_index { |item, i| identities[item] = args[i] if shareable?(args[i]) }
     seen = {}.compare_by_identity

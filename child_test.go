@@ -112,6 +112,12 @@ func TestGuestProcesses(t *testing.T) {
 		{`r = Ractor.new(name: "box") { Ractor.receive + 1 }
  r.send(41)
  p r.name, r.value, r.alive?`, "\"box\"\n42\nfalse\n"},
+		{`r = Ractor.new { raise ArgumentError, "bad" unless Ractor.main? }
+		begin
+		  r.value
+		rescue Ractor::RemoteError => e
+		  p e.ractor.equal?(r), e.cause.class, e.cause.message, Ractor.main?
+		end`, "true\nArgumentError\n\"bad\"\ntrue\n"},
 		{`r = Ractor.new { sleep }; p r.alive?`, "true\n"},
 		{`a="foo".freeze; b,c=Ractor.new(a){|s| [s,s.reverse]}.value; p a.equal?(b),c`, "true\n\"oof\"\n"},
 		{`begin; IO.popen(["sh","-c","exit"]);rescue Errno::ENOENT;puts "denied";end`, "denied\n"},
