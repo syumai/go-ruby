@@ -16,6 +16,10 @@ class << JSON
 
   alias __wasm_generate generate
   def generate(value, opts = nil)
+    if opts.instance_of?(Hash) && opts.key?(:max_nesting) &&
+        [false, nil, 0].include?(opts[:max_nesting])
+      __check_json_stack(value)
+    end
     unless opts.nil?
       keys = %i[indent space space_before array_nl object_nl]
       unless opts.instance_of?(Hash) && (opts.keys - keys).empty? &&
@@ -32,6 +36,26 @@ class << JSON
   end
 
   private
+  # An unbounded C recursion traps the Wasm instance before CRuby can
+  # raise. Only track ancestors, since siblings can share a container.
+  def __check_json_stack(root)
+    active = {}.compare_by_identity
+    stack = [[root, false]]
+    until stack.empty?
+      item, leaving = stack.pop
+      if leaving
+        active.delete(item)
+        next
+      end
+      next unless item.instance_of?(Array) || item.instance_of?(Hash)
+      raise SystemStackError, "stack level too deep" if active.key?(item)
+      active[item] = true
+      stack << [item, true]
+      children = item.instance_of?(Hash) ? item.values : item
+      children.each { |child| stack << [child, false] if Array === child || Hash === child }
+    end
+  end
+
   def __native_json?(value, depth)
     return false if depth > 16
     case value
@@ -53,5 +77,12 @@ class << JSON
     when nil, true, false then true
     else false
     end
+  end
+end
+
+module JSON
+  private
+  def generate(value, opts = nil)
+    JSON.generate(value, opts)
   end
 end

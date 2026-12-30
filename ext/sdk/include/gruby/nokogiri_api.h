@@ -1,5 +1,5 @@
 #if defined(GR_NOKO_INIT) || defined(GR_NOKO_DOC) || defined(GR_NOKO_XPATH) || \
-    defined(GR_NOKO_ENTITY)
+    defined(GR_NOKO_ENCODING) || defined(GR_NOKO_STREAM) || defined(GR_NOKO_ENTITY)
 #include "mri.h"
 #include <nokogiri.h>
 #define rb_const_set(...) ((void)0)
@@ -144,6 +144,48 @@ void gr_xml_entity(VALUE (*)(VALUE, VALUE));
 #define rb_const_get_at(...) Qnil
 VALUE gr_xml_description(VALUE *);
 #define rb_class_new_instance(n, a, c) gr_xml_description(a)
+#endif
+#ifdef GR_NOKO_ENCODING
+// Snapshot the name and release the iconv handler before calling the SDK.
+static VALUE rb_xml_encoding_handler_s_get(VALUE, VALUE);
+static void xml_encoding_handler_dealloc(void *);
+static VALUE gr_encoding_snapshot(xmlCharEncodingHandlerPtr handler) {
+  char name[128];
+  size_t n = handler->name ? strlen(handler->name) : 0;
+  if (n && n < sizeof(name))
+    memcpy(name, handler->name, n + 1);
+  xml_encoding_handler_dealloc(handler);
+  return n > 0 && n < sizeof(name) ? gr_xml_text(name) : Qnil;
+}
+#undef TypedData_Wrap_Struct
+#define TypedData_Wrap_Struct(klass, type, data) gr_encoding_snapshot(data)
+VALUE gr_encoding_lookup(VALUE key) {
+  const char *name = StringValueCStr(key);
+  if (!*name || strlen(name) > 100 ||
+      name[strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-")])
+    return Qnil;
+  return rb_xml_encoding_handler_s_get(Qnil, key);
+}
+#endif
+#ifdef GR_NOKO_STREAM
+// Only the private native dispatcher passes a reader here. Neither object
+// handles nor addresses from Ruby are accepted.
+#undef TypedData_Get_Struct
+#define TypedData_Get_Struct(obj, type, desc, ptr)                             \
+  ((ptr) = &(type){.reader = (xmlTextReaderPtr)(uintptr_t)(obj)})
+#undef INT2NUM
+#define INT2NUM gr_xml_num
+static VALUE name(VALUE), local_name(VALUE), namespace_uri(VALUE), prefix(VALUE),
+    node_type(VALUE), depth(VALUE), empty_element_p(VALUE), value(VALUE),
+    value_eh(VALUE), lang(VALUE), attribute_count(VALUE), default_eh(VALUE),
+    xml_version(VALUE), attributes_eh(VALUE);
+void gr_xml_fields(xmlTextReaderPtr reader, void (*append)(VALUE, VALUE), VALUE row) {
+  static VALUE (*const fields[])(VALUE) = {
+      name, local_name, namespace_uri, prefix, node_type, depth, empty_element_p,
+      value, value_eh, lang, attribute_count, default_eh, xml_version, attributes_eh};
+  for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i)
+    append(row, fields[i]((VALUE)(uintptr_t)reader));
+}
 #endif
 #ifdef GR_NOKO_XPATH
 #undef DOC_RUBY_OBJECT_TEST

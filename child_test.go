@@ -7,6 +7,9 @@ import (
 
 func TestGuestProcesses(t *testing.T) {
 	for _, test := range []struct{ script, want string }{
+		{`require "open3"
+ out, status = Open3.capture2e("ruby", "-e", "puts Dir.pwd; warn 'hello'", chdir: "/tmp")
+ p out, status.success?`, "\"/tmp\\nhello\\n\"\ntrue\n"},
 		{`p IO.popen(["ruby","-e", "puts 42"], &:read)`, "\"42\\n\"\n"},
 		{`i,w = IO.pipe; r,o=IO.pipe
  pid=spawn("ruby",in:i,out:o)

@@ -25,7 +25,7 @@ module GuestProcess
     reply
   end
 
-  def self.execute(args, input, fd)
+  def self.execute(args, input, fd, cwd = Dir.pwd)
     env = ENV.to_h
     env.update(args.shift) if Hash === args.first
     exe = args.shift
@@ -34,6 +34,7 @@ module GuestProcess
     paths = []
     source = []
     setup = +"ENV.update(#{env.inspect})\n"
+    setup << "Dir.chdir(#{cwd.dump})\n"
     setup << "GuestProcess.fd = #{Integer(fd)}\n" if fd
     while (arg = args.first) && arg.start_with?("-")
       args.shift
@@ -69,13 +70,17 @@ module GuestProcess
 
   def self.spawn(args)
     opts = Hash === args.last ? args.pop : {}
+    if combined = opts.delete([:out, :err])
+      opts[:out] = opts[:err] = combined
+    end
+    cwd = File.expand_path(opts.fetch(:chdir, Dir.pwd))
     input = opts[:in]
     extra = opts.keys.reject { |key| Symbol === key }
     raise ArgumentError, "unsupported redirection" if extra.size > 1
     dest = opts[extra.first]
     pid = serial
     @pending[pid] = lambda do
-      result = execute(args, input ? input.string : "", dest&.fileno)
+      result = execute(args, input ? input.string : "", dest&.fileno, cwd)
       [[opts[:out] || $stdout, "stdout"], [opts[:err] || $stderr, "stderr"], [dest, "extra"]].each do |io, key|
         next unless io
         StringIO === io ? io.string << result[key] : io.write(result[key])
@@ -186,6 +191,11 @@ end
 
 module Process
   def self.wait2(pid) = GuestProcess.wait(pid)
+  def self.detach(pid)
+    waiter = GuestProcess::Task.new { wait2(pid).last }
+    waiter.define_singleton_method(:pid) { pid }
+    waiter
+  end
 end
 
 class Thread

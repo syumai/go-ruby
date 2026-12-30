@@ -1,4 +1,13 @@
 require "json"
+shared = [1]
+raise unless JSON.generate([shared, shared], max_nesting: false) == "[[1],[1]]"
+cycle = {}
+cycle[:self] = [cycle]
+begin
+  Class.new { include JSON; public :generate }.new.generate(cycle, max_nesting: false)
+  raise "recursive structure accepted"
+rescue SystemStackError
+end
 raise unless JSON.method(:__native_parse).source_location.first.include?("/gruby_entry_")
 raise unless JSON.__native_parse(%q({"a":[1,true,null,"雪"]})) == {"a"=>[1,true,nil,"雪"]}
 nested = JSON.__native_parse("[" * 100 + "42" + "]" * 100)

@@ -4,6 +4,70 @@ require "rubygems" unless defined?(Gem::Platform)
 require_relative "nokogiri/version"
 require_relative "nokogiri/class_resolver"
 require_relative "nokogiri/css"
+module Nokogiri
+  # Keep aliases local to the VM. libxml's global aliases are shared by
+  # other Ruby sessions and unrelated native users of the library.
+  class EncodingHandler
+    @aliases = {}
+    attr_reader :name
+    def initialize(name) = @name = name
+
+    class << self
+      def [](key)
+        name = Native.encoding_name(@aliases.fetch(key.upcase, key))
+        new(name) if name
+      end
+
+      def alias(name, key)
+        @aliases[key.upcase] = name.dup
+        key
+      end
+      def delete(key) = (true if @aliases.delete(key.upcase))
+      def clear_aliases!
+        @aliases.clear
+        self
+      end
+    end
+  end
+
+  def self.install_default_aliases
+    warn "Nokogiri.install_default_aliases is deprecated", category: :deprecated
+    EncodingHandler.install_default_aliases
+  end
+end
+require_relative "nokogiri/encoding_handler"
+require_relative "nokogiri/xml/pp"
+require_relative "nokogiri/xml/namespace"
+require_relative "nokogiri/xml/xpath"
+require_relative "nokogiri/xml/parse_options"
+module Nokogiri::XML
+  class Reader
+    def self.from_memory(source, url, encoding, options)
+      raise ArgumentError, "only UTF-8 supported" if encoding && Encoding.find(encoding) != Encoding::UTF_8
+      raise ArgumentError, "unsupported XML reader options" unless options.zero?
+      allocate.tap { |reader| reader.send(:initialize, source, url, encoding) }
+    end
+
+    class << self
+      alias from_io from_memory
+    end
+
+    def read
+      @rows ||= Nokogiri::Native.reader_rows(@source.respond_to?(:read) ? @source.read : @source)
+      @current = @rows.shift
+      self if @current
+    end
+
+    %i[name local_name namespace_uri prefix node_type depth empty_element? value
+       value? lang attribute_count default? xml_version attributes?].each_with_index do |field, index|
+      define_method(field) { @current && @current[index] }
+    end
+  end
+
+  def self.Reader(...) = Reader.new(...)
+end
+require_relative "nokogiri/xml/reader"
+require_relative "nokogiri/xslt"
 require_relative "nokogiri/xml/builder"
 require_relative "nokogiri/html4/builder"
 require_relative "nokogiri/xml/sax"

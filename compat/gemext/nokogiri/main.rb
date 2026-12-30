@@ -31,4 +31,8 @@ raise unless page.css("p").map(&:text) == %w[first second]
   end
   raise unless Nokogiri::XML("<ok/>").errors.empty?
 end
+reader = Nokogiri::XML::Reader.new("<root><child/></root>")
+raise unless reader.map { |r| [r.name, r.depth, r.self_closing?] } ==
+  [["root", 0, false], ["child", 1, true], ["root", 0, false]]
+raise unless Nokogiri::XML::Reader.new("<r>雪</r>").map(&:value) == [nil, "雪", nil]
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} nokogiri 1.20.0 readers"

@@ -121,6 +121,47 @@ static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover) {
   return (VALUE)read_doc[!!RTEST(html)]((word)owner, (word)input, 0, (word)utf8,
                                         (word)flags);
 }
+extern word gr_encoding_lookup(word);
+static VALUE g_encoding(VALUE owner, VALUE key) {
+  (void)owner;
+  return (VALUE)gr_encoding_lookup((word)key);
+}
+
+extern void gr_xml_fields(xmlTextReaderPtr, void (*)(word, word), word);
+static void g_append_field(word row, word field) {
+  rb_ary_push((VALUE)row, (VALUE)field);
+}
+
+static VALUE g_reader_rows(VALUE owner, VALUE input) {
+  (void)owner;
+  const char *source = StringValueCStr(input);
+  long n = RSTRING_LEN(input);
+  if (n <= 0 || n > 64000 || strstr(source, "<!DOCTYPE"))
+    rb_raise(g_syntax, "unsupported XML input");
+  g_xpath_state *s = g_xpath_data();
+  g_xpath_clear(s);
+  s->source = malloc(n + 1);
+  if (!s->source)
+    rb_raise(g_syntax, "failed to allocate XML input");
+  memcpy(s->source, source, n + 1);
+  s->reader = xmlReaderForMemory(s->source, (int)n, NULL, "UTF-8",
+                                XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+  VALUE rows = rb_ary_new();
+  int status = -1;
+  unsigned count = 0;
+  while (s->reader && (status = xmlTextReaderRead(s->reader)) == 1) {
+    if (++count > 128 || xmlTextReaderNodeType(s->reader) == XML_READER_TYPE_DOCUMENT_TYPE)
+      break;
+    VALUE row = rb_ary_new();
+    gr_xml_fields(s->reader, g_append_field, (word)row);
+    rb_ary_push(rows, row);
+  }
+  g_xpath_clear(s);
+  if (status)
+    rb_raise(g_syntax, "invalid or oversized XML reader input");
+  return rows;
+}
+
 extern void Init_nokogiri(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_nokogiri
@@ -133,6 +174,10 @@ void Init_gruby_nokogiri(void) {
   VALUE xml = rb_define_module_under(noko, "XML");
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "xpath",
                              g_xpath, 3);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "reader_rows",
+                             g_reader_rows, 1);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "encoding_name",
+                             g_encoding, 1);
   g_syntax = rb_define_class_under(xml, "SyntaxError", rb_cObject);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"),
                              "read_memory", g_read, 3);

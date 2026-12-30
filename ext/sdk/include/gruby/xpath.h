@@ -2,7 +2,10 @@
 // allocations reachable until the next call or VM close if the SDK raises.
 #include <assert.h>
 #include <libxml/xpath.h>
+#include <libxml/xmlreader.h>
 typedef struct {
+  xmlTextReaderPtr reader;
+  char *source;
   xmlDocPtr doc;
   xmlXPathContextPtr ctx;
   xmlXPathObjectPtr result;
@@ -12,6 +15,9 @@ typedef struct {
 
 static void g_xpath_clear(void *data) {
   g_xpath_state *s = data;
+  if (s->reader)
+    xmlFreeTextReader(s->reader);
+  free(s->source);
   if (s->text)
     xmlFree(s->text);
   if (s->buffer)
