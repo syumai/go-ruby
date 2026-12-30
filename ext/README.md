@@ -279,7 +279,8 @@ adapter explicitly with `-ext`. It remains excluded from lockfile auto-selection
 
 The adapter loads the gem's unmodified `openssl/ssl.rb` and
 `openssl/buffering.rb`. The upstream C getters report the negotiated
-version and pending plaintext. The SDK drives libssl through memory BIOs
+version, cipher, pending plaintext and, where supported by libssl,
+signature algorithms and key exchange group. The SDK drives libssl through memory BIOs
 for handshakes, record IO and shutdown. The host library receives bytes
 from the guest transport and never opens a network socket. Each VM has
 128 session slots. Close sockets explicitly to release them. Closing only
