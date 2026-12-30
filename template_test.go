@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -59,6 +60,47 @@ func TestTemplate(t *testing.T) {
 	}
 	get(open(), `require 'test_app'`)
 }
+
+// A restored heap must see live wall time and a new WASI monotonic
+// epoch. Bound the guest measurements with host samples, not fixed timeouts.
+func TestTemplateClocks(t *testing.T) {
+	tpl, err := ruby.NewTemplate(t.Context(), ruby.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		start := time.Now()
+		s, err := tpl.NewSession(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := func(expr string) int64 {
+			t.Helper()
+			r, err := s.Eval(t.Context(), expr)
+			if err != nil || r.Exception != "" {
+				t.Fatalf("%v %+v", err, r)
+			}
+			n, err := strconv.ParseInt(r.Value, 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		wall := read("Process.clock_gettime(Process::CLOCK_REALTIME, :nanosecond)")
+		if wall < start.UnixNano() || wall > time.Now().UnixNano() {
+			t.Errorf("stale wall time %d", wall)
+		}
+		const mono = "Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)"
+		first, second := read(mono), read(mono)
+		if first < 0 || second < first || second > time.Since(start).Nanoseconds() {
+			t.Errorf("unexpected monotonic samples %d, %d", first, second)
+		}
+		if _, err := s.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkTemplate(b *testing.B) {
 	tpl, e := ruby.NewTemplate(b.Context(), ruby.Config{})
 	if e != nil {
