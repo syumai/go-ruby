@@ -22,6 +22,15 @@ path = "/tmp/test-cache.rb"
 File.write(path, "6 * 7")
 compiled = iseq.fetch(path)
 raise unless compiled.eval == 42 && iseq.fetch(path).equal?(compiled)
+cache_key = iseq::LOCATION_INDEPENDENT_ISEQ ? Bootsnap.normalize_path(path) : path
+entry = native.__native_cache_path(iseq.cache_dir, nil, cache_key)
+record = File.binread(entry)
+raise unless record.byteslice(24, 8).unpack("LL") == [File.size(path), record.bytesize - 32]
+# Even a well-formed binary from the filesystem must never be executed.
+replacement = RubyVM::InstructionSequence.compile("1234").to_binary
+File.binwrite(entry, record.byteslice(0, 28) + [replacement.bytesize].pack("L") + replacement)
+Bootsnap::CompileCache::Native.release_iseq_buffer
+raise unless iseq.fetch(path).eval == 42
 File.write(path, "7 * 7")
 raise unless iseq.fetch(path).eval == 49
 Bootsnap::CompileCache::Native.release_iseq_buffer

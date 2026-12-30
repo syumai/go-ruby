@@ -319,7 +319,7 @@ def bootsnap_scanner(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == BOOTSNAP_SOURCE_SHA
     abort "native Bootsnap scanner requires the 1.27.1 source gem"
   end
-  warn "Bootsnap native subset: guest load path cache and VM-local ISeq/YAML compilation, no disk cache"
+  warn "Bootsnap native subset: guest load path cache and VM-local ISeq/YAML reuse, guest cache files"
   FileUtils.cp("#{SDK}/include/gruby/bootsnap.rb", "#{lib}/bootsnap/bootsnap.rb")
   %w[load_path_cache load_path_cache/path_scanner].each do |part|
     path = "#{lib}/bootsnap/#{part}.rb"

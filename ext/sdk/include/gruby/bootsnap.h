@@ -47,7 +47,22 @@ static VALUE g_bs_scan(VALUE mod, VALUE entries) {
 #undef dirfd
 #define dirfd(d) (-1)
 #define fstatat(...) (-1)
-// Compile cache and its process-global settings are unavailable in this VM.
+// The upstream file descriptors and process-global settings stay disabled.
+// Reuse its schema version and hash routines on guest strings only.
+static uint64_t fnv1a_64_iter(uint64_t, const unsigned char *, size_t);
+static uint64_t fnv1a_64_str(const VALUE);
+static const uint32_t bootsnap_cache_version;
+static VALUE g_bs_header(VALUE mod, VALUE version, VALUE crc_v, VALUE source) {
+  Check_Type(version, T_STRING);
+  Check_Type(source, T_STRING);
+  uint32_t crc = NIL_P(crc_v) ? 0 : NUM2UINT(crc_v);
+  uint64_t hash = fnv1a_64_str(version);
+  hash = fnv1a_64_iter(hash, (const unsigned char *)&bootsnap_cache_version, sizeof(bootsnap_cache_version));
+  if (!NIL_P(crc_v))
+    hash = fnv1a_64_iter(hash, (const unsigned char *)&crc, sizeof(crc));
+  uint64_t hashes[2] = {hash, fnv1a_64_str(source)};
+  return rb_str_new((const char *)hashes, sizeof(hashes));
+}
 #define umask(m) 0
 #define rb_global_variable(v) ((void)0)
 #define rb_define_const(...) ((void)0)
@@ -84,6 +99,7 @@ static VALUE g_bs_path(VALUE mod, VALUE dir, VALUE ns, VALUE key) {
 #undef rb_define_singleton_method
 #define rb_define_singleton_method(m, n, f, a) do { \
   if (!strcmp(n, "scan_dir")) { \
+    g_define(m, "__native_hashes", (g_func)g_bs_header, 3, 0); \
     g_define(m, "__native_scan", (g_func)g_bs_scan, 1, 0); \
     g_define(m, "__native_cache_path", (g_func)g_bs_path, 3, 0); \
   } \
