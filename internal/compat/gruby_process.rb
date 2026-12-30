@@ -1,5 +1,15 @@
 # Opt-in single-threaded process support for Wasm scripts.
 RubyVM.keep_script_lines = true
+# Prism's default load path discards script lines. compile_file honors
+# keep_script_lines, so blocks in required files survive for Ractor.new
+# even if the source is replaced or deleted after loading.
+class RubyVM::InstructionSequence
+  unless respond_to?(:load_iseq, true)
+    def self.load_iseq(path)
+      compile_file(path) if RubyVM.keep_script_lines
+    end
+  end
+end
 
 module GuestProcess
   @pending = {}

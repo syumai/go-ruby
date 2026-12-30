@@ -30,6 +30,7 @@ module FFI
   class VariadicInvoker
     attr_reader :return_type
     def initialize(binding, args, result, options)
+      binding = binding.binding if DynamicLibrary::Symbol === binding
       raise ArgumentError unless Array === binding && binding[6] && options[:convention] == :default
       @binding, @options, @return_type = binding, options, result
       @type_map, @enums = options.values_at(:type_map, :enums)

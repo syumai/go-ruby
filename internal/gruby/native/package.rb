@@ -347,6 +347,7 @@ def ffi_bindings(lib, notices)
     "bytes" => ["const void *", "pointer"], "cstring" => ["const char *", "pointer"],
     "length" => ["size_t", "ulong"],
     "interior" => ["void *", "pointer"], "int_as_char" => ["int", "sint32"],
+    "token" => ["const void *", "pointer"],
     "buffer_out" => ["int64_t *", "pointer"], "echo" => ["void *", "pointer"]
   }
   declarations = []
@@ -395,7 +396,7 @@ def ffi_bindings(lib, notices)
   # A bound function may borrow distinct callbacks for the current call.
   callbacks = {}
   spec.fetch("callbacks", {}).each_with_index do |(key, (params, result)), i|
-    scalar = %w[char uchar short ushort int uint long ulong long_long ulong_long float double longdouble bool]
+    scalar = %w[char uchar short ushort int uint long ulong long_long ulong_long float double longdouble bool token] + spec.fetch("records", {}).keys + callbacks.keys
     abort "invalid callback" unless /\A[A-Za-z_]\w*\z/.match?(key) && !types.key?(key) &&
       Array === params && params.size <= 4 && (params - scalar).empty? &&
       (result == "void" || scalar.include?(result))
@@ -408,11 +409,24 @@ def ffi_bindings(lib, notices)
     declarations << "  VALUE values = rb_ary_new();"
     params.each_index do |j|
       arg = params[j] == "longdouble" ? "gr_ffi_ld_encode(v#{j})" : "rb_str_new((char *)&v#{j}, sizeof(v#{j}))"
+      if callbacks.key?(params[j])
+        fn, meta = callbacks.fetch(params[j])
+        declarations << "  if (v#{j} != #{fn}) gr_ffi_error();"
+        arg = "INT2NUM(#{meta[4]})"
+      end
+      arg = "gr_ffi_token(v#{j})" if params[j] == "token"
+      declarations << "  gr_ffi_clear_padding(&v#{j}, #{padding.fetch(params[j])}ULL);" if padding.key?(params[j])
       declarations << "  rb_ary_push(values, #{arg});"
     end
     declarations << %Q{  VALUE reply = rb_funcall(g_ffi_receiver, "__ffi_dispatch", 2, INT2NUM(#{i}), values);}
     if result == "void"
       declarations << "  (void)reply;"
+    elsif callbacks.key?(result)
+      declarations << "  return NIL_P(reply) ? NULL : #{callbacks.fetch(result).first};"
+    elsif result == "token"
+      declarations << "  Check_Type(reply, T_STRING);"
+      declarations << "  if (RSTRING_LEN(reply) != 1) gr_ffi_error();"
+      declarations << "  return *RSTRING_PTR(reply) ? &gr_ffi_marker : NULL;"
     elsif result == "longdouble"
       declarations << "  Check_Type(reply, T_STRING);"
       declarations << "  return gr_ffi_ld_decode(RSTRING_PTR(reply), RSTRING_LEN(reply));"
@@ -426,7 +440,11 @@ def ffi_bindings(lib, notices)
     end
     declarations << "}"
     types[key] = ["#{name}_t", "pointer"]
-    callbacks[key] = [name, [:callback, params.map(&:to_sym), result.to_sym, nil, i], 0]
+    wire = lambda do |t|
+      next callbacks.fetch(t)[1] if callbacks.key?(t)
+      widths.key?(t) ? [:struct, widths.fetch(t)] : t.to_sym
+    end
+    callbacks[key] = [name, [:callback, params.map(&wire), wire.call(result), nil, i], 0]
   end
   # A callback table is native scratch storage. Only the selected slot is
   # populated, never a pointer-sized word copied from guest memory.
@@ -490,6 +508,13 @@ def ffi_bindings(lib, notices)
     flags << (ret == "interior" ? 1 : 0)
     flags << "#{padding.fetch(ret, 0)}ULL"
     flags << "#{outputs.empty? ? 0 : padding.fetch(args[outputs.first])}ULL"
+    nullable = spec.fetch("nullable_callbacks", []).include?(name)
+    abort "invalid optional callback" if nullable && (slots.size != 1 || callbacks.fetch(args[slots.first]).last != 0)
+    flags << (nullable ? 1 : 0)
+    tokens = [ret, *args].each_with_index.filter_map { |t, i| i if t == "token" }
+    abort "invalid token binding" unless tokens.empty? || (tokens.size == 1 && slots.size == 1)
+    flags << tokens.sum { |i| 1 << i }
+    functions[name][7] = true if nullable
     functions[name][6] = [:tail, fixed] if fixed > 0
     unless slots.empty?
       thunk, _, field = callbacks.fetch(args[slots.first])
@@ -583,6 +608,53 @@ def ffi_bindings(lib, notices)
   end
   File.write("#{notices}/FFI-BINDINGS.sha256",
              objects.map { |p| "#{Digest::SHA256.file(p).hexdigest}  #{File.basename(p)}\n" }.join)
+  # Only stable, side-effect-free factories are supported. Re-resolve on
+  # each call rather than publishing or retaining a native function pointer.
+  spec.fetch("stable_functions", {}).each do |name, signature|
+    thunk, desc, field = callbacks.fetch(signature)
+    abort "invalid factory" unless /\A[A-Za-z_]\w*\z/.match?(name) && !functions.key?(name) &&
+      field.zero? && desc[1] == [:int] && desc[2] == :int
+    shim = "gr_factory_#{entries.size}"
+    declarations << <<~C
+      extern #{thunk}_t #{name}(void);
+      static unsigned char #{shim}_present(void) { return #{name}() != NULL; }
+      static int #{shim}(int value) {
+        #{thunk}_t fn = #{name}();
+        if (!fn) gr_ffi_error();
+        return fn(value);
+      }
+    C
+    call = [entries.size + 1, desc[1], desc[2], 0]
+    functions[name] = [entries.size, [], desc, 0, nil, nil, [:factory, call]]
+    entries << "{(void *)#{shim}_present, 0, 0, 0, &ffi_type_uint8, {NULL}, {0}}"
+    entries << "{(void *)#{shim}, 1, 0, 0, &ffi_type_sint32, {&ffi_type_sint32}, {0}}"
+  end
+  # Pointer cells live in the guest. Test the native accessor pair using
+  # one private marker and restore the original cell before returning.
+  cells = {}
+  spec.fetch("pointer_variables", {}).each do |key, (get, set)|
+    abort "invalid pointer accessor" unless [get, set].all? { |n| /\A[A-Za-z_]\w*\z/.match?(n) && !functions.key?(n) }
+    shim = "gr_cell_#{entries.size}"
+    declarations << <<~C
+      extern void *#{get}(void);
+      extern void #{set}(void *);
+      static unsigned char #{shim}(unsigned char present) {
+        static unsigned char lock;
+        while (__atomic_test_and_set(&lock, __ATOMIC_ACQUIRE)) {}
+        void *saved = #{get}();
+        void *marker = present ? &gr_ffi_marker : NULL;
+        #{set}(marker);
+        int ok = #{get}() == marker;
+        #{set}(saved);
+        __atomic_clear(&lock, __ATOMIC_RELEASE);
+        return ok;
+      }
+    C
+    cells[key] = [entries.size]
+    functions[get] = [entries.size, [], :pointer, 0, nil, nil, [:cell, key]]
+    functions[set] = [entries.size, [:pointer], :void, 0, nil, nil, [:cell, key]]
+    entries << "{(void *)#{shim}, 1, 0, 0, &ffi_type_uint8, {&ffi_type_uint8}, {0}}"
+  end
   File.write("#{SDK}/include/gruby/ffi_bindings.h", <<~C)
     #{declarations.join("\n")}
     static const gr_ffi_extra gr_ffi_extras[] = {
@@ -604,7 +676,7 @@ def ffi_bindings(lib, notices)
     [name, [getter[0], setter[0]]]
   end
   File.open("#{lib}/ffi.rb", "a") do |f|
-    f.puts "FFI::DynamicLibrary.register(#{spec.fetch('library').dump}, #{functions.inspect}, #{variables.inspect})"
+    f.puts "FFI::DynamicLibrary.register(#{spec.fetch('library').dump}, #{functions.inspect}, #{variables.merge(cells).inspect})"
   end
   objects
 end

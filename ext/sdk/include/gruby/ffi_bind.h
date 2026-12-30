@@ -31,6 +31,7 @@ typedef struct {
   unsigned extended;
   unsigned fixed, output_index, interior;
   uint64_t result_padding, output_padding;
+  unsigned nullable, tokens;
   void *callback;
   unsigned callback_index, callback_field;
   void *second_callback;
@@ -44,6 +45,14 @@ typedef struct {
   const char *codes;
 } gr_ffi_extra;
 typedef struct { char *bytes; int len; } gr_ffi_owned_string;
+// Opaque references cross the ABI only as null or a single marker.
+// No guest address becomes a native pointer, or vice versa.
+static _Thread_local char gr_ffi_marker;
+static VALUE gr_ffi_token(const void *ptr) {
+  if (ptr && ptr != &gr_ffi_marker) gr_ffi_error();
+  return rb_str_new(ptr ? "\1" : "\0", 1);
+}
+static void gr_ffi_clear_padding(void *, uint64_t);
 #include "ffi_bindings.h"
 
 static void gr_ffi_clear_padding(void *data, uint64_t padding) {
@@ -58,7 +67,7 @@ static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
     rb_raise(rb_eArgError, "invalid binding");
   Check_Type(data, T_STRING);
   gr_ffi_binding binding = gr_ffi_bindings[NUM2ULL(id)];
-  if (!binding.function || !!binding.callback != !!receiver)
+  if (!binding.function || (!binding.nullable && !!binding.callback != !!receiver))
     rb_raise(rb_eArgError, "wrong FFI invocation method");
   union cell { long double extended; ffi_arg word; uint64_t bits; double real; void *ptr; uint64_t record[8]; };
   union cell args[5] = {0}, result = {0};
@@ -82,7 +91,7 @@ static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
         table[binding.callback_field - 1] = binding.callback;
         args[i].ptr = table;
       } else {
-        args[i].ptr = binding.callback;
+        args[i].ptr = receiver ? binding.callback : NULL;
       }
     } else if ((binding.strings | binding.buffers) & (1u << i)) {
       uint16_t len;
@@ -104,6 +113,9 @@ static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
       offset += len;
       size_t available = len + (string != 0);
       if (available < limit) limit = available;
+    } else if (binding.tokens & (2u << i)) {
+      if (offset == length) gr_ffi_error();
+      args[i].ptr = RSTRING_PTR(data)[offset++] ? &gr_ffi_marker : NULL;
     } else if (type == &ffi_type_pointer) {
       size_t width = binding.refs[i + 1];
       if (width) {
@@ -156,7 +168,9 @@ static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
   gr_ffi_clear_padding(binding.refs[0] ? (void *)out : (void *)&result, binding.result_padding);
   VALUE reply = rb_ary_new();
   VALUE bytes = Qnil;
-  if (binding.interior) {
+  if (binding.tokens & 1) {
+    bytes = gr_ffi_token(result.ptr);
+  } else if (binding.interior) {
     uintptr_t displacement = (uintptr_t)result.ptr - (uintptr_t)records[0];
     if (displacement >= binding.refs[1]) gr_ffi_error();
     bytes = INT2NUM(displacement);

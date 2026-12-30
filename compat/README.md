@@ -174,7 +174,9 @@ host make command is provided. The shared library is checked as a build
 artifact. Calls use the linked objects. The guest enables the upstream
 `FFI_TEST_GC=true` option so the three GC-dependent pointer cleanup
 examples run. The runner checks the RSpec exclusion filter and requires
-a GC marker in both the combined and individual logs.
+a GC marker in both the combined and individual logs. The suite installs
+Fiddle 1.1.9 from a hash-pinned gem for the interop examples. These run
+through Fiddle's upstream FFI backend. They do not exercise fiddle.so.
 
 RSpec stops before running examples when a spec fails to load. To also
 diagnose every pinned ffi file in its own VM, run

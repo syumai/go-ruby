@@ -116,7 +116,26 @@ def build(root, config, log, timeout):
     functions["testClosureVrV"] = [["void_cb"], "void"]
     functions["testClosureVrLD"] = [["ld_result"], "longdouble"]
     functions["testClosureLDrV"] = [["ld_arg", "longdouble"], "void"]
-    functions["testClosureIrV"] = [["int_arg", "uint"], "void"]
+    callbacks = {"unary": [["int"], "int"], "lookup": [[], "unary"],
+                 "apply": [["unary", "int"], "int"]}
+    functions["testReturnsClosure"] = [["lookup", "int"], "int"]
+    functions["testArgumentClosure"] = [["apply", "unary", "int"], "int"]
+    nullable = ["testOptionalClosureBrV"]
+    for tag, kind in {"B": "char", "S": "short", "I": "int", "F": "float", "D": "double",
+                      "L": "long", "LL": "long_long", "Z": "bool", "P": "token"}.items():
+        callbacks["get_" + tag] = [[], kind]
+        callbacks["put_" + tag] = [[kind], "void"]
+        functions["testClosureVr" + tag] = [["get_" + tag], kind]
+        functions[f"testClosure{tag}rV"] = [["put_" + tag, kind], "void"]
+        nullable.extend(["testClosureVr" + tag, f"testClosure{tag}rV"])
+    callbacks["put_UL"] = [["ulong"], "void"]
+    functions["testClosureULrV"] = [["put_UL", "ulong"], "void"]
+    functions["testOptionalClosureBrV"] = [["put_B", "char"], "void"]
+    records["callback_record"] = {"fields": ["char", "float", "int"]}
+    callbacks["get_record"] = [[], "callback_record"]
+    callbacks["put_record"] = [["callback_record"], "void"]
+    functions["testClosureVrT"] = [["get_record"], "callback_record"]
+    functions["testClosureTrV"] = [["put_record", "ref:callback_record"], "void"]
     functions["ret_f128"] = [["longdouble"], "longdouble"]
     functions["add_f128"] = [["longdouble", "longdouble"], "longdouble"]
     variables = {}
@@ -149,10 +168,12 @@ def build(root, config, log, timeout):
             "pack_varargs": [["buffer_out", "string"], "void", "csiljCSILfd"],
             "pack_varargs2": [["buffer_out", "int", "string"], "int", "csiljCSILfd"]},
         "callback_tables": {"first_cb": ["add_cb", 0], "second_cb": ["add_cb", 1]},
-        "callbacks": {"cb_d": [[], "double"], "cb_i": [["int"], "int"],
+        "stable_functions": {"testReturnsFunctionPointer": "unary"},
+        "pointer_variables": {"gvar_pointer": ["gvar_pointer_get", "gvar_pointer_set"]},
+        "nullable_callbacks": nullable,
+        "callbacks": {**callbacks, "cb_d": [[], "double"], "cb_i": [["int"], "int"],
                       "cb_l": [["long"], "long"], "add_cb": [["int", "int"], "int"], "void_cb": [[], "void"],
-                      "ld_result": [[], "longdouble"], "ld_arg": [["longdouble"], "void"],
-                      "int_arg": [["uint"], "void"]},
+                      "ld_result": [[], "longdouble"], "ld_arg": [["longdouble"], "void"]},
         "accessors": {"ptr_ret_int32_t": ["read", "int"],
                       "ptr_ret_int64_t": ["read", "long_long"],
                       "ptr_ret_pointer": ["read", "pointer"],

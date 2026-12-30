@@ -62,6 +62,15 @@ int probe_store(ProbeItem *out, ProbeItem in) {
   return in.value;
 }
 void *probe_member(ProbeItem *item) { return item->kind ? &item->value : NULL; }
+const void *probe_ref(const void *(*callback)(void)) { return callback ? callback() : NULL; }
+const void *probe_foreign(const void *(*callback)(void)) {
+  static int unrelated;
+  callback();
+  return &unrelated;
+}
+ProbeItem probe_transform(ProbeItem (*callback)(ProbeItem), ProbeItem item) {
+  return callback(item);
+}
 int32_t probe_twice(int32_t x, int32_t (*fn)(int32_t)) {
   return fn(fn(x));
 }
@@ -88,7 +97,9 @@ if [ "$(uname)" = Darwin ]; then set -- "$@" -flto; fi
 cat >"$tmp/bindings.json" <<JSON
 {"library":"probe","objects":["$tmp/probe.o"],"license":"$PWD/LICENSE","records":{
   "vec":["double",2],"item":{"fields":["char","int"]}},
-  "callbacks":{"unary":[["int"],"int"],"second":[["int"],"int"]},
+  "callbacks":{"unary":[["int"],"int"],"second":[["int"],"int"],
+    "transform":[["item"],"item"],"get_ref":[[],"token"]},
+  "nullable_callbacks":["probe_ref"],
   "format_outputs":{"probe_pack":[["buffer_out","string"],"void","id"]},
   "joined_notifications":{"probe_post":null,"probe_register":"probe_trigger"},
   "variadic_callbacks":{"probe_combine":1},
@@ -96,6 +107,8 @@ cat >"$tmp/bindings.json" <<JSON
   "probe_flip":[["bool"],"bool"], "probe_pair":[["int","buffer_out"],"void",16],
   "probe_swap":[["vec"],"vec"], "probe_sum":[["ref:vec"],"double"],
   "probe_equal":[["bytes","cstring","length"],"int"],
+  "probe_transform":[["transform","item"],"item"],
+  "probe_ref":[["get_ref"],"token"], "probe_foreign":[["get_ref"],"token"],
   "probe_twice":[["int","unary"],"int"],
   "probe_combine":[["int","unary","second"],"int"],
   "probe_store":[["out:item","item"],"int"], "probe_member":[["ref:item"],"interior"]}}
@@ -116,6 +129,11 @@ module Probe
   attach_function :probe_store, [:pointer, Item.by_value], :int
   attach_function :probe_member, [:pointer], :pointer
   attach_function :probe_pack, [:buffer_out, :string, :varargs], :void
+  callback :get_ref, [], :pointer
+  callback :transform, [Item.by_value], Item.by_value
+  attach_function :probe_transform, [:transform, Item.by_value], Item.by_value
+  attach_function :probe_ref, [:get_ref], :pointer
+  attach_function :probe_foreign, [:get_ref], :pointer
   callback :unary, [:int], :int
   attach_function :probe_combine, [:int, :varargs], :int
   callback :listener, [:int], :void
@@ -137,6 +155,17 @@ begin
 rescue ArgumentError
 end
 item[:kind], item[:value] = 1, 73
+ref = item.to_ptr
+raise unless Probe.probe_ref(nil).null?
+raise unless Probe.probe_ref { ref }.equal?(ref)
+changed = Probe.probe_transform(item) { |v| v[:value] += 1; v }
+raise unless changed[:value] == 74 && item[:value] == 73
+raise unless changed.to_ptr.get_bytes(1, 3) == "\0" * 3
+begin
+  Probe.probe_foreign { ref }
+  raise "foreign callback pointer accepted"
+rescue ArgumentError
+end
 raise unless Probe.probe_store(copy, item) == 73 && copy[:value] == 73
 raise unless copy.to_ptr.get_bytes(1, 3) == "\0" * 3
 Probe.probe_member(copy).write_int(41)

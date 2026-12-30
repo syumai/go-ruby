@@ -77,9 +77,15 @@ module FFI
 
   class DynamicLibrary
     RTLD_LAZY = 1
+    RTLD_NOW = 2
     RTLD_GLOBAL = 0x100
     def self.open(name, flags = RTLD_LAZY) = load_library(name, flags)
     @libraries = {}
+    @symbols = {}
+    @cells = {}
+    class << self
+      attr_reader :symbols, :cells
+    end
     def self.register(name, functions, variables)
       @libraries[name] = new(name, functions, variables)
     end
@@ -94,7 +100,7 @@ module FFI
         end
         raise LoadError, "unsupported FFI libraries"
       end
-      return new("c") if ["c", :c, Platform::LIBC, CURRENT_PROCESS].include?(name)
+      return (@libc ||= new("c")) if [nil, "c", :c, Platform::LIBC, CURRENT_PROCESS].include?(name)
       @libraries.fetch(name) { raise LoadError, "unsupported FFI library" }
     end
     attr_reader :name
@@ -103,7 +109,20 @@ module FFI
     end
     def find_variable(name)
       pair = @variables[name]
-      Variable.new(*pair) if pair
+      return unless pair
+      return Variable.new(*pair) if pair.size == 2
+      DynamicLibrary.cells[[self, name]] ||= PointerCell.new(pair.first)
+    end
+    class PointerCell < MemoryPointer
+      def initialize(op)
+        super(:pointer)
+        @op = op
+      end
+      def put_pointer(offset, value)
+        present = value && !value.null? ? 1 : 0
+        raise ArgumentError unless FFI.__bound_call(@op, [present].pack("C")).first == "\1"
+        super
+      end
     end
 
     # The upstream attach_variable API expects memory. Expose a bounded
@@ -133,16 +152,20 @@ module FFI
         @library, @name, @binding = library, name, binding
       end
     end
-    def find_symbol(name)
-      binding = find_function(name)
-      Symbol.new(self, name, binding) if binding
-    end
     def find_function(name)
-      return @functions[name] if @functions
-      name if Function::SIGNATURES.key?(name)
+      binding = @functions ? @functions[name] : (name if Function::SIGNATURES.key?(name))
+      return unless binding
+      DynamicLibrary.symbols[[self, name]] ||= Function.remember(Symbol.new(self, name, binding))
     end
+    alias find_symbol find_function
   end
   class Function < Pointer
+    @references = ObjectSpace::WeakMap.new
+    def self.remember(ptr)
+      @references[ptr.address] = ptr
+      ptr
+    end
+    def self.resolve(ptr) = @references[ptr.address] || ptr
     def self.extended_bytes(value)
       raise TypeError unless Numeric === value
       text = value.to_s
@@ -158,13 +181,47 @@ module FFI
     # Only this object is sent as a reference to the resumable SDK call.
     # Arguments and results are copies of scalar values, never code pointers.
     class Invocation
-      def register(index, callback, type)
+      def token(value)
+        @reference = value
+        [value.nil? || (Pointer === value && value.null?) ? 0 : 1].pack("C")
+      end
+      def resolve(bytes, type)
+        value = bytes == "\0" ? nil : @reference
+        return value if type == Type::STRING
+        value ||= Pointer::NULL
+        raise TypeError unless Pointer === value
+        return type.from_native(value, nil) if Type::Mapped === type
+        if FunctionType === type && !value.null?
+          return Function.new(type.return_type, type.param_types, value)
+        end
+        value
+      end
+      def registered? = !@targets.nil?
+      def register(wire, callback, type)
         raise TypeError unless callback.respond_to?(:call)
-        (@targets ||= {})[index] = [callback, type]
+        if Proc === callback && !callback.frozen?
+          first = callback.instance_variable_get(:@__ffi_callback__)
+          create = -> { Function.new(type.return_type, type.param_types, callback) }
+          callback = if !first
+            callback.instance_variable_set(:@__ffi_callback__, create.call)
+          elsif first.param_types == type.param_types && first.return_type == type.return_type
+            first
+          else
+            table = callback.instance_variable_get(:@__ffi_callback_table__) ||
+              callback.instance_variable_set(:@__ffi_callback_table__, {})
+            table[type] ||= create.call
+          end
+        end
+        (@targets ||= {})[wire[4]] = [callback, type, wire[2]]
       end
       def __ffi_dispatch(index, values)
-        callback, signature = @targets.fetch(index)
+        callback, signature, output = @targets.fetch(index)
         args = signature.param_types.zip(values).map do |type, bytes|
+          next @targets.fetch(bytes).first if FunctionType === type
+          if Type::Struct === type
+            next type.struct_class.new(MemoryPointer.new(bytes.bytesize).write_bytes(bytes))
+          end
+          next resolve(bytes, type) if [:pointer, :string].include?(type.name)
           next Function.extended_value(bytes) if type.name == :longdouble
           value = bytes.unpack1(FORMATS.fetch(type.name))
           value = !value.zero? if type.name == :bool
@@ -173,7 +230,17 @@ module FFI
         result = callback.call(*args)
         type = signature.return_type
         return if type == Type::VOID
+        if FunctionType === type
+          return if result.nil?
+          register(output, result, type)
+          return true
+        end
         result = type.to_native(result, nil) if Type::Mapped === type
+        if Type::Struct === type
+          raise TypeError unless type.struct_class === result
+          return result.to_ptr.read_bytes(type.size)
+        end
+        return token(result) if type.name == :pointer
         result = result ? 1 : 0 if type.name == :bool
         return Function.extended_bytes(result) if type.name == :longdouble
         [result].pack(FORMATS.fetch(type.name))
@@ -193,6 +260,7 @@ module FFI
       "gettimeofday" => [:gettimeofday, [:pointer, :pointer], :int],
       "read" => [:read, [:int, :pointer, :size_t], :long],
       "malloc" => [:malloc, [:size_t], :pointer],
+      "realloc" => [:realloc, [:pointer, :size_t], :pointer],
       "free" => [:free, [:pointer], :void],
       "strdup" => [:strdup, [:string], :pointer],
       "memset" => [:memset, [:pointer, :int, :ulong], :pointer],
@@ -212,18 +280,32 @@ module FFI
       raise TypeError unless Array === args
       allocate_bytes(1, 0)
       options = {convention: :default}.merge(options)
+      options[:convention] = :default if options[:convention] == "default"
       @type = FunctionType.new(result, args, options)
       result, args = @type.return_type, @type.param_types
-      name = name.binding if DynamicLibrary::Symbol === name
+      name = Function.resolve(name) if Pointer === name
+      if DynamicLibrary::Symbol === name
+        library = name.library
+        name = name.binding
+      end
       if block || name.respond_to?(:call)
         CallbackDispatcher.start if defined?(GuestProcess::Task)
+        Function.remember(self)
         @callable = block || name
+        return
+      elsif Pointer === name
+        @address = name.address
+        @opaque = true
         return
       end
       raise TypeError unless Array === name || String === name
       @bound = Array === name
-      @op, expected, returns, @output, identity, @accessor, extra = @bound ? name : SIGNATURES.fetch(name)
-      if extra && [7, 8, 9].include?(extra.first)
+      @op, expected, returns, @output, identity, @accessor, extra, @nullable = @bound ? name : SIGNATURES.fetch(name)
+      if extra && extra.first == :cell
+        @cell = library.find_variable(extra.last)
+      elsif extra && extra.first == :factory
+        @factory = extra.last
+      elsif extra && [7, 8, 9].include?(extra.first)
         @notification = extra
       elsif extra && extra.first != :tail
         raise ArgumentError unless [3, 4, 5].include?(extra.first)
@@ -240,13 +322,18 @@ module FFI
         if Array === signature && signature.first == :callback
           next type.name == :pointer || type.name == :buffer_in if signature[3]
           next true if type == Type::POINTER
-          next FunctionType === type && type.param_types.map(&:name) == signature[1] &&
-            type.return_type.name == signature[2]
+          next FunctionType === type && type.param_types.size == signature[1].size &&
+            type.param_types.zip(signature[1]).all? { |t, sig| matches.call(t, sig) } &&
+            matches.call(type.return_type, signature[2])
         end
         if (@accessor&.first == :read || @op == :fwrite) && signature == :pointer && type == Type::STRING
           true
         elsif returns == :echo && signature == :ulong_long && type == Type::ULONG
           type.size == Type::ULONG_LONG.size
+        elsif signature == :token
+          [:pointer, :string, :function].include?(type.name)
+        elsif @callback_index && [:char, :short, :int, :long, :long_long].include?(signature)
+          [signature, :"u#{signature}"].include?(type.name)
         elsif signature == :bytes
           type == Type::POINTER
         elsif signature == :cstring
@@ -270,10 +357,19 @@ module FFI
       end
       unless args.size == expected.size && args.zip(expected).all? { |t, sig| matches.call(t, sig) } &&
           matches.call(result, returns) && options[:convention] == :default
+        # Declarations may be inspected without calling them. Never dispatch
+        # a mismatched prototype through the native binding.
+        if @bound && options[:convention] == :default && (expected.empty? || @callback_index)
+          @incompatible = true
+          return
+        end
         raise ArgumentError, "unsupported FFI signature"
       end
+      @result = result.name if @callback_index && Symbol === returns && result.name == :"u#{returns}"
     end
     def call(*args, &block)
+      raise ArgumentError, "unsupported FFI signature" if @incompatible
+      raise ArgumentError, "unregistered function pointer" if @opaque
       raise RuntimeError, "released callback" if @released
       if @callable
         raise ArgumentError unless args.size == param_types.size
@@ -286,6 +382,15 @@ module FFI
         return Type::Mapped === @return_type ? @return_type.from_native(value, nil) : value
       end
       return FFI.__native_call(@op, *args) unless @bound
+      if @cell
+        return @cell.get_pointer(0) if args.empty?
+        @cell.put_pointer(0, args.first)
+        return
+      end
+      if @factory
+        return if FFI.__bound_call(@op, "").first == "\0"
+        return Function.new(@return_type.return_type, @return_type.param_types, @factory)
+      end
       return CallbackDispatcher.invoke(@op, @notification, args) if @notification
       return BlockingHandle.invoke(@op, @handle, args) if @handle
       return access(*args) if @accessor
@@ -302,17 +407,27 @@ module FFI
         value = args[i]
         type = @param_types[i]
         if Array === kind && kind.first == :callback
+          next if value.nil? && @nullable
           if kind[3]
             value = value.to_ptr if value.respond_to?(:to_ptr)
             raise TypeError unless AbstractMemory === value
             value = value.get_pointer(kind[3] * Type::POINTER.size)
           end
           if kind[3] || type == Type::POINTER
+            value = value.to_ptr if value.respond_to?(:to_ptr)
+            value = Function.resolve(value) if Pointer === value
             raise TypeError unless Function === value
             type = value.send(:type)
-            raise ArgumentError unless type.param_types.map(&:name) == kind[1] && type.return_type.name == kind[2]
+            # For a void(void) notification, invoke the original Ruby block
+            # with no arguments. Never cast its native function type.
+            if kind[1].empty? && kind[2] == :void && value.send(:callable)
+              value = value.send(:callable)
+              type = FunctionType.new(:void, [])
+            else
+              raise ArgumentError unless type.param_types.map(&:name) == kind[1] && type.return_type.name == kind[2]
+            end
           end
-          (invocation ||= Invocation.new).register(kind[4], value, type)
+          (invocation ||= Invocation.new).register(kind, value, type)
           next
         end
         if Type::Mapped === type
@@ -335,6 +450,10 @@ module FFI
             raise TypeError unless AbstractMemory === value
             packed << value.get_bytes(0, kind.last)
           end
+          next
+        end
+        if kind == :token
+          packed << (invocation ||= Invocation.new).token(value)
           next
         end
         if kind == :bytes || kind == :cstring
@@ -362,6 +481,7 @@ module FFI
           packed << Function.extended_bytes(value)
           next
         end
+        kind = type.name if @callback_index && type.name == :"u#{kind}"
         format = FORMATS.fetch(kind)
         bytes = [value].pack(format)
         unless [:float, :double].include?(kind)
@@ -369,7 +489,7 @@ module FFI
         end
         packed << bytes
       end
-      data, LastError.error, written = if invocation
+      data, LastError.error, written = if invocation&.registered?
         FFI.__callback_call(@op, packed, invocation)
       else
         FFI.__bound_call(@op, packed)
@@ -381,6 +501,7 @@ module FFI
           output_record.write_bytes(written)
         end
       end
+      return (invocation || Invocation.new).resolve(data, @return_type) if @result == :token
       return base.slice(data) if @result == :interior
       return data.unpack1("c") if @result == :int_as_char
       args.last.put_bytes(0, data) if @output > 0
@@ -441,7 +562,7 @@ module FFI
       data.unpack1(FORMATS.fetch(kind))
     end
     private :access
-    private attr_reader :type
+    private attr_reader :type, :callable
     def attach(mod, name)
       fn = self
       mod.define_method(name) { |*args, &block| fn.call(*args, &block) }
@@ -452,3 +573,18 @@ end
 require "ffi/library"
 require "ffi/function"
 require_relative "gruby_ffi_variadic"
+
+# Fiddle ships an FFI backend but CRuby normally selects fiddle.so.
+# Fall back only when that extension itself is missing.
+# Use a saved method like Bootsnap does. A prepended require would also be
+# captured by Bootsnap's alias and would no longer have a valid super.
+module Kernel
+  alias_method :gruby_require_without_fiddle, :require
+  private
+  def require(feature)
+    gruby_require_without_fiddle(feature)
+  rescue LoadError => error
+    raise unless feature == "fiddle.so" && error.path == feature
+    require "fiddle/ffi_backend"
+  end
+end

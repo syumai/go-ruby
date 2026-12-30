@@ -236,6 +236,7 @@ module FFI
       @address = Integer(value)
       allocate_bytes(@type_size, 0)
     end
+    def to_i = address
     def address = @address || object_id
     def null? = address.zero?
     NULL = new(0).freeze

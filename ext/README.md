@@ -352,7 +352,7 @@ The SDK also exposes guest operations via the same libc lookup.
 `getpid`, `gettimeofday` (null timezone), `read`, `fopen`, `fclose` and
 `fwrite` use the VM's process, clock, descriptors and files. File writes
 require a guest stream from `fopen`. The `malloc` (up to 16 MiB per
-allocation), `strdup`, `free`, `memset` and `memcpy` adapters operate on
+allocation), `realloc`, `strdup`, `free`, `memset` and `memcpy` adapters operate on
 guest storage. Freeing an allocation also invalidates its slices. Wasm
 memory remains GC managed. Only the VM's libc entries and explicitly
 registered libraries are visible via the loader.
@@ -451,10 +451,33 @@ on its calling thread. For a C function declared as
 
 The guest can use `callback :unary, [:int], :int` and
 `attach_function :apply, [:int, :unary], :int` with a block or callable.
-Callbacks accept up to four scalars and return a scalar or void. The
+Callbacks accept up to four arguments. They can pass scalars, pointer-free
+records by value and previously declared callbacks, or return void. The
 compiler generates a typed C function per declared signature. The SDK
 suspends the native call while the VM invokes the Ruby callable. The
 native function must finish using the callback before returning.
+
+Add a function name to `nullable_callbacks` only if the C function accepts
+a null callback. The SDK rejects calls through incompatible declarations
+even when the declaration is available for Ruby signature introspection.
+
+For an opaque identity round trip, declare `token` on one argument or the
+return value and the corresponding callback. C receives a null pointer
+or a temporary marker. It must never dereference or retain the marker.
+The guest keeps the reference. Returning an unrelated address raises an
+error. For a pointer variable use `"pointer_variables": {"ref": ["get_ref",
+"set_ref"]}`. The SDK verifies the accessor pair with a temporary marker,
+restores the original native value and stores the reference in the guest.
+
+A trusted factory returning a stable `int (*)(int)` can be declared as
+`"stable_functions": {"get_transform": "unary"}`. The SDK checks that
+the result is present and resolves it again on each invocation. The
+factory must have no side effects and always return the same function.
+
+Fiddle can use its own Ruby FFI backend after `require "ffi"` if
+`fiddle.so` is unavailable. Integer addresses resolve only to guest
+objects registered in this VM. A guest cannot load a host shared library
+or invoke an arbitrary host address using Fiddle.
 
 For an argument pointing to a table of function pointers, declare
 `"callback_tables": {"ops": ["unary", 1]}` and use `ops` as the argument

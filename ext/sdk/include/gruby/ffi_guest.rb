@@ -38,6 +38,13 @@ module FFI
         end
       when :malloc
         Allocation.new(a)
+      when :realloc
+        return Allocation.new(b) if a.nil? || (Pointer === a && a.null?)
+        raise ArgumentError unless Allocation === a
+        copy = Allocation.new(b)
+        copy.write_bytes(a.read_bytes([a.size, b].min))
+        a.release
+        copy
       when :free
         return if a.nil? || (Pointer === a && a.null?)
         raise ArgumentError unless Allocation === a

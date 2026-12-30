@@ -95,6 +95,10 @@ func TestGuestProcesses(t *testing.T) {
  reader=Thread.new{r.read}
  w.write("puts 12; exit 3"); w.close
  p reader.value, Process.wait2(pid).last.exitstatus`, "\"12\\n\"\n3\n"},
+		{`File.write("/ractor_file.rb", "def run_loaded; Ractor.new(6) { |n| n * 7 }.value; end")
+ require "/ractor_file"
+ File.write("/ractor_file.rb", "raise 'reloaded'")
+ p run_loaded`, "42\n"},
 		{`a="foo".freeze; b,c=Ractor.new(a){|s| [s,s.reverse]}.value; p a.equal?(b),c`, "true\n\"oof\"\n"},
 		{`begin; IO.popen(["sh","-c","exit"]);rescue Errno::ENOENT;puts "denied";end`, "denied\n"},
 	} {
