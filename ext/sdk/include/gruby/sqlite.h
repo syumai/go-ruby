@@ -10,9 +10,22 @@
 typedef pid_t rb_pid_t;
 #include <database.h>
 #include <statement.h>
+#define HAVE_SQLITE3_BACKUP_INIT 1
+#include <backup.h>
+#define G_BACKUP_COUNT 16
+extern void gr_backup_init(void *, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+extern uintptr_t gr_backup_step(void *, uintptr_t);
+extern uintptr_t gr_backup_remaining(void *);
+extern uintptr_t gr_backup_pagecount(void *);
+extern void gr_backup_finish(void *);
 typedef struct {
   int64_t db_ids[G_DB_COUNT], stmt_ids[G_STMT_COUNT];
+  int64_t backup_ids[G_BACKUP_COUNT];
+  sqlite3BackupRuby backups[G_BACKUP_COUNT];
   int64_t serial;
+  unsigned callback_active;
+  const gruby_state *owner[G_DB_COUNT];
+  int handlers[G_DB_COUNT];
   sqlite3Ruby dbs[G_DB_COUNT];
   sqlite3StmtRuby stmts[G_STMT_COUNT];
 } g_sql;
@@ -25,8 +38,10 @@ static void g_sql_close(g_sql *state, sqlite3Ruby *db) {
       memset(s, 0, sizeof(*s));
     }
   }
+  rb_sqlite3_backup_finish_all(db, 0);
   if (db->db)
     sqlite3_close_v2(db->db);
+  state->handlers[db - state->dbs] = 0;
   state->db_ids[db - state->dbs] = 0;
   memset(db, 0, sizeof(*db));
 }
@@ -36,7 +51,25 @@ static void g_sql_free(void *data) {
     g_sql_close(state, &state->dbs[i]);
 }
 static g_sql *g_sql_state(void) {
-  return gruby_vm_data(sizeof(g_sql), g_sql_free);
+  g_sql *state = gruby_vm_data(sizeof(g_sql), g_sql_free);
+  return state;
+}
+static void g_sql_check_idle(g_sql *state, sqlite3Ruby *db) {
+  if (!state->callback_active)
+    return;
+  // The original worker can still unwrap its own DB during the upstream
+  // call. A reentrant SDK invocation always has a separate frame.
+  if (db && state->owner[db - state->dbs] == &gruby_sdk_state)
+    return;
+  // Other connections can run during a suspended callback (including
+  // a finalizer). A backup may lock both endpoints. Never enter either
+  // side while a worker holds a SQLite mutex.
+  int busy = !db || (state->callback_active & (1u << (db - state->dbs)));
+  for (int i = 0; !busy && i < G_BACKUP_COUNT; i++)
+    busy = state->backups[i].p != NULL;
+  if (busy)
+    rb_raise(rb_define_class("SQLite3::BusyException", rb_cObject),
+             "cannot reenter an active SQLite connection");
 }
 #define SQL_ERROR rb_define_class("SQLite3::SQLException", rb_cObject)
 static sqlite3Ruby *g_sql_db(VALUE v) {
@@ -45,21 +78,28 @@ static sqlite3Ruby *g_sql_db(VALUE v) {
   g_sql *state = g_sql_state();
   int64_t id = NUM2LL(v);
   for (int i = 0; id > 0 && i < G_DB_COUNT; ++i)
-    if (state->db_ids[i] == id)
+    if (state->db_ids[i] == id) {
+      g_sql_check_idle(state, &state->dbs[i]);
       return &state->dbs[i];
+    }
   rb_raise(SQL_ERROR, "closed database");
 }
 static sqlite3StmtRuby *g_sql_stmt(VALUE v) {
   g_sql *state = g_sql_state();
   int64_t id = NUM2LL(v);
   for (int i = 0; id > 0 && i < G_STMT_COUNT; ++i)
-    if (state->stmt_ids[i] == id)
+    if (state->stmt_ids[i] == id) {
+      g_sql_check_idle(state, state->stmts[i].db);
       return &state->stmts[i];
+    }
   rb_raise(SQL_ERROR, "closed statement");
 }
 static void g_sql_check(sqlite3 *db, int status) {
   if (status == SQLITE_OK)
     return;
+  if ((status & 255) == SQLITE_AUTH)
+    rb_raise(rb_define_class("SQLite3::AuthorizationException", rb_cObject),
+             "%s", sqlite3_errmsg(db));
   if ((status & 255) == SQLITE_INTERRUPT)
     rb_raise(rb_define_class("SQLite3::InterruptException", rb_cObject), "%s",
              sqlite3_errmsg(db));
@@ -231,6 +271,8 @@ void gr_sql_register(const char *name, void (*fn)(void)) {
   if (!strcmp(name, "rb_sqlite3_open_v2"))
     call_rb_sqlite3_open_v2 = (sql_fn4)fn;
 }
+extern int gr_sql_authorize(void *, int, const char *, const char *,
+                            const char *, const char *);
 // No host paths, virtual tables, external functions or disk-backed scratch.
 static int g_sql_auth(void *ctx, int op, const char *a, const char *b,
                       const char *db, const char *origin) {
@@ -238,8 +280,8 @@ static int g_sql_auth(void *ctx, int op, const char *a, const char *b,
   case SQLITE_ATTACH:
     // SQLite implements deserialize via a synchronous internal ATTACH x.
     // The gem maintains this counter only inside sqlite3_deserialize.
-    // No guest SQL or user callbacks run in that interval. Keep the
-    // attachment limit at zero, and deny every guest-issued ATTACH.
+    // Reentry is prohibited during this interval. The attachment limit
+    // stays at zero, and every guest-issued ATTACH is denied.
     return ((sqlite3Ruby *)ctx)->deserializing && a && !strcmp(a, "x") &&
                    !b && !db && !origin
                ? SQLITE_OK
@@ -253,12 +295,19 @@ static int g_sql_auth(void *ctx, int op, const char *a, const char *b,
       return SQLITE_DENY;
     break;
   case SQLITE_PRAGMA:
+    // Heap limits affect every VM linked to this copy of SQLite.
+    if (a && b && (!sqlite3_stricmp(a, "hard_heap_limit") ||
+                   !sqlite3_stricmp(a, "soft_heap_limit")))
+      return SQLITE_DENY;
     if (a && (!sqlite3_stricmp(a, "temp_store") ||
               !sqlite3_stricmp(a, "temp_store_directory") ||
               !sqlite3_stricmp(a, "data_store_directory") ||
               !sqlite3_stricmp(a, "writable_schema")))
       return SQLITE_DENY;
   }
+  // The guest can restrict statements further, never override a denial.
+  if (((sqlite3Ruby *)ctx)->authorizer)
+    return gr_sql_authorize(ctx, op, a, b, db, origin);
   return SQLITE_OK;
 }
 static VALUE g_sql_open(VALUE mod) {
@@ -285,25 +334,60 @@ static VALUE g_sql_open(VALUE mod) {
   }
   rb_raise(SQL_ERROR, "too many open databases");
 }
+static VALUE g_sql_interrupt(VALUE mod, VALUE db) {
+  // SQLite explicitly permits interrupt from a different thread. Only
+  // inspect the stable VM handle table while the callback worker waits.
+  g_sql *state = gruby_vm_data(sizeof(g_sql), g_sql_free);
+  int64_t id = NUM2LL(db);
+  for (int i = 0; id > 0 && i < G_DB_COUNT; ++i) {
+    if (state->db_ids[i] == id && state->dbs[i].db) {
+      sqlite3_interrupt(state->dbs[i].db);
+      return Qnil;
+    }
+  }
+  rb_raise(SQL_ERROR, "closed database");
+}
+static VALUE g_sql_error_offset(VALUE mod, VALUE db) {
+#if SQLITE_VERSION_NUMBER >= 3038000
+  return INT2NUM(sqlite3_error_offset(g_sql_db(db)->db));
+#else
+  return INT2NUM(-1);
+#endif
+}
 static VALUE g_sql_disconnect(VALUE mod, VALUE db) {
-  g_sql_close(g_sql_state(), g_sql_db(db));
+  g_sql *state = g_sql_state();
+  sqlite3Ruby *ctx = g_sql_db(db);
+  rb_sqlite3_backup_finish_all(ctx, 0);
+  // Invalidate the public ID immediately. A live statement still owns
+  // its connection and may run callbacks until its own finalization.
+  state->db_ids[ctx - state->dbs] = 0;
+  if (!sqlite3_next_stmt(ctx->db, NULL))
+    g_sql_close(state, ctx);
   return Qnil;
 }
 static VALUE g_sql_prepare(VALUE mod, VALUE db, VALUE sql) {
   g_sql *state = g_sql_state();
-  REQUIRE_OPEN_DB(g_sql_db(db));
+  sqlite3Ruby *ctx = g_sql_db(db);
+  REQUIRE_OPEN_DB(ctx);
   Check_Type(sql, T_STRING);
   if (RSTRING_LEN(sql) > 30000 || memchr(sql->ptr, 0, sql->len))
     rb_raise(rb_eArgError, "invalid SQL length or embedded NUL");
   VALUE text = rb_str_new(sql->ptr, (long)sql->len);
   for (int i = 0; i < G_STMT_COUNT; ++i) {
     sqlite3StmtRuby *s = &state->stmts[i];
-    if (s->st)
+    // A suspended authorizer owns its slot even before sqlite3_prepare_v2
+    // has populated st. Never reuse it for a nested query.
+    if (s->st || (s->db && (state->callback_active & (1u << (s->db - state->dbs)))))
       continue;
     memset(s, 0, sizeof(*s));
+    s->db = ctx;
     VALUE id = g_num(state->stmt_ids[i] = ++state->serial);
     VALUE rest = prepare(id, db, text);
-    REQUIRE_OPEN_STMT(s);
+    if (!s->st) {
+      state->stmt_ids[i] = 0;
+      memset(s, 0, sizeof(*s));
+      id = Qnil;
+    }
     return rb_ary_new_from_args(2, id, rest);
   }
   rb_raise(SQL_ERROR, "too many open statements");
@@ -321,10 +405,13 @@ static VALUE g_sql_bind(VALUE mod, VALUE stmt, VALUE key, VALUE value) {
 }
 static VALUE g_sql_close_stmt(VALUE mod, VALUE stmt) {
   sqlite3StmtRuby *s = g_sql_stmt(stmt);
+  sqlite3Ruby *db = s->db;
   sqlite3_rb_close(stmt);
   g_sql *state = g_sql_state();
   state->stmt_ids[s - state->stmts] = 0;
   memset(s, 0, sizeof(*s));
+  if (!state->db_ids[db - state->dbs] && !sqlite3_next_stmt(db->db, NULL))
+    g_sql_close(state, db);
   return Qnil;
 }
 #define G_SQL_UNARY(fn)                                                        \
@@ -335,6 +422,21 @@ static VALUE g_sql_memused(VALUE mod, VALUE stmt) {
 static VALUE g_sql_stats_as_hash(VALUE mod, VALUE stmt) {
   return (VALUE)call_stats_as_hash((uintptr_t)stmt);
 }
+extern uintptr_t gr_sql_get_expanded_sql(uintptr_t);
+#if SQLITE_VERSION_NUMBER >= 3014000
+char *gr_sql_expanded(sqlite3_stmt *stmt) {
+  char *text = sqlite3_expanded_sql(stmt);
+  if (!text || gruby_sdk_state.count >= 4096 ||
+      strlen(text) + gruby_sdk_state.offset + 1 >= sizeof(gruby_sdk_state.strings)) {
+    sqlite3_free(text);
+    rb_raise(SQL_ERROR, "expanded SQL exceeds SDK limits");
+  }
+  return text;
+}
+static VALUE g_sql_expanded_sql(VALUE mod, VALUE stmt) {
+  return (VALUE)gr_sql_get_expanded_sql((uintptr_t)stmt);
+}
+#endif
 static VALUE g_sql_get_sql(VALUE mod, VALUE stmt) {
   return (VALUE)call_get_sql((uintptr_t)stmt);
 }
@@ -343,6 +445,206 @@ static VALUE g_sql_named_params(VALUE mod, VALUE stmt) {
 }
 static VALUE g_sql_database_name(VALUE mod, VALUE stmt, VALUE index) {
   return (VALUE)call_database_name((uintptr_t)stmt, (uintptr_t)index);
+}
+extern void gr_sql_trace(sqlite3Ruby *, uintptr_t);
+static _Thread_local VALUE g_trace_handler, g_authorizer, g_dispatcher;
+extern int gr_sql_create_aggregate(sqlite3 *, const char *, int, uintptr_t);
+extern int gr_sql_create_function(sqlite3 *, const char *, int, int, uintptr_t);
+extern uintptr_t gr_sql_batch(uintptr_t, uintptr_t, uintptr_t);
+void gr_sql_hash_set(uintptr_t hash, uintptr_t key, uintptr_t value) {
+  rb_hash_aset((VALUE)hash, (VALUE)key, (VALUE)value);
+}
+static VALUE g_sql_register_function(VALUE mod, VALUE db, VALUE name, VALUE arity, VALUE flags) {
+  g_sql *state = g_sql_state();
+  sqlite3Ruby *dest = g_sql_db(db);
+  int *count = &state->handlers[dest - state->dbs];
+  long long argc = NUM2LL(arity), f = NIL_P(flags) ? SQLITE_UTF8 : NUM2LL(flags);
+  Check_Type(name, T_STRING);
+  if (!name->len || name->len > 255 || argc < -1 || argc > 127 ||
+      f < 0 || (f & ~SQLITE_DETERMINISTIC) < 1 || (f & ~SQLITE_DETERMINISTIC) > 5)
+    rb_raise(rb_eArgError, "invalid function registration");
+  if (*count >= 4096)
+    rb_raise(SQL_ERROR, "too many registered handlers");
+  // sqlite3_user_data holds only a nonzero registry index, never a
+  // guest object or a pointer into a transient SDK frame.
+  int slot = *count + 1;
+  const char *key = StringValueCStr(name);
+  int status = NIL_P(flags)
+      ? gr_sql_create_aggregate(dest->db, key, (int)argc, slot)
+      : gr_sql_create_function(dest->db, key, (int)argc, (int)f, slot);
+  g_sql_check(dest->db, status);
+  *count = slot;
+  return INT2NUM(slot);
+}
+extern int rb_comparator_func(void *, int, const void *, int, const void *);
+static VALUE g_sql_register_collation(VALUE mod, VALUE db, VALUE name, VALUE enabled) {
+  g_sql *state = g_sql_state();
+  sqlite3Ruby *dest = g_sql_db(db);
+  int *count = &state->handlers[dest - state->dbs];
+  Check_Type(name, T_STRING);
+  if (!name->len || name->len > 255)
+    rb_raise(rb_eArgError, "invalid collation name");
+  if (*count >= 4096 && RTEST(enabled))
+    rb_raise(SQL_ERROR, "too many registered handlers");
+  int slot = RTEST(enabled) ? *count + 1 : 0;
+  g_sql_check(dest->db, sqlite3_create_collation(dest->db, StringValueCStr(name),
+              SQLITE_UTF8, (void *)(uintptr_t)slot, slot ? rb_comparator_func : NULL));
+  if (slot)
+    *count = slot;
+  return INT2NUM(slot);
+}
+uintptr_t gr_sql_agg_new(uintptr_t slot) {
+  if (!g_dispatcher)
+    g_fail();
+  VALUE id = rb_funcall(g_dispatcher, "__sql_new", 1, g_num(slot));
+  return (uintptr_t)NUM2LL(id);
+}
+uintptr_t gr_sql_agg_step(uintptr_t id, uintptr_t args) {
+  if (!g_dispatcher)
+    g_fail();
+  rb_funcall(g_dispatcher, "__sql_step", 2, g_num(id), (VALUE)args);
+  return 0;
+}
+uintptr_t gr_sql_agg_final(uintptr_t id) {
+  if (!g_dispatcher)
+    g_fail();
+  return (uintptr_t)rb_funcall(g_dispatcher, "__sql_final", 1, g_num(id));
+}
+uintptr_t gr_sql_apply(uintptr_t slot, uintptr_t params) {
+  if (!g_dispatcher)
+    g_fail();
+  return (uintptr_t)rb_funcall(g_dispatcher, rb_intern("__sql_function"), 2,
+                               g_num(slot), (VALUE)params);
+}
+static _Thread_local int g_callback_failed;
+
+uintptr_t gr_sql_invoke(uintptr_t receiver, const char *method, int n,
+                        const uintptr_t *args) {
+  if (g_dispatcher && n == 2 && !strcmp(method, "compare"))
+    return (uintptr_t)rb_funcall(g_dispatcher, rb_intern("__sql_compare"), 3,
+                                 g_num(receiver), (VALUE)args[0], (VALUE)args[1]);
+  if (!receiver || strcmp(method, "call") || (n != 1 && n != 5))
+    g_fail();
+  VALUE values[5];
+  for (int i = 0; i < n; ++i)
+    values[i] = (VALUE)args[i];
+  return (uintptr_t)rb_funcallv((VALUE)receiver, n == 1 ? "__sql_trace" : "__sql_authorize", n, values);
+}
+
+// A guest raise, throw, cancellation or wire overflow must never longjmp
+// across sqlite3_step. Return through SQLite, then unwind the SDK frame.
+uintptr_t gr_sql_protect(uintptr_t (*body)(uintptr_t), uintptr_t data, int *failed) {
+  jmp_buf guard;
+  jmp_buf *previous = gruby_sdk_state.guard;
+  *failed = g_callback_failed;
+  if (*failed)
+    return 0;
+  gruby_sdk_state.guard = &guard;
+  if (setjmp(guard)) {
+    gruby_sdk_state.guard = previous;
+    *failed = g_callback_failed = 1;
+    return 0;
+  }
+  uintptr_t result = body(data);
+  gruby_sdk_state.guard = previous;
+  return result;
+}
+
+// xStep and xFinal consume their arguments synchronously. Reuse the
+// temporary arrays and strings once the guest has copied them. A new
+// wire reference must survive in case a later response refers to it.
+uintptr_t gr_sql_protect_aggregate(uintptr_t (*body)(uintptr_t), uintptr_t data,
+                                  int *failed) {
+  gruby_state *frame = &gruby_sdk_state;
+  size_t count = frame->count, offset = frame->offset;
+  int used = frame->used, refs = frame->nrefs;
+  uintptr_t result = gr_sql_protect(body, data, failed);
+  if (frame->nrefs == refs) {
+    frame->count = count;
+    frame->offset = offset;
+    frame->used = used;
+  }
+  return result;
+}
+
+// Only resumable calls set the thread-local handlers. The arguments
+// stay rooted in the guest and are detached before the worker returns.
+static sqlite3Ruby *g_sql_enter(g_sql *state, sqlite3 *conn) {
+  for (int i = 0; i < G_DB_COUNT; i++) {
+    sqlite3Ruby *db = &state->dbs[i];
+    if (db->db != conn)
+      continue;
+    state->callback_active |= 1u << i;
+    state->owner[i] = &gruby_sdk_state;
+    g_callback_failed = 0;
+    db->authorizer = g_authorizer;
+    if (g_trace_handler)
+      gr_sql_trace(db, (uintptr_t)g_trace_handler);
+    return db;
+  }
+  g_fail();
+}
+static void g_sql_leave(g_sql *state, sqlite3Ruby *db) {
+  if (g_trace_handler)
+    gr_sql_trace(db, 0);
+  db->authorizer = Qnil;
+  state->callback_active &= ~(1u << (db - state->dbs));
+  state->owner[db - state->dbs] = NULL;
+  if (g_callback_failed)
+    g_fail();
+}
+int gr_sql_prepare_v2(sqlite3 *conn, const char *sql, int n,
+                      sqlite3_stmt **stmt, const char **tail) {
+  if (!g_authorizer)
+    return sqlite3_prepare_v2(conn, sql, n, stmt, tail);
+  g_sql *state = g_sql_state();
+  sqlite3Ruby *db = g_sql_enter(state, conn);
+  int status = sqlite3_prepare_v2(conn, sql, n, stmt, tail);
+  g_sql_leave(state, db);
+  return status;
+}
+int gr_sql_step(sqlite3_stmt *stmt) {
+  if (!g_dispatcher)
+    return sqlite3_step(stmt);
+  g_sql *state = g_sql_state();
+  sqlite3Ruby *db = g_sql_enter(state, sqlite3_db_handle(stmt));
+  int status = sqlite3_step(stmt);
+  g_sql_leave(state, db);
+  return status;
+}
+static void g_sql_callbacks(VALUE dispatcher, VALUE flags) {
+  int mask = NUM2INT(flags);
+  g_dispatcher = dispatcher;
+  g_trace_handler = (mask & 1) ? dispatcher : Qnil;
+  g_authorizer = (mask & 2) ? dispatcher : Qnil;
+}
+int gr_sql_exec(sqlite3 *conn, const char *sql,
+                int (*callback)(void *, int, char **, char **),
+                void *ctx, char **message) {
+  g_sql *state = g_sql_state();
+  sqlite3Ruby *db = g_sql_enter(state, conn);
+  int status = sqlite3_exec(conn, sql, callback, ctx, message);
+  if (g_callback_failed && message) {
+    sqlite3_free(*message);
+    *message = NULL;
+  }
+  g_sql_leave(state, db);
+  return status;
+}
+static VALUE g_sql_callback_batch(VALUE mod, VALUE db, VALUE sql, VALUE owner, VALUE flags) {
+  Check_Type(sql, T_STRING);
+  StringValueCStr(sql);
+  g_sql_callbacks(owner, flags);
+  VALUE hashes = (NUM2INT(flags) & 4) ? Qtrue : Qfalse;
+  return (VALUE)gr_sql_batch((uintptr_t)db, (uintptr_t)sql, (uintptr_t)hashes);
+}
+static VALUE g_sql_callback_step(VALUE mod, VALUE stmt, VALUE owner, VALUE flags) {
+  g_sql_callbacks(owner, flags);
+  return step(stmt);
+}
+static VALUE g_sql_authorized_prepare(VALUE mod, VALUE db, VALUE sql, VALUE auth) {
+  g_authorizer = auth;
+  return g_sql_prepare(mod, db, sql);
 }
 G_SQL_UNARY(step)
 G_SQL_UNARY(done_p)
@@ -380,17 +682,43 @@ static VALUE g_sql_serialize(VALUE self, VALUE db, VALUE schema) {
   rb_raise(SQL_ERROR, "SQLite serialization not supported");
 #endif
 }
-static VALUE g_sql_deserialize(VALUE self, VALUE db, VALUE data, VALUE schema) {
-  sqlite3Ruby *ctx = g_sql_db(db);
+static VALUE g_sql_deserialize_body(VALUE db, VALUE data, VALUE schema, sqlite3Ruby *ctx) {
   if (!call_deserialize || sqlite3_libversion_number() < 3054000)
     rb_raise(SQL_ERROR, "SQLite deserialization requires SQLite 3.54 or later");
   if (!NIL_P(schema) && sqlite3_stricmp(StringValueCStr(schema), "main"))
     rb_raise(SQL_ERROR, "only main can be deserialized");
   Check_Type(data, T_STRING);
+  if (ctx->backups)
+    rb_raise(rb_define_class("SQLite3::BusyException", rb_cObject),
+             "cannot deserialize with an unfinished backup");
   if (sqlite3_next_stmt(ctx->db, NULL) || !sqlite3_get_autocommit(ctx->db))
     rb_raise(SQL_ERROR, "database is busy");
   uintptr_t args[] = {(uintptr_t)data, (uintptr_t)schema};
   return (VALUE)call_deserialize(2, args, (uintptr_t)db);
+}
+static VALUE g_sql_deserialize(VALUE self, VALUE db, VALUE data, VALUE schema) {
+  return g_sql_deserialize_body(db, data, schema, g_sql_db(db));
+}
+// Keep the internal ATTACH exception scoped to the upstream C call.
+// The guest tracer can inspect the SQL but cannot reenter the destination.
+static VALUE g_sql_traced_deserialize(VALUE self, VALUE db, VALUE data, VALUE schema,
+                                      VALUE tracer) {
+  g_sql *state = g_sql_state();
+  sqlite3Ruby *dest = g_sql_db(db);
+  g_trace_handler = tracer;
+  g_sql_enter(state, dest->db);
+  jmp_buf guard;
+  jmp_buf *previous = gruby_sdk_state.guard;
+  gruby_sdk_state.guard = &guard;
+  if (setjmp(guard)) {
+    gruby_sdk_state.guard = previous;
+    g_sql_leave(state, dest);
+    g_fail();
+  }
+  VALUE value = g_sql_deserialize_body(db, data, schema, dest);
+  gruby_sdk_state.guard = previous;
+  g_sql_leave(state, dest);
+  return value;
 }
 static VALUE g_sql_set_statement_timeout(VALUE self, VALUE db, VALUE value) {
   if (!RB_INTEGER_TYPE_P(value) || value->type == 'U' || NUM2LL(value) < 0 ||
@@ -413,6 +741,64 @@ static VALUE g_sql_column_name(VALUE mod, VALUE v, VALUE idx) {
 static VALUE g_sql_column_decltype(VALUE mod, VALUE v, VALUE idx) {
   return column_decltype(v, idx);
 }
+static sqlite3BackupRuby *g_sql_backup(VALUE v) {
+  g_sql *state = g_sql_state();
+  g_sql_check_idle(state, NULL);
+  int64_t id = NUM2LL(v);
+  for (int i = 0; id > 0 && i < G_BACKUP_COUNT; ++i)
+    if (state->backup_ids[i] == id && state->backups[i].p)
+      return &state->backups[i];
+  return NULL;
+}
+static sqlite3BackupRuby *g_require_backup(VALUE v) {
+  sqlite3BackupRuby *b = g_sql_backup(v);
+  if (!b)
+    rb_raise(rb_define_class("SQLite3::Exception", rb_cObject),
+             "cannot use a closed backup");
+  return b;
+}
+static VALUE g_sql_backup_init(VALUE mod, VALUE dst, VALUE dest_name, VALUE src,
+                               VALUE src_name) {
+  g_sql *state = g_sql_state();
+  g_sql_check_idle(state, NULL);
+  StringValueCStr(dest_name);
+  StringValueCStr(src_name);
+  g_sql_db(src);
+  sqlite3Ruby *d = g_sql_db(dst);
+  if (d->deserializing)
+    rb_raise(rb_define_class("SQLite3::BusyException", rb_cObject),
+             "cannot backup to a connection during deserialize");
+  for (int i = 0; i < G_BACKUP_COUNT; ++i) {
+    sqlite3BackupRuby *b = &state->backups[i];
+    if (b->p)
+      continue;
+    VALUE id = g_num(++state->serial);
+    gr_backup_init(b, (uintptr_t)dst, (uintptr_t)dest_name, (uintptr_t)src,
+                   (uintptr_t)src_name);
+    state->backup_ids[i] = state->serial;
+    return id;
+  }
+  rb_raise(SQL_ERROR, "too many open backups");
+}
+static VALUE g_sql_backup_step(VALUE mod, VALUE v, VALUE pages) {
+  long long n = NUM2LL(pages);
+  if (n < INT_MIN || n > INT_MAX)
+    rb_raise(rb_define_class("RangeError", rb_cObject), "page count out of range");
+  return (VALUE)gr_backup_step(g_require_backup(v), (uintptr_t)pages);
+}
+static VALUE g_sql_backup_remaining(VALUE mod, VALUE v) {
+  return (VALUE)gr_backup_remaining(g_require_backup(v));
+}
+static VALUE g_sql_backup_pagecount(VALUE mod, VALUE v) {
+  return (VALUE)gr_backup_pagecount(g_require_backup(v));
+}
+static VALUE g_sql_backup_finish(VALUE mod, VALUE v) {
+  sqlite3BackupRuby *b = g_sql_backup(v);
+  if (!b)
+    return Qfalse;
+  gr_backup_finish(b);
+  return Qtrue;
+}
 extern void Init_sqlite3_native(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_sqlite
@@ -421,8 +807,15 @@ void Init_gruby_sqlite(void) {
   VALUE mod =
       rb_define_module_under(rb_define_module("SQLite3"), "NativeMemory");
 #define G_SQL_METHOD(fn, n) rb_define_singleton_method(mod, #fn, g_sql_##fn, n)
+  G_SQL_METHOD(backup_init, 4);
+  G_SQL_METHOD(backup_step, 2);
+  G_SQL_METHOD(backup_remaining, 1);
+  G_SQL_METHOD(backup_pagecount, 1);
+  G_SQL_METHOD(backup_finish, 1);
   G_SQL_METHOD(open, 0);
   G_SQL_METHOD(disconnect, 1);
+  G_SQL_METHOD(interrupt, 1);
+  G_SQL_METHOD(error_offset, 1);
   G_SQL_METHOD(prepare, 2);
   G_SQL_METHOD(bind, 3);
   G_SQL_METHOD(close_stmt, 1);
@@ -430,6 +823,9 @@ void Init_gruby_sqlite(void) {
     G_SQL_METHOD(memused, 1);
   if (call_stats_as_hash)
     G_SQL_METHOD(stats_as_hash, 1);
+#if SQLITE_VERSION_NUMBER >= 3014000
+  G_SQL_METHOD(expanded_sql, 1);
+#endif
   if (call_get_sql)
     G_SQL_METHOD(get_sql, 1);
   if (call_named_params)
@@ -437,6 +833,11 @@ void Init_gruby_sqlite(void) {
   if (call_database_name)
     G_SQL_METHOD(database_name, 2);
   G_SQL_METHOD(step, 1);
+  G_SQL_METHOD(register_function, 4);
+  G_SQL_METHOD(register_collation, 3);
+  gruby_define_callback_method(mod, "callback_batch", g_sql_callback_batch, 4);
+  gruby_define_callback_method(mod, "callback_step", g_sql_callback_step, 3);
+  gruby_define_callback_method(mod, "authorized_prepare", g_sql_authorized_prepare, 3);
   G_SQL_METHOD(done_p, 1);
   G_SQL_METHOD(reset_bang, 1);
   G_SQL_METHOD(clear_bindings_bang, 1);
@@ -453,6 +854,7 @@ void Init_gruby_sqlite(void) {
   G_SQL_METHOD(can_deserialize, 0);
   G_SQL_METHOD(serialize, 2);
   G_SQL_METHOD(deserialize, 3);
+  gruby_define_callback_method(mod, "traced_deserialize", g_sql_traced_deserialize, 4);
   G_SQL_METHOD(set_statement_timeout, 2);
   G_SQL_METHOD(set_extended_result_codes, 2);
   G_SQL_METHOD(set_busy_timeout, 2);

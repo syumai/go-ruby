@@ -40,5 +40,5 @@ for mode in link load; do
   awk -v mode="$mode" '$1 == "ok" && $2 == "wasm32-wasi" && $3 == mode {print $4, $5}' "$tmp/results" | LC_ALL=C sort > "$tmp/actual"
   diff -u "$tmp/expected" "$tmp/actual"
   grep -Fxq 'PASS ActiveSupport verifier and encryptor' "$tmp/results"
-  grep -Fxq "PASS ActiveRecord SQLite3::MemoryDatabase" "$tmp/results"
+  grep -Fxq "PASS ActiveRecord SQLite3::Database" "$tmp/results"
 done

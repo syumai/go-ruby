@@ -7,18 +7,37 @@ module SQLite3
     @owners = ObjectSpace::WeakMap.new
     @databases = {}
     @statements = {}
+    @backups = {}
     class << self
       def open(owner)
-        collect if @databases.size >= 16
+        collect if @databases.size + @statements.size >= 16
         id = NativeMemory.open
         @databases[id] = true
         @owners[id] = owner
         id
       end
 
-      def prepare(owner, db, sql)
+      def backup(owner, dst, dst_name, src, src_name)
+        collect if @backups.size >= 16
+        id = NativeMemory.backup_init(dst, dst_name, src, src_name)
+        @backups[id] = dst
+        @owners[id] = owner
+        id
+      end
+
+      def finish(id)
+        @backups.delete(id)
+        NativeMemory.backup_finish(id)
+      end
+
+      def prepare(owner, db, sql, authorizer)
         collect if @statements.size >= 64
-        id, rest = NativeMemory.prepare(db, sql)
+        id, rest = if authorizer
+          NativeMemory.authorized_prepare(db, sql, authorizer)
+        else
+          NativeMemory.prepare(db, sql)
+        end
+        return [nil, rest] unless id
         @statements[id] = db
         @owners[id] = owner
         [id, rest]
@@ -32,12 +51,13 @@ module SQLite3
       def disconnect(id)
         NativeMemory.disconnect(id)
         @databases.delete(id)
-        @statements.delete_if { |_, db| id == db }
+        @backups.delete_if { |_, db| id == db }
       end
 
       private
       def collect
         GC.start
+        @backups.keys.each { |id| finish(id) unless @owners[id] }
         @statements.keys.each { |id| close_statement(id) unless @owners[id] }
         @databases.keys.each { |id| disconnect(id) unless @owners[id] }
       end
@@ -45,9 +65,10 @@ module SQLite3
   end
   private_constant :MemoryHandles
 
-  class MemoryDatabase < Database
+  module MemoryDatabase
     attr_reader :native_id
     def open_v2(*)
+      raise SQLite3::Exception, "database is already open" if @native_id
       @native_id = MemoryHandles.open(self)
     end
     def close
@@ -56,6 +77,118 @@ module SQLite3
       self
     end
     def closed? = @native_id.nil?
+    def trace(handler = nil, &block)
+      raise SQLite3::Exception, "cannot use a closed database" if closed?
+      @trace_handler = handler || block
+      self
+    end
+    def authorized? = !!@authorizer
+    def interrupt
+      raise SQLite3::Exception, "cannot use a closed database" if closed?
+      NativeMemory.interrupt(@native_id)
+      self
+    end
+    def authorizer=(handler)
+      raise SQLite3::Exception, "cannot use a closed database" if closed?
+      @authorizer = handler
+    end
+    def define_function(name, &block)
+      define_function_with_flags(name, Constants::TextRep::UTF8, &block)
+    end
+    def define_function_with_flags(name, flags, &block)
+      raise ArgumentError, "no block given" unless block
+      raise SQLite3::Exception, "cannot use a closed database" if closed?
+      id = NativeMemory.register_function(@native_id, name, block.arity, flags)
+      (@handlers ||= {})[id] = block
+      self
+    end
+    def define_aggregator2(factory, name)
+      raise SQLite3::Exception, "cannot use a closed database" if closed?
+      arity = factory.respond_to?(:arity) ? factory.arity : -1
+      slot = NativeMemory.register_function(@native_id, name, arity, nil)
+      (@handlers ||= {})[slot] = factory
+      self
+    end
+    private :define_aggregator2
+
+    # A single native evaluation may run many independent aggregate
+    # instances. Keep Ruby references in this frame, including on throw.
+    class Evaluation
+      def initialize(db, handlers)
+        @db, @handlers = db, handlers
+        @instances = {}
+        @next = 0
+      end
+      def clear = @instances.clear
+      def __sql_new(slot)
+        id = (@next += 1)
+        @instances[id] = @handlers.fetch(slot).new
+        id
+      end
+      def __sql_step(id, args)
+        @instances.fetch(id).step(*args.each(&:freeze))
+        nil
+      end
+      def __sql_final(id)
+        result = @instances.delete(id).finalize
+        @db.send(:__sql_result, result)
+      end
+      def __sql_compare(...) = @db.send(:__sql_compare, ...)
+      def __sql_function(...) = @db.send(:__sql_function, ...)
+      def __sql_authorize(...) = @db.send(:__sql_authorize, ...)
+      def __sql_trace(...) = @db.send(:__sql_trace, ...)
+    end
+    def evaluation = Evaluation.new(self, @handlers)
+    def collation(name, comparator)
+      raise SQLite3::Exception, "cannot use a closed database" if closed?
+      raise FrozenError, "frozen database" if frozen?
+      key = String.new(name).downcase(:ascii)
+      @collation_slots ||= {}
+      @handlers ||= {}
+      id = NativeMemory.register_collation(@native_id, name, !comparator.nil?)
+      @handlers.delete(@collation_slots.delete(key))
+      if comparator
+        @collation_slots[key] = id
+        @handlers[id] = comparator
+      end
+      @collations[name] = comparator
+      self
+    end
+    def __sql_compare(slot, left, right)
+      args = [left, right].map do |str|
+        str.force_encoding(Encoding::UTF_8)
+        Encoding.default_internal ? str.encode(Encoding.default_internal) : str
+      end
+      @handlers.fetch(slot).compare(*args)
+    end
+    private :__sql_compare
+    def callback_mask
+      (@trace_handler ? 1 : 0) | (@authorizer ? 2 : 0) | (@handlers ? 8 : 0)
+    end
+    def __sql_trace(sql)
+      @trace_handler.call(sql)
+      nil
+    end
+    def __sql_authorize(*args) = @authorizer.call(*args)
+    def __sql_function(slot, args)
+      result = @handlers.fetch(slot).call(*args.each(&:freeze))
+      __sql_result(result)
+    end
+    def __sql_result(result)
+      case result
+      when SQLite3::Blob then result.b
+      when nil, Float, String then result
+      when Integer then result.bit_length > 63 ? result.to_f : result
+      else raise RuntimeError, "can't return #{result.class}"
+      end
+    end
+    def exec_batch(sql, hashes)
+      frame = evaluation
+      NativeMemory.callback_batch(@native_id, sql, frame, callback_mask | (hashes ? 4 : 0))
+    ensure
+      frame&.clear
+    end
+    private :__sql_result, :__sql_trace, :__sql_authorize, :__sql_function, :exec_batch
     def transaction_active? = NativeMemory.transaction_active_p(@native_id)
     def changes = NativeMemory.changes(@native_id)
     def total_changes = NativeMemory.total_changes(@native_id)
@@ -66,7 +199,12 @@ module SQLite3
       NativeMemory.serialize(@native_id, schema)
     end
     def deserialize(data, schema = nil)
-      NativeMemory.deserialize(@native_id, String.try_convert(data), schema)
+      bytes = String.try_convert(data)
+      if @trace_handler
+        NativeMemory.traced_deserialize(@native_id, bytes, schema, self)
+      else
+        NativeMemory.deserialize(@native_id, bytes, schema)
+      end
       self
     end
     def statement_timeout=(value)
@@ -82,13 +220,63 @@ module SQLite3
       self
     end
     def filename(*) = ""
-    private :open_v2
+    def open16(*)
+      raise SQLite3::Exception, "database is already open" if @native_id
+      raise SQLite3::Exception, "UTF-16 filenames require a Wasm connection"
+    end
+    private :open_v2, :open16
   end
 
-  class MemoryStatement < Statement
+  class MemoryBackup < Backup
+    def initialize(dst, dst_name, src, src_name)
+      dst_name = String.try_convert(dst_name) or raise TypeError, "invalid database name"
+      src_name = String.try_convert(src_name) or raise TypeError, "invalid database name"
+      raise SQLite3::Exception, "backup is already initialized" if @handle
+      raise ArgumentError, "cannot backup from a closed database" if src.closed?
+      raise ArgumentError, "cannot backup to a closed database" if dst.closed?
+      @handle = MemoryHandles.backup(self, dst.native_id, dst_name, src.native_id, src_name)
+      @dst, @src = dst, src
+    end
+
+    def step(pages)
+      count = Integer.try_convert(pages) or raise TypeError, "expected a page count"
+      NativeMemory.backup_step(handle, count)
+    end
+    def remaining = NativeMemory.backup_remaining(handle)
+    def pagecount = NativeMemory.backup_pagecount(handle)
+    def finish
+      raise SQLite3::Exception, "cannot use a closed backup" unless MemoryHandles.finish(handle)
+      @handle = @dst = @src = nil
+    end
+
+    private
+    def handle
+      @handle or raise SQLite3::Exception, "cannot use a closed backup"
+    end
+  end
+
+  class << Backup
+    def new(dst, dst_name, src, src_name)
+      if self == Backup && (MemoryDatabase === dst || MemoryDatabase === src)
+        unless MemoryDatabase === dst && MemoryDatabase === src
+          raise SQLite3::Exception, "backup cannot cross native and Wasm connections"
+        end
+        return MemoryBackup.new(dst, dst_name, src, src_name)
+      end
+      super
+    end
+  end
+
+  module MemoryStatement
     def prepare(db, sql)
-      @native_id, rest = MemoryHandles.prepare(self, db.native_id, sql)
+      text = sql.dup.freeze
+      @native_id, rest = MemoryHandles.prepare(self, db.native_id, text, db.authorized? && db)
       rest
+    rescue SQLite3::SQLException => error
+      error.instance_variable_set(:@code, db.errcode)
+      error.instance_variable_set(:@sql, text)
+      error.instance_variable_set(:@sql_offset, NativeMemory.error_offset(db.native_id))
+      raise
     end
     private :prepare
     def close
@@ -96,10 +284,22 @@ module SQLite3
       @native_id = nil
       self
     end
-    def closed? = !@native_id || @connection.closed?
+    def closed? = !@native_id
     def step
-      row = NativeMemory.step(handle)
-      row&.each { |item| item.freeze }&.freeze
+      mask = @connection.callback_mask
+      frame = @connection.evaluation unless mask.zero?
+      row = frame ? NativeMemory.callback_step(handle, frame, mask) : NativeMemory.step(handle)
+      row&.map! do |item|
+        if String === item && item.encoding == Encoding::UTF_8 && Encoding.default_internal
+          item = item.encode(Encoding.default_internal)
+        end
+        item.freeze
+      end&.freeze
+    rescue SQLite3::Exception => error
+      error.instance_variable_set(:@code, @connection.errcode) unless @connection.closed? || error.code
+      raise
+    ensure
+      frame&.clear
     end
     def done? = NativeMemory.done_p(handle)
     def reset!
@@ -116,10 +316,12 @@ module SQLite3
         value = value.b if SQLite3::Blob === value
         value = value.encode("UTF-8") unless value.encoding == Encoding::BINARY
       end
+      value = value.to_f if Integer === value && value.bit_length > 63
       NativeMemory.bind(handle, key, value)
       self
     end
     def sql = NativeMemory.get_sql(handle).freeze
+    def expanded_sql = NativeMemory.expanded_sql(handle).freeze
     def named_params = NativeMemory.named_params(handle).each(&:freeze).freeze
     def memused = NativeMemory.memused(handle)
     def database_name(i) = NativeMemory.database_name(handle, i)
@@ -130,7 +332,10 @@ module SQLite3
     end
     private :stats_as_hash, :stat_for
     def column_count = NativeMemory.column_count(handle)
-    def column_name(i) = -NativeMemory.column_name(handle, i)
+    def column_name(i)
+      name = NativeMemory.column_name(handle, i)
+      -name if name
+    end
     def column_decltype(i) = NativeMemory.column_decltype(handle, i)
     def column_decltype_downcased(i)
       type = column_decltype(i)
@@ -152,14 +357,20 @@ module SQLite3
       if self == Database && file == ":memory:" && !vfs && options.is_a?(Hash) &&
           !options[:strict] && Array(options[:extensions]).empty? &&
           (options.keys - %i[adapter database pool reaping_frequency strict extensions pragmas results_as_hash default_transaction_mode]).empty?
-        return MemoryDatabase.new(file, options, vfs, &block)
+        instance = allocate.extend(MemoryDatabase)
+        instance.send(:initialize, file, options, vfs, &block)
+        return instance
       end
       super
     end
   end
   class << Statement
     def new(db, sql)
-      return MemoryStatement.new(db, sql) if self == Statement && MemoryDatabase === db
+      if self == Statement && MemoryDatabase === db
+        instance = allocate.extend(MemoryStatement)
+        instance.send(:initialize, db, sql)
+        return instance
+      end
       super
     end
   end

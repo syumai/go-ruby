@@ -91,6 +91,10 @@ static inline int gr_sql_type(VALUE v) {
     return T_FLOAT;
   case 'n':
     return T_NIL;
+  case 't':
+    return T_TRUE;
+  case 'f':
+    return T_FALSE;
   default:
     gr_sql_fail();
   }
@@ -143,7 +147,7 @@ static inline int gr_sql_type(VALUE v) {
 #define CHECK_MSG(db, status, msg)                                             \
   do {                                                                         \
     sqlite3_free(msg);                                                         \
-    gr_sql_fail();                                                             \
+    gr_sql_check(db, status);                                                  \
   } while (0)
 #define CHECK_PREPARE(db, status, sql) gr_sql_check(db, status)
 #ifdef GR_SQL_STMT
@@ -152,6 +156,56 @@ static inline int gr_sql_type(VALUE v) {
 #define bignum_to_int64(v, n) 0
 #endif
 #ifdef GR_SQL_DB
+// Keep the upstream trace and authorization callbacks, but dispatch
+// through the live guest frame instead of retaining an MRI VALUE.
+VALUE gr_sql_protect(VALUE (*)(VALUE), VALUE, int *);
+VALUE gr_sql_invoke(VALUE, const char *, int, const VALUE *);
+#define rb_sqlite3_protect_callback gr_sql_protect
+#undef rb_funcall
+#define rb_funcall(obj, name, n, ...) gr_sql_invoke(obj, (const char *)(name), n, (VALUE[]){__VA_ARGS__})
+#undef rb_str_new2
+#define rb_str_new2(s) gr_sql_text(s, strlen(s))
+#undef INT2FIX
+#undef FIX2INT
+#define INT2FIX gr_sql_num
+#define FIX2INT NUM2INT
+static int rb_sqlite3_auth(void *, int, const char *, const char *, const char *, const char *);
+int gr_sql_authorize(void *ctx, int op, const char *a, const char *b,
+                     const char *db, const char *origin) {
+  return rb_sqlite3_auth(ctx, op, a, b, db, origin);
+}
+static void tracefunc(void *, const char *);
+void gr_sql_trace(sqlite3Ruby *db, VALUE handler) {
+  db->trace_handler = handler;
+  sqlite3_trace(db->db, handler ? tracefunc : NULL, db);
+}
+VALUE gr_sql_hash(void);
+void gr_sql_hash_set(VALUE, VALUE, VALUE);
+void gr_sql_push(VALUE, VALUE);
+VALUE gr_sql_apply(VALUE, VALUE);
+#undef rb_ary_new2
+#define rb_ary_new2(n) gr_sql_array(0, NULL)
+#define rb_ary_push gr_sql_push
+#define rb_hash_new gr_sql_hash
+#define rb_hash_aset gr_sql_hash_set
+#define rb_apply(receiver, id, params) gr_sql_apply(receiver, params)
+#define rb_sqlite3_push_callback_frame(x) ((void)(x))
+#define rb_sqlite3_pop_callback_frame(x) 0
+// The guest applies its own default_internal encoding at dispatch.
+#undef rb_enc_associate_index
+#define rb_enc_associate_index(value, index) ((void)(value))
+static void rb_sqlite3_func(sqlite3_context *, int, sqlite3_value **);
+int gr_sql_create_function(sqlite3 *db, const char *name, int arity, int flags, uintptr_t slot) {
+  return sqlite3_create_function(db, name, arity, flags, (void *)slot,
+                                 rb_sqlite3_func, NULL, NULL);
+}
+static VALUE exec_batch(VALUE, VALUE, VALUE);
+VALUE gr_sql_batch(VALUE db, VALUE sql, VALUE hashes) {
+  return exec_batch(db, sql, hashes);
+}
+int gr_sql_exec(sqlite3 *, const char *, int (*)(void *, int, char **, char **),
+                void *, char **);
+#define sqlite3_exec gr_sql_exec
 // database.c uses "01" and "11". Both adapters always pass the optional
 // schema slot, using nil for main. No Ruby varargs cross the ABI.
 #undef rb_scan_args
@@ -187,4 +241,44 @@ void gr_sql_push(VALUE, VALUE);
 #define SYMBOL_P(v) 0
 #define rb_hash_new gr_sql_hash
 #define rb_hash_aset(h, k, v) gr_sql_aset(h, (const char *)(k), v)
+#endif
+
+#ifdef GR_SQL_BACKUP
+// Only this translation unit receives a native backup slot as self.
+// The VM keeps the two Database objects rooted, never SDK frame addresses.
+#undef TypedData_Get_Struct
+#define TypedData_Get_Struct(v, type, d, p) ((p) = (type *)(v))
+#undef RB_OBJ_WRITE
+#define RB_OBJ_WRITE(self, slot, value) (*(slot) = Qnil)
+#define rb_sqlite3_push_callback_frame(x) ((void)(x))
+#define rb_sqlite3_pop_callback_frame(x) 0
+static VALUE initialize(VALUE, VALUE, VALUE, VALUE, VALUE);
+static VALUE step(VALUE, VALUE);
+static VALUE remaining(VALUE);
+static VALUE pagecount(VALUE);
+static VALUE finish(VALUE);
+void gr_backup_init(void *slot, VALUE dst, VALUE dest_name, VALUE src, VALUE src_name) {
+    initialize((VALUE)slot, dst, dest_name, src, src_name);
+}
+VALUE gr_backup_step(void *slot, VALUE n) { return step((VALUE)slot, n); }
+VALUE gr_backup_remaining(void *slot) { return remaining((VALUE)slot); }
+VALUE gr_backup_pagecount(void *slot) { return pagecount((VALUE)slot); }
+void gr_backup_finish(void *slot) { finish((VALUE)slot); }
+#endif
+
+#ifdef GR_SQL_STMT
+#if SQLITE_VERSION_NUMBER >= 3014000
+char *gr_sql_expanded(sqlite3_stmt *);
+#define sqlite3_expanded_sql gr_sql_expanded
+static VALUE get_expanded_sql(VALUE);
+VALUE gr_sql_get_expanded_sql(VALUE id) { return get_expanded_sql(id); }
+#endif
+int gr_sql_prepare_v2(sqlite3 *, const char *, int, sqlite3_stmt **, const char **);
+#define sqlite3_prepare_v2 gr_sql_prepare_v2
+int gr_sql_step(sqlite3_stmt *);
+#define sqlite3_step gr_sql_step
+#endif
+
+#ifdef GR_SQL_AGG
+#include "sqlite_aggregate.h"
 #endif

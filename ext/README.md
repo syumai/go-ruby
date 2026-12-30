@@ -316,17 +316,31 @@ run as trusted host code. Run `sh scripts/test-ffi.sh` to verify both modes.
 ### SQLite in memory
 
 `gruby ext build -o db.grubyext sqlite3@2.12.0` requires system SQLite
-headers and libraries. The adapter uses upstream database and statement methods. The guest owns Ruby objects and uses per-VM IDs to
-reference host SQLite connections and statements. Closing the database
-invalidates all associated statements. VM shutdown closes any remaining
-handles. Explicitly close unused connections and statements. The adapter
-allows 16 live connections and 64 live statements per VM.
+headers and libraries. The adapter extends the original Database and
+Statement instances with guest-side handle management. Their classes
+stay unchanged. Closing a database invalidates its connection ID and
+finishes backups writing to it. Existing statements keep their connection
+until they are finalized. VM shutdown closes remaining handles. The
+limits per VM are 16 connections, 64 statements and 16 backups.
 
 Default `:memory:` connections and the tested Active Record configuration
 use this path. Files, custom VFS, extensions, strict mode and unrecognized
-options retain the Wasm VFS. Native queries are limited to 30000 SQL bytes,
-256 columns and one SDK frame per row. ATTACH, DETACH and virtual tables
-are disabled. User-defined SQL functions and busy callbacks are unsupported.
+options retain the Wasm VFS. A backup requires both databases to use the
+same runtime. Native queries are limited to 30,000 SQL bytes, 256 columns
+and one SDK frame per row. ATTACH, DETACH and virtual tables are disabled.
+
+Scalar functions, aggregates, collations, trace and authorization use the
+upstream SQLite callbacks. Ruby handlers stay in the guest. The native
+registration stores a slot number. During evaluation a worker suspends
+to call Ruby and returns through SQLite before unwinding an exception.
+A guest authorizer cannot permit an operation denied by the host.
+Reentering a connection during its callback raises BusyException, with
+an exception for interrupt. Reentry is more restrictive while a backup
+is active. Busy handlers and concurrent access remain limited.
+Callbacks, batch results and serialized images are subject to the SDK
+frame limits. Only aggregate step arguments without new wire references
+can reuse frame storage between rows.
+
 The memory adapter supports errmsg, errcode, busy_timeout=,
 statement_timeout= and extended_result_codes=. Database serialization
 requires a system SQLite build with serialization enabled and images
@@ -335,7 +349,9 @@ later, targets main only and rejects outstanding statements and transactions.
 The host library version can differ from SQLite in Wasm.
 
 Run `sh scripts/test-sqlite3.sh` for binding, GC, constraints, transaction
-rollback, handle invalidation and reopening a guest database file.
+rollback, handle lifetime, backup, callbacks and reopening a guest database
+file. Run `python3 compat/gem_suites.py --timeout 1800 sqlite3` for the
+unchanged upstream tests in both modes.
 
 ## Choosing a backend
 

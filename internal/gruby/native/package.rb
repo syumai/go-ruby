@@ -187,6 +187,8 @@ def compile(root, name, ext)
       elsif name == "sqlite3"
         file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/sqlite_api.h"}
         file.puts "database.o: override CPPFLAGS += -DGR_SQL_DB"
+        file.puts "backup.o: override CPPFLAGS += -DGR_SQL_BACKUP"
+        file.puts "aggregator.o: override CPPFLAGS += -DGR_SQL_AGG"
         file.puts "statement.o: override CPPFLAGS += -DGR_SQL_STMT"
       elsif name == "json"
         file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/json_api.h"}

@@ -1,10 +1,10 @@
 require "sqlite3"
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("sqlite3") == "2.12.0"
-%w[open prepare step bind errmsg errcode_ set_busy_timeout].each do |op|
+%w[open prepare step bind errmsg errcode_ set_busy_timeout backup_init register_function register_collation callback_step callback_batch authorized_prepare].each do |op|
   raise op unless SQLite3::NativeMemory.method(op).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 db = SQLite3::Database.new(":memory:")
-raise unless db.is_a?(SQLite3::MemoryDatabase)
+raise unless db.instance_of?(SQLite3::Database) && db.is_a?(SQLite3::MemoryDatabase)
 raise unless db.errcode == 0 && db.errmsg.is_a?(String)
 db.statement_timeout = 1000
 db.extended_result_codes = true
@@ -34,26 +34,103 @@ begin
   raise "duplicate accepted"
 rescue SQLite3::ConstraintException
 end
+traced = []
+db.trace { |sql| traced << sql }
+raise unless db.get_first_value("select 42") == 42 && traced == ["select 42"]
+db.trace { raise "trace failure" }
+begin
+  db.execute("select 1")
+  raise "trace exception lost"
+rescue RuntimeError => error
+  raise unless error.message == "trace failure"
+ensure
+  db.trace(nil)
+end
+probe_db = SQLite3::Database.new(":memory:")
+other_values = []
+db.trace do
+  other_values << probe_db.get_first_value("select 3")
+  begin
+    db.close
+    raise "active connection closed"
+  rescue SQLite3::BusyException
+  end
+end
+db.execute("select 1")
+db.trace(nil)
+raise unless other_values == [3]
+probe_db.close
+db.authorizer = proc { false }
+begin
+  db.prepare("select 1")
+  raise "unexpected permission"
+rescue SQLite3::AuthorizationException
+end
+db.authorizer = proc { true }
+raise unless db.get_first_value("select 2") == 2
 begin
   db.execute("attach database ':memory:' as other")
   raise "attach accepted"
-rescue SQLite3::SQLException
+rescue SQLite3::AuthorizationException
 end
+db.authorizer = nil
+destination = SQLite3::Database.new(":memory:")
+backup = SQLite3::Backup.new(destination, "main", db, "main")
+GC.start
+raise unless backup.step(-1) == SQLite3::Constants::ErrorCode::DONE
+raise unless backup.pagecount > 0 && backup.remaining.zero?
+backup.finish
+raise unless destination.get_first_value("select title from books") == "雪"
+destination.close
 if SQLite3::NativeMemory.can_deserialize
   copy = SQLite3::Database.new(":memory:")
+  busy = false
+  copy.trace do
+    begin
+      SQLite3::Backup.new(copy, "main", db, "main")
+      raise "backup started during deserialize"
+    rescue SQLite3::BusyException
+      busy = true
+    end
+  end
   copy.deserialize(db.serialize)
+  copy.trace(nil)
+  raise "missing deserialize trace" unless busy
   raise unless copy.get_first_value("select title from books") == "雪"
   begin
     copy.execute("attach database 'x' as other")
     raise "attach accepted after deserialize"
-  rescue SQLite3::SQLException
+  rescue SQLite3::AuthorizationException
   end
   copy.close
 end
-stale = db.prepare("select 1")
+db.define_function("double_it") { |number| number * 2 }
+raise unless db.execute_batch2("select double_it(21); select null;") == [["42"], [nil]]
+comparator = Object.new
+def comparator.compare(left, right) = right <=> left
+db.collation("reverse_order", comparator)
+raise unless db.get_first_value("select 'a' > 'b' collate reverse_order") == 1
+db.create_aggregate("sum_books", 1) do
+  step { |ctx, item| ctx[:sum] = (ctx[:sum] || 0) + item }
+  finalize { |ctx| ctx.result = ctx[:sum] }
+end
+raise unless db.execute("select sum_books(1), sum_books(2) from books") == [[1, 2]]
+db.define_function("fail_with") { |x| raise "guest error #{x}" }
+begin
+  db.execute("select fail_with(9)")
+  raise "callback error lost"
+rescue RuntimeError => ex
+  raise unless ex.message == "guest error 9"
+end
+raise unless db.get_first_value("select double_it(3)") == 6
+stale = db.prepare("select ?")
+stale.bind_params(1)
+raise unless stale.expanded_sql == "select 1"
 old_id = db.native_id
 db.close
-raise unless db.closed? && stale.closed?
+raise unless db.closed? && !stale.closed? && stale.step == [1]
+stale.close
+raise unless stale.closed?
 SQLite3::Database.new(":memory:", results_as_hash: true) do |other|
   begin
     SQLite3::NativeMemory.changes(old_id)

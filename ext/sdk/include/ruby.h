@@ -65,12 +65,15 @@ typedef struct {
   VALUE slots[4096], refs[4096];
   int used, nrefs;
   VALUE declared, block;
-  char error[1024];
+  char error[4096];
   VALUE classes[32], bases[32];
   int nclasses;
   unsigned char *memory, *frame;
   size_t memory_size;
   VALUE (*callback)(VALUE, ID, int, const VALUE *);
+  // A foreign callback may have to return through its caller before an
+  // exception can unwind dispatch. The guard belongs to this worker only.
+  jmp_buf *guard;
   jmp_buf trap;
 } gruby_state;
 
@@ -79,7 +82,11 @@ typedef struct {
 } g_module;
 extern g_module GRUBY_MODULE;
 #define gruby_sdk_state (*GRUBY_MODULE.active)
-static inline _Noreturn void g_fail(void) { longjmp(gruby_sdk_state.trap, 1); }
+static inline _Noreturn void g_fail(void) {
+  if (gruby_sdk_state.guard)
+    longjmp(*gruby_sdk_state.guard, 1);
+  longjmp(gruby_sdk_state.trap, 1);
+}
 // Cancellation is cooperative. Free any method-local resources before
 // calling rb_thread_check_ints, which unwinds to the SDK boundary.
 static inline bool gruby_interrupted(void) {
