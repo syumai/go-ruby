@@ -153,3 +153,26 @@ func TestMemoryLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticExtensions(t *testing.T) {
+	s := session(t)
+	r, err := s.Eval(t.Context(), `
+		require "dbm"
+		require "fcntl"
+		require "digest/bubblebabble"
+		require "io/nonblock"
+		raise unless Fcntl::O_ACCMODE.is_a?(Integer) && IO.method_defined?(:nonblock?)
+		DBM.open("/tmp/db", 0666, DBM::WRCREAT) { |db| db["key"] = Digest.bubblebabble("") }
+	`)
+	if err != nil || r.Exception != "" {
+		t.Fatal(r, err)
+	}
+	r, err = s.Eval(t.Context(), `DBM.open("/tmp/db", nil, DBM::READER) { |db| db.fetch("key") }`)
+	if err != nil || r.Value != `"xexax"` {
+		t.Fatal(r, err)
+	}
+	r, err = session(t).Eval(t.Context(), `Dir.glob("/tmp/db.*")`)
+	if err != nil || r.Value != "[]" {
+		t.Fatal(r, err)
+	}
+}

@@ -36,4 +36,5 @@ if test "${LOCAL_RUNTIME:-0}" != 1; then
     cp "$sdk/DISTRIBUTION.md" licenses/REACTOR.md
     rm -rf licenses/native
     cp -R "$sdk/licenses/native" licenses/
+    cp -R "$sdk/licenses/dbm" "$sdk/licenses/sdbm" licenses/
 fi

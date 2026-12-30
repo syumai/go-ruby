@@ -35,7 +35,7 @@ func TestLicenses(t *testing.T) {
 	if strings.Index(report, section) > strings.Index(report, "===== LICENSE-BSDL =====") {
 		t.Fatal("go-ruby license should precede dependency notices")
 	}
-	for _, s := range []string{"===== LICENSE-BSDL =====", "===== LICENSE-RUBY =====", "licenses/BSDL", "ruby.sha256", "LICENSE.wasmify", "LICENSE.wasm2go", "application terms", "licenses/extensions.lock"} {
+	for _, s := range []string{"===== LICENSE-BSDL =====", "===== LICENSE-RUBY =====", "licenses/BSDL", "ruby.sha256", "LICENSE.wasmify", "LICENSE.wasm2go", "application terms", "licenses/extensions.lock", "licenses/dbm/NOTICE", "licenses/dbm/LICENSE.txt", "licenses/sdbm/LICENSE.txt"} {
 		if !strings.Contains(out.String(), s) {
 			t.Fatal("missing", s)
 		}
