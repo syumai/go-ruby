@@ -66,13 +66,16 @@ sh scripts/test-bootsnap.sh
 sh scripts/test-ffi.sh
 sh scripts/test-sqlite3.sh
 sh scripts/test-locked-subsets.sh
-# 新規 Rails アプリの Gemfile と Gemfile.lock を一時ディレクトリにコピーして検証
+# 同梱の Rails 8.1.4.1 の依存関係で両モードを検証
+sh scripts/test-rails-extensions.sh
+
+# または新規 Rails アプリの Gemfile と Gemfile.lock を一時ディレクトリにコピーして検証
 GRUBY_GEM_PLATFORM=arm64-darwin \
 GRUBY_BUNDLER_SHA256=06422046a19bb67b046795d744a662f01d03a7c5e8ef44afbc3431f31c8dee2f \
 sh scripts/test-rails-extensions.sh /path/to/rails-app
 ```
 
-統合試験では同じアプリに 19 件を組み込み、モードごとに Gem 名・バージョンをロックファイルと照合する。
+[統合試験](../compat/gemext/rails)では同じアプリに 19 件を組み込み、モードごとに Gem 名・バージョンをロックファイルと照合する。
 Active Support の署名と暗号化、Active Record のテーブル作成・登録・検索・ロールバックも実行する。
 接続には SQLite の `:memory:` と `pool: 1, reaping_frequency: 0` を指定する。Wasm で接続回収用スレッドを起動できないため。
 Rails サーバーの起動試験と各 Gem の上流全テストは含まない。
@@ -197,5 +200,6 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 | 2026-12-30 | io-console 0.9.6 | a3864d3 link / load | 16 拡張の統合試験、GC を含む ANSI 出力 | 実端末の入力なし |
 | 2026-12-30 | bootsnap 1.27.1 | fe99e26 link / load | ロードパスのキャッシュ再読込と require、17 拡張の走査試験 | ISeq と YAML は除外 |
 | 2026-12-30 | ffi 1.17.4 | 9313aca link / load | 18 拡張の統合試験、バッファ長・シグネチャの拒否 | 許可した libc 4 関数のみ |
+| 2026-12-30 | sqlite3 2.12.0 | ab69716 link / load | 公開コミットから go install した gruby で 19 件、Active Support、Active Record の統合試験に合格 | ネイティブ版はインメモリのみ。ファイル DB は Wasm 版 |
 
 関連資料は [Rails 全体の互換性](rails-coverage.md) と [ランタイムの制約](runtime.md) を参照。

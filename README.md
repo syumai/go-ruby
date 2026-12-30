@@ -59,6 +59,8 @@ with `make compat-tools`. These selected upstream files exercise the embedded
 tools, including Gemfile evaluation, dependency resolution and lockfiles.
 
 Review [Rails coverage and open gaps](docs/rails-coverage.md).
+The [native extension matrix](docs/rails-c-extensions.md) lists the APIs tested
+in both `link` and `load` modes for 19 gems in the [Rails fixture](compat/gemext/rails).
 Run [the Rails integration test](compat/rails) with `make compat-rails`.
 It builds an eager-loaded Rails application, removes its sources and drives
 the executable through a form, database transaction, delayed job, outgoing

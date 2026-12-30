@@ -1,7 +1,12 @@
 #!/bin/sh
 # Use the Gemfile and Gemfile.lock of a fresh Rails 8.1.4.1 application.
 set -eu
-app=${1:?supply a rails new application directory}
+app=${1:-compat/gemext/rails}
+if [ "$#" -eq 0 ]; then
+  # Bundler 4.1.4 and the platform used when generating the fixture.
+  export GRUBY_BUNDLER_SHA256=${GRUBY_BUNDLER_SHA256:-06422046a19bb67b046795d744a662f01d03a7c5e8ef44afbc3431f31c8dee2f}
+  export GRUBY_GEM_PLATFORM=${GRUBY_GEM_PLATFORM:-arm64-darwin}
+fi
 gruby=${GRUBY:-"$PWD/bin/gruby"}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
