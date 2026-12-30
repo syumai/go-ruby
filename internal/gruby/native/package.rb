@@ -16,6 +16,7 @@ OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
 BOOTSNAP_SOURCE_SHA = "edb8a9b07cec3f0ae9471035a2ec9309abddaa2cbe68d65bf6f2a9701bce4676"
+FFI_SOURCE_SHA = "bcd1642e06f0d16fc9e09ac6d49c3a7298b9789bcb58127302f934e437d60acf"
 CONSOLE_SOURCE_SHA = "1df4aee1622ab6666cd0a5ae5ad9ccc77bddd32d6c3a325fa452011ef1e4b9c1"
 DECIMAL_SOURCE_SHA = "786b23cdc1f7d300c68400d618781cf8c812a5eceb657e7792774569a8cae593"
 JSON_SOURCE_SHA = "c0bb984ea82012f44b89384d10769b0898030c1068acc5f1cd1b4f2d7ff17759"
@@ -27,6 +28,7 @@ NIO_SOURCE_SHA = "7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad4657
 OPENSSL_SOURCE_SHA = "b5e2d34361ff57a5d8d66ca998da106c07810af57c95b840a470edd65bf2f207"
 NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
 SUBSETS = {
+  "ffi" => ["1.17.4", FFI_SOURCE_SHA],
   "bootsnap" => ["1.27.1", BOOTSNAP_SOURCE_SHA],
   "io-console" => ["0.9.6", CONSOLE_SOURCE_SHA],
   "bigdecimal" => ["4.1.4", DECIMAL_SOURCE_SHA],
@@ -190,9 +192,10 @@ def compile(root, name, ext)
     end
     strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-pthread", "-Wl,-z,defs"]
     libs = name == "nokogiri" ? ["-lxml2"] : []
-    if name == "openssl"
-      libs = Shellwords.split(IO.popen(["pkg-config", "--libs", "libcrypto"], &:read))
-      abort "libcrypto required" unless $?.success?
+    if %w[openssl ffi].include?(name)
+      dep = name == "ffi" ? "libffi" : "libcrypto"
+      libs = Shellwords.split(IO.popen(["pkg-config", "--libs", dep], &:read))
+      abort "#{dep} required" unless $?.success?
     end
     run(*cc, "-shared", *strict, obj, *libs, "-o", "#{output}/module.so")
     {feature: feature, entry: entry}
@@ -261,6 +264,42 @@ def bootsnap_scanner(root, lib, archive)
   store = "#{lib}/bootsnap/load_path_cache/store.rb"
   File.write(store, File.read(store).sub(/^Bootsnap::ExplicitRequire.*msgpack.*$/, 'require "msgpack"'))
   File.write("#{lib}/bootsnap.rb", "require 'rubygems'\n" + File.read("#{lib}/bootsnap.rb"))
+  ["gruby/extconf.rb"]
+end
+
+def ffi_calls(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == FFI_SOURCE_SHA
+    abort "native FFI requires the 1.17.4 source gem"
+  end
+  warn "FFI native subset: fixed libc signatures only, system libffi"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  header = File.read("#{root}/ext/ffi_c/Call.h")
+  source = File.read("#{root}/ext/ffi_c/Call.c")
+  params = source[/^VALUE\nrbffi_SetupCallParams\(.*?^\}/m] or abort "missing FFI argument converter"
+  params.sub!(/^        if \(unlikely\(paramType->nativeType == NATIVE_MAPPED.*?^        \}/m, "")
+  cases = %w[INT32 ULONG STRING].map do |type|
+    params[/^            case NATIVE_#{type}:.*?^                break;/m] || abort("missing FFI #{type}")
+  end
+  params.sub!(/^            case NATIVE_INT8:.*?(?=^            default:)/m) { cases.join("\n") + "\n" }
+  File.open("#{dir}/call.h", "w") do |out|
+    out.puts header[/^typedef union \{.*?^\} FFIStorage;/m] || abort("missing FFI storage")
+    out.puts header[/^typedef struct rbffi_blocking_call \{.*?^\} rbffi_blocking_call_t;/m] || abort("missing FFI call")
+    out.puts params
+    out.puts source[/^static void \*\ncall_blocking_function\(.*?^\}/m] || abort("missing FFI dispatch")
+  end
+  File.write("#{dir}/bridge.c", "#include <gruby/ffi_call.h>\n")
+  File.write("#{dir}/extconf.rb", <<~'RUBY')
+    require "mkmf"
+    flags = pkg_config("libffi") or abort "libffi with pkg-config required"
+    $CPPFLAGS << " " << flags.first
+    create_makefile("gruby_ffi")
+  RUBY
+  FileUtils.cp("#{SDK}/include/gruby/ffi.rb", "#{lib}/ffi.rb")
+  path = "#{lib}/ffi/library.rb"
+  library = File.read(path).sub("require 'ffi/dynamic_library'", "")
+  library.sub!(/^    FlagsMap = .*?^    end$/m, "") or abort "missing library flags"
+  File.write(path, library)
   ["gruby/extconf.rb"]
 end
 
@@ -592,6 +631,7 @@ inputs(sources).each do |archive|
     extensions = case name
     when "nokogiri" then nokogiri_readers(root, lib, archive)
     when "bootsnap" then bootsnap_scanner(root, lib, archive)
+    when "ffi" then ffi_calls(root, lib, archive)
     when "io-console" then console_output(root, lib, archive)
     when "bigdecimal" then decimal_ops(root, lib, archive)
     when "json" then json_generator(root, lib, archive)

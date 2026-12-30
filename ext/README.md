@@ -252,6 +252,18 @@ classification logic without opening host paths. The cache store uses
 MessagePack. ISeq and YAML compilation caches remain disabled.
 Run `sh scripts/test-bootsnap.sh` for cache reloads and repeated require.
 
+### Fixed FFI signatures
+
+`gruby ext build -o calls.grubyext ffi@1.17.4` requires libffi and
+pkg-config. The adapter uses upstream Library.attach_function, selected
+argument converters from Call.c and its libffi dispatcher. The C entry point
+accepts only libc strlen(string), strcmp(string, string),
+memcmp(buffer_in, buffer_in, size_t) and abs(int). Strings must be
+NUL-free and at most 32000 bytes. The signed minimum integer is rejected.
+No addresses, external library paths or function pointers cross the API.
+This restriction applies only to this adapter. Native extensions still
+run as trusted host code. Run `sh scripts/test-ffi.sh` to verify both modes.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),

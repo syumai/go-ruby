@@ -128,6 +128,11 @@ func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]stri
 					return nil, err
 				}
 			}
+			if name == "ffi" && f.Feature == "gruby_ffi" && mode == "link" {
+				if err := os.WriteFile(filepath.Join(adapter, "ffi.go"), []byte("package extension\n// #cgo pkg-config: libffi\nimport \"C\"\n"), 0600); err != nil {
+					return nil, err
+				}
+			}
 			if name == "openssl" && f.Feature == "gruby_openssl" && mode == "link" {
 				if err := os.WriteFile(filepath.Join(adapter, "crypto.go"), []byte("package extension\n// #cgo pkg-config: libcrypto\nimport \"C\"\n"), 0600); err != nil {
 					return nil, err

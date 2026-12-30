@@ -1,0 +1,40 @@
+require "ffi"
+raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("ffi") == "1.17.4"
+raise unless FFI.method(:__native_call).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+module LibProbe
+  extend FFI::Library
+  ffi_lib FFI::Library::LIBC
+  attach_function :strlen, [:string], :size_t
+  attach_function :strcmp, [:string, :string], :int
+  attach_function :compare, :memcmp, [:buffer_in, :buffer_in, :size_t], :int
+  attach_function :abs, [:int], :int
+end
+raise unless LibProbe.strlen("雪") == 3 && LibProbe.abs(-42) == 42
+raise unless LibProbe.strcmp("a", "b") < 0
+raise unless LibProbe.compare("a\0b", "a\0c", 2) == 0 && LibProbe.compare("a\0b", "a\0c", 3) < 0
+begin
+  LibProbe.compare("a", "", 1)
+  raise "unchecked length"
+rescue ArgumentError
+end
+begin
+  LibProbe.attach_function :unknown, [], :int
+  raise "unsupported FFI symbol"
+rescue FFI::NotFoundError
+end
+begin
+  LibProbe.strlen("a\0b")
+  raise "embedded NUL accepted"
+rescue ArgumentError
+end
+begin
+  LibProbe.attach_function :abs, [:string], :int
+  raise "incorrect signature accepted"
+rescue ArgumentError
+end
+begin
+  LibProbe.ffi_lib("unsupported")
+  raise "unlisted library accepted"
+rescue LoadError
+end
+puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} ffi 1.17.4 libffi"
