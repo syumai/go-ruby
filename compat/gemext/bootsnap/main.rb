@@ -1,0 +1,17 @@
+require "bootsnap"
+raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("bootsnap") == "1.27.1"
+native = Bootsnap::LoadPathCache::Native
+raise unless native.method(:__native_scan).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+raise unless native.__native_scan([["x.so",false],["x.txt",false],["dir",true]]) == [["x.so"],["dir"]]
+root = File.expand_path("lib", __dir__)
+scanner = Bootsnap::LoadPathCache::PathScanner
+raise unless scanner.call(root) == ["nested/cache_fixture.rb"]
+raise unless scanner.call(root) == scanner.ruby_call(root)
+2.times do
+  store = Bootsnap::LoadPathCache::Store.new("/tmp/gruby-bootsnap/store")
+  cache = Bootsnap::LoadPathCache::Cache.new(store, [root])
+  raise unless cache.find("nested/cache_fixture") == File.join(root, "nested/cache_fixture.rb")
+end
+raise unless File.size("/tmp/gruby-bootsnap/store") > 0
+require_relative "setup"
+puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} bootsnap 1.27.1 scanner"

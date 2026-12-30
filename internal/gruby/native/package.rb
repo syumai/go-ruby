@@ -15,6 +15,7 @@ SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
+BOOTSNAP_SOURCE_SHA = "edb8a9b07cec3f0ae9471035a2ec9309abddaa2cbe68d65bf6f2a9701bce4676"
 CONSOLE_SOURCE_SHA = "1df4aee1622ab6666cd0a5ae5ad9ccc77bddd32d6c3a325fa452011ef1e4b9c1"
 DECIMAL_SOURCE_SHA = "786b23cdc1f7d300c68400d618781cf8c812a5eceb657e7792774569a8cae593"
 JSON_SOURCE_SHA = "c0bb984ea82012f44b89384d10769b0898030c1068acc5f1cd1b4f2d7ff17759"
@@ -26,6 +27,7 @@ NIO_SOURCE_SHA = "7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad4657
 OPENSSL_SOURCE_SHA = "b5e2d34361ff57a5d8d66ca998da106c07810af57c95b840a470edd65bf2f207"
 NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
 SUBSETS = {
+  "bootsnap" => ["1.27.1", BOOTSNAP_SOURCE_SHA],
   "io-console" => ["0.9.6", CONSOLE_SOURCE_SHA],
   "bigdecimal" => ["4.1.4", DECIMAL_SOURCE_SHA],
   "json" => ["3.3.2", JSON_SOURCE_SHA],
@@ -228,6 +230,37 @@ def nokogiri_readers(root, lib, archive)
     abort "libxml2 headers required" unless have_header("libxml/HTMLparser.h")
     create_makefile("gruby_nokogiri")
   RUBY
+  ["gruby/extconf.rb"]
+end
+
+def bootsnap_scanner(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == BOOTSNAP_SOURCE_SHA
+    abort "native Bootsnap scanner requires the 1.27.1 source gem"
+  end
+  warn "Bootsnap native subset: guest load path cache, no ISeq or YAML compilation"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  source = File.read("#{root}/ext/bootsnap/bootsnap.c")
+  scan = source[/^static VALUE\nbs_rb_scan_dir\(.*?^\}/m] or abort "missing Bootsnap scanner"
+  scan.sub!("Check_Type(abspath, T_STRING);", "Check_Type(abspath, T_ARRAY);")
+  scan.sub!(/^    DIR \*dirp.*?(?=^        if \(entry->d_type == DT_DIR\))/m, <<~C) or abort "missing directory loop"
+    struct g_dir_entry item, *entry = &item;
+    for (long i = 0; i < RARRAY_LEN(abspath); ++i) {
+      g_guest_entry(entry, rb_ary_entry(abspath, i));
+      if (entry->d_name[0] == '.') continue;
+  C
+  scan.sub!(/^    if \(errno\).*?(?=^    return result;)/m, "") or abort "missing directory cleanup"
+  File.write("#{dir}/scan.h", scan)
+  File.write("#{dir}/bridge.c", "#include <gruby/bootsnap.h>\n")
+  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_bootsnap')\n")
+  FileUtils.cp("#{SDK}/include/gruby/bootsnap.rb", "#{lib}/bootsnap/bootsnap.rb")
+  %w[load_path_cache load_path_cache/path_scanner].each do |part|
+    path = "#{lib}/bootsnap/#{part}.rb"
+    File.write(path, File.read(path).sub("darwin|linux", "wasi|darwin|linux"))
+  end
+  store = "#{lib}/bootsnap/load_path_cache/store.rb"
+  File.write(store, File.read(store).sub(/^Bootsnap::ExplicitRequire.*msgpack.*$/, 'require "msgpack"'))
+  File.write("#{lib}/bootsnap.rb", "require 'rubygems'\n" + File.read("#{lib}/bootsnap.rb"))
   ["gruby/extconf.rb"]
 end
 
@@ -558,6 +591,7 @@ inputs(sources).each do |archive|
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     extensions = case name
     when "nokogiri" then nokogiri_readers(root, lib, archive)
+    when "bootsnap" then bootsnap_scanner(root, lib, archive)
     when "io-console" then console_output(root, lib, archive)
     when "bigdecimal" then decimal_ops(root, lib, archive)
     when "json" then json_generator(root, lib, archive)

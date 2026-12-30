@@ -243,6 +243,15 @@ output to the guest IO receiver. No host terminal descriptor is shared.
 Input, raw mode and restoration of terminal attributes remain unsupported.
 Run `sh scripts/test-io-console.sh` for both modes with GC in the receiver.
 
+### Bootsnap load paths
+
+`gruby ext build -o paths.grubyext bootsnap@1.27.1` enables the upstream
+load path cache. The guest enumerates directories and passes names and
+directory flags to the C scanner in batches. The SDK uses the upstream
+classification logic without opening host paths. The cache store uses
+MessagePack. ISeq and YAML compilation caches remain disabled.
+Run `sh scripts/test-bootsnap.sh` for cache reloads and repeated require.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),
