@@ -1,0 +1,155 @@
+# Rails の C 拡張互換チェックリスト
+
+Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプリを基準とする。
+対象は development と test を除いた依存関係。デプロイやコンソール専用の依存も含むため、全項目が Web 起動の必須条件というわけではない。
+
+**初回調査では標準ビルドで上流の C 拡張をロードできたものが 19 件中 6 件。**
+残りは Go 代替 2 件、Ruby 代替 3 件、未同梱・無効化 8 件。
+この数値は Rails 全体の互換率や上流テストの合格率を示すものではない。
+
+## チェックの付け方
+
+- 「標準アプリ」「追加の依存」「標準ライブラリ」では、標準の gruby で上流 C 実装を実行できる項目にチェックを付ける。追加の依存では行に示した外部ライブラリやサービスも対象にする。
+- ビルドレシピだけがある場合、明示的な `-ext` が必要な場合、Go や Ruby にフォールバックする場合は未チェックのままにする。
+- 初回状態とバージョンは調査時点の記録。変更時には下の検証記録にコミット、実行方式、試験結果を残す。各行の矢印以降は動作確認の例。
+- 「標準アプリ」のみを 19 件の集計対象とする。以降の節は追加機能や個別作業の管理に使う。
+
+## ネイティブ SDK の検証状況
+
+標準同梱の Wasm 版とは別に、明示的に `-ext` を指定した場合を集計する。
+初回の両モード合格は標準アプリの **5/19 件**。残る 14 件は下の通り。
+各チェックは対象 API を実行し、`wasm32-wasi`、実行モード、Gem バージョン、
+SDK が生成したメソッドの定義元を確認する。Gem 全体の互換性は別途検証する。
+
+| Gem | link | load | 検証内容または未解決の依存 |
+| --- | --- | --- | --- |
+| erb 6.1.0 | ✅ | ✅ | HTML エスケープ、UTF-8、数値 |
+| websocket-driver 0.9.2 | ✅ | ✅ | バイナリのマスクと復元 |
+| bcrypt_pbkdf 1.1.2 | ✅ | ✅ | 既知の入力と出力の一致 |
+| ed25519 1.4.0 | ✅ | ✅ | 上流の起動時自己テスト、署名と検証 |
+| puma 8.2.1 | ✅ | ✅ | HTTP パーサーのみ。分割入力、GC、本文、リセット、例外。SSL 無効 |
+| bigdecimal | 未 | 未 | ruby/atomic.h |
+| json | 未 | 未 | json.h の型定義 |
+| date | 未 | 未 | rb_obj_is_kind_of など |
+| racc | 未 | 未 | ブロック、インスタンス変数、TypedData |
+| msgpack | 未 | 未 | 文字列バッファ API |
+| sqlite3 | 未 | 未 | timespec、DB ハンドルの寿命管理 |
+| nokogiri | 未 | 未 | CRuby ヘッダー、libxml2、libxslt、Gumbo |
+| openssl | 未 | 未 | ruby/io.h、libcrypto、libssl |
+| nio4r | 未 | 未 | ruby/io.h、ruby/thread.h |
+| bootsnap | 未 | 未 | ファイルパスとシステム例外の API |
+| ffi | 未 | 未 | ffi.h と libffi |
+| prism | 未 | 未 | prism/extension.h の探索 |
+| rbs | 未 | 未 | rbs/defines.h の探索 |
+| io-console | 未 | 未 | ruby/io.h と端末操作 |
+
+追加依存の bcrypt 3.1.22 も両モードで確認済み。
+再現手順はリポジトリ直下で以下を実行する。ビルドにはホスト CRuby と C コンパイラが必要。
+信頼する拡張のみを指定する。両モードの C コードはホスト権限で動く。
+
+```sh
+make gruby
+sh scripts/test-gem-extensions.sh
+```
+
+[固定バージョン](../compat/gemext/sdk/Gemfile.lock) と
+[テスト本体](../compat/gemext/sdk/test/extension_test.rb) も参照。
+
+## 標準アプリ
+
+### 上流 C 拡張を Wasm に組み込み済み
+
+- [x] **bigdecimal 4.1.4** — `bigdecimal` → Active Record の decimal 型の読み書き
+- [x] **json 3.3.2** — `json/ext/parser` と `json/ext/generator` → JSON の生成と解析
+- [x] **date 3.7.1** — `date_core` → Date と DateTime の解析
+- [x] **racc 1.8.1** — `racc/cparse` → C パーサーの実行
+- [x] **msgpack 1.8.8** — `msgpack/msgpack` → バイナリを含むデータの往復
+- [x] **sqlite3 2.12.0** — `sqlite3/sqlite3_native` → トランザクションと再起動後の読み出し。期限付き実行では ResultSet に Ruby の補助処理あり
+
+### Go 代替
+
+- [ ] **nokogiri 1.20.0** — [Go の DOM 処理](../internal/dom.go)と [Ruby API](../internal/compat/nokogiri.rb) → 上流拡張で HTML5、XML、XPath、DOM 編集、Loofah の試験
+- [ ] **openssl 4.1.0** — [Go の暗号処理](../internal/crypto.go)と [Ruby API](../internal/compat/openssl.rb) → 上流拡張で Rails credentials の読み出し、署名、証明書検証
+
+### Ruby 代替
+
+- [ ] **erb 6.1.0** — 上流 Ruby フォールバック → `erb/escape` を使った Action View のエスケープ
+- [ ] **nio4r 2.8.1** — [Ruby 互換層](../internal/compat/nio.rb)。上流にも Pure Ruby 経路あり → `nio4r_ext` で監視、タイムアウト、解除
+- [ ] **websocket-driver 0.9.2** — 上流 Ruby のマスク処理。Action Cable 通信は Go → `websocket_mask` の実行とフレームの往復
+
+### 未同梱・無効化
+
+- [ ] **bootsnap 1.27.1** — `bootsnap/bootsnap` → キャッシュ有効時の初回起動と再起動
+- [ ] **puma 8.2.1** — 現状のサーバーは Go → `puma/puma_http11` でリクエストを解析。Puma のプロセス管理は別途検証
+- [ ] **ffi 1.17.4** — `ffi_c` → 許可したライブラリの関数呼び出しとバッファの受け渡し
+- [ ] **prism 2.3.0** — `prism/prism` → Gem API から Ruby ソースを解析。CRuby 内部のパーサーとは別に確認
+- [ ] **rbs 4.4.1** — `rbs_extension` → 型定義の解析
+- [ ] **io-console 0.9.6** — `io/console` → 端末接続時の入力と端末状態の復元
+- [ ] **bcrypt_pbkdf 1.1.2** — `bcrypt_pbkdf_ext` → SSH 関連の上流テスト
+- [ ] **ed25519 1.4.0** — `ed25519_ref10` → SSH 関連の上流署名・検証テスト
+
+## 追加の依存と外部サービス
+
+アプリの選択に応じて使うものと、標準アプリの Gem が利用する外部機能を含む。Ruby 製のクライアントは下位の接続・実行経路を確認する。
+
+- [x] **bcrypt 3.1.22** — 上流 `bcrypt_ext` を Wasm に組み込み済み → `has_secure_password` による認証
+- [ ] **pg** — [Ruby API](../internal/compat/pg.rb) と Go の lib/pq → 上流 pg と libpq で PostgreSQL に接続して Active Record の試験
+- [ ] **mysql2** — [Ruby API](../internal/compat/mysql2.rb) と Go ドライバー → 上流 mysql2 と MySQL クライアントライブラリで Active Record の試験
+- [ ] **ruby-vips** — FFI と libvips が未対応。現在は [Go の画像処理](../internal/variants.go)で一部代替 → 上流 image_processing で複合変換
+- [ ] **mini_magick** — 外部プロセス未対応 → ImageMagick を使った変換
+- [ ] **redis-client** — ゲストからの TCP 接続未対応 → 実 Redis で読み書きと購読
+- [ ] **hiredis-client** — C 拡張未対応 → 実 Redis でコマンドと応答の処理
+- [ ] **oj** — 未検証 → 上流拡張で JSON の往復
+- [ ] **yajl-ruby** — 未検証 → 上流拡張でストリーム解析
+- [ ] **rmagick** — 未検証 → 上流拡張で ImageMagick の画像変換
+
+## CRuby 標準ライブラリと同梱ライブラリ
+
+- [x] **psych / libyaml** — YAML の読み書き
+- [x] **zlib** — 圧縮と展開
+- [x] **stringio** — メモリ上の IO
+- [x] **strscan** — 文字列走査
+- [x] **ripper** — 字句解析
+- [x] **digest/md5** — ダイジェスト
+- [x] **digest/sha1** — ダイジェスト
+- [x] **digest/sha2** — ダイジェスト
+- [x] **objspace** — オブジェクト情報
+- [x] **etc** — システム情報。WASI で取得可能な範囲に限る
+- [ ] **openssl** — Go 代替。標準アプリの項目と連動
+- [ ] **socket** — [Ruby の限定 API](../internal/compat/socket.rb) → 上流 socket 拡張と許可済みの通信経路を検証
+- [ ] **cgi/escape** — Ruby 実装 → C 版で HTML と URL のエスケープ
+- [ ] **io/console** — 未対応。標準アプリの項目と連動
+
+## ビルドと代替実装の移行作業
+
+[ruby-wasm のレシピ](https://github.com/syumai/ruby-wasm/blob/main/bundle.py)と
+[gruby のネイティブ SDK](../ext/README.md) を区別する。SDK の link / load はホスト権限で動作するため、Wasm 内の実行と区別して記録する。
+
+| 対象 | ruby-wasm のレシピ | gruby SDK の lockfile 選択 |
+| --- | --- | --- |
+| erb、websocket-driver | あり | あり |
+| bcrypt_pbkdf、ed25519 | なし | あり |
+| prism、bootsnap、rbs、debug | あり | 対象外 |
+| puma | あり、SSL 除外 | 8.2.1 の HTTP パーサー |
+| nokogiri、openssl、nio4r、pg、mysql2 | なし | 対象外 |
+
+- [ ] **P0** Nokogiri と依存ライブラリを組み込み、上流 Loofah、rails-html-sanitizer、Action Text の試験後に[独自サニタイザー](../internal/compat/rails-html-sanitizer.rb)への依存を解消する。
+- [ ] **P0** OpenSSL の上流拡張と libcrypto、libssl を組み込み、既存アプリの credentials とセッションの互換性を確認する。
+- [ ] **P0** 既存レシピを Gemfile.lock のバージョンで自動選択し、標準ビルドで実際にロードした拡張を記録する。
+- [ ] **P1** pg、mysql2、socket の通信経路を確認し、実 DB に対する上流試験を追加する。
+- [ ] **P1** nio4r、websocket-driver を組み込み、Action Cable の接続、配信、切断を確認する。
+- [ ] **P2** Puma のパーサーとサーバー運用の検証を分ける。FFI と libvips は Active Storage 経由でも確認する。
+- [ ] **P3** CLI、開発支援、SSH 関連の C 拡張の試験を追加する。
+
+## 検証記録
+
+更新時には [静的登録コード](https://github.com/syumai/ruby-wasm/blob/main/stdlib.py)、
+[同梱バージョン](https://github.com/syumai/ruby-wasm/blob/main/extensions.lock)、
+実行中の `GRUBY_NATIVE_GEMS`、`$LOADED_FEATURES`、対象メソッドの `source_location` を照合する。
+`require` の成功だけでは代替実装でも通る。アプリの Bundler 設定下で対象 API を呼び出し、実装の出所を確認する。
+
+| 日付 | Gem とバージョン | コミット・実行方式 | 実行した試験と結果 | 残る制約 |
+| --- | --- | --- | --- | --- |
+|  |  |  |  |  |
+
+関連資料は [Rails 全体の互換性](rails-coverage.md) と [ランタイムの制約](runtime.md) を参照。

@@ -25,9 +25,13 @@ Run both applications.
 ```
 
 From the repository root, `sh scripts/test-gem-extensions.sh` checks
-all ten [pinned SDK gems](sdk/Gemfile.lock) after `make gruby`. It removes
+all 13 [pinned SDK gems](sdk/Gemfile.lock) after `make gruby`. It removes
 Ruby from the test process's PATH. The app build also uses a nonexistent
 GRUBY_RUBY to catch any dependency on a build interpreter.
+
+The [Rails C extension checklist](../../docs/rails-c-extensions.md) tracks
+the subset relevant to Rails. Puma tests cover the upstream HTTP parser,
+including a request split across two calls with an intervening GC.
 
 The script uses Python 3 to [extract selected upstream tests](upstream/extract.py)
 from checksum-verified gem archives. In each mode it runs 75 Test::Unit

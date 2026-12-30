@@ -72,6 +72,11 @@ static inline void *g_alloc(size_t size, size_t count) {
     g_fail();
   return p;
 }
+static inline void *ruby_xmalloc(size_t size) {
+  return g_alloc(1, size ? size : 1);
+}
+#define xmalloc ruby_xmalloc
+#define xfree free
 #define ALLOC_N(type, n) ((type *)g_alloc(sizeof(type), n))
 static inline VALUE rb_ary_new2(long capacity) {
   if (capacity < 0 || capacity > 4096 - gruby_sdk_state.used)

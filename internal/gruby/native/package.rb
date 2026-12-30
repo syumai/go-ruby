@@ -75,7 +75,13 @@ def inputs(sources)
   specs = lock.scan(/^GEM\n((?:[ \t].*\n)*)/).flat_map { |block| block.first.scan(/^    ([\w.-]+) \(([\w.]+)(?:-[^)]*)?\)$/) }
   other = specs.map(&:first).uniq & (KNOWN - SDK_GEMS)
   warn "Outside the native SDK subset (not packaged): #{other.join(', ')}" unless other.empty?
-  specs.uniq.select { |n,_| SDK_GEMS.include?(n) }.map do |n,v|
+  specs.uniq.select do |n,v|
+    if n == "puma" && v != "8.2.1"
+      warn "Outside the native SDK subset (not packaged): puma #{v}"
+      next false
+    end
+    SDK_GEMS.include?(n)
+  end.map do |n,v|
     pinned, sha = DEFAULTS[n]
     fetch(n, v, hashes[[n,v]] || (v == pinned ? sha : nil))
   end
@@ -90,8 +96,10 @@ end
 def compile(root, name, ext)
   Dir.chdir(File.join(root, File.dirname(ext))) do
     args = Shellwords.split(ENV["GRUBY_BUILD_#{name.upcase.tr('-', '_')}"].to_s)
-    run(RbConfig.ruby, File.basename(ext), *args)
+    env = name == "puma" ? {"PUMA_DISABLE_SSL" => "1"} : {}
+    run(env, RbConfig.ruby, File.basename(ext), *args)
     File.open("Makefile", "a") do |file|
+      file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts <<~MAKE
 
         override INCFLAGS = -I"#{SDK}/include" -I. -I$(srcdir)
@@ -137,6 +145,7 @@ inputs(sources).each do |archive|
   name = spec.name
   abort "expected source gem #{spec.full_name}" unless spec.platform == "ruby" && !spec.extensions.empty? && File.basename(archive) == spec.full_name + ".gem"
   abort "duplicate gem #{name}" if gems.key?(name)
+  abort "Puma SDK requires 8.2.1" if name == "puma" && spec.version.to_s != "8.2.1"
   warn "Building #{spec.full_name}"
   Dir.mktmpdir do |root|
     root = File.realpath(root)

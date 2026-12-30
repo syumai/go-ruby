@@ -72,3 +72,38 @@ require "rdiscount"
 check("rdiscount", RDiscount.instance_method(:to_html)) do
   RDiscount.new("**Ruby**").to_html == "<p><strong>Ruby</strong></p>\n"
 end
+
+require "ed25519"
+check("ed25519", Ed25519.provider.method(:sign)) do
+  key = Ed25519::SigningKey.new("a".b * 32)
+  message = "sample\0message".b
+  key.verify_key.verify(key.sign(message), message)
+end
+
+require "bcrypt_pbkdf"
+check("bcrypt_pbkdf", BCryptPbkdf::Engine.method(:__bc_crypt_pbkdf)) do
+  BCryptPbkdf.key("password", "salt", 32, 4).unpack1("H*") ==
+    "5bbf0cc293587f1c3635555c27796598d47e579071bf427e9d8fbe842aba34d9"
+end
+
+require "puma"
+check("puma", Puma::HttpParser.instance_method(:execute)) do
+  parser = Puma.default_http_parser.new
+  env = {}
+  request = "POST /page?q=1 HTTP/1.1\r\nHost: example.org\r\n"
+  offset = parser.execute(env, request, 0)
+  raise "premature finish" if parser.finished?
+  GC.start
+  request << "Content-Length: 3\r\n\r\nabc"
+  read = parser.execute(env, request, offset)
+  raise "wrong body" unless parser.finished? && parser.body == "abc" && read == request.bytesize - 3
+  raise "wrong headers" unless env.values_at("REQUEST_METHOD", "HTTP_HOST", "REQUEST_PATH", "QUERY_STRING") ==
+    ["POST", "example.org", "/page", "q=1"]
+  parser.reset
+  begin
+    parser.execute({}, "invalid request\r\n\r\n", 0)
+    raise "invalid request accepted"
+  rescue Puma::HttpParserError
+    true
+  end
+end

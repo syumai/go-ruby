@@ -80,9 +80,12 @@ gruby build -ext gems.grubyext -o app main.rb
 ./app licenses -strict
 ```
 
-The native lockfile selection covers bcrypt, erb, escape_utils,
+The native lockfile selection covers bcrypt, bcrypt_pbkdf, ed25519, erb, escape_utils,
 fast-stemmer, fast_blank, jaro_winkler, levenshtein, murmurhash3,
-rdiscount and websocket-driver. Other entries are not packaged. Check the selected
+puma 8.2.1, rdiscount and websocket-driver. Puma builds the upstream HTTP
+parser with SSL disabled. The SDK stores its request and body as guest
+references and keeps the callback table on the host. This does not enable
+Puma worker threads or replace the Go Rack server. Other entries are not packaged. Check the selected
 versions in gruby-extension.json. Use gems.txt for Ruby dependencies.
 Supply checksums, pass `-pins extensions.lock` or request `-resolve`.
 Explicit `name@version` inputs use RubyGems digests or [bundled pins](../internal/gruby/native/defaults.lock).
