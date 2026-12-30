@@ -98,7 +98,7 @@ func TestVersionedTable(t *testing.T) {
 		}
 	}
 	s.Close()
-	for _, table := range []string{"!2\x00", "Foo.dist/*\x00!9\x00", "Foo.dist/*\x00!Foo::Error<Error;exit\x00!2\x00", strings.Repeat("Foo.dist/*\x00", 129) + "!2\x00"} {
+	for _, table := range []string{"!2\x00", "Foo.dist/*\x00!x\x00", "Foo.dist/*\x00!Foo::Error<Error;exit\x00!2\x00", strings.Repeat("Foo.dist/*\x00", 129) + "!2\x00"} {
 		m.table = table
 		if _, err := s.Open(); err == nil {
 			t.Errorf("accepted invalid table %q", table)
@@ -250,4 +250,31 @@ func TestInterruptWhileExecuting(t *testing.T) {
 	<-interrupted
 	first.Close()
 	second.Close()
+}
+
+func TestCallbackBlocks(t *testing.T) {
+	m := new(fake)
+	Register("callbacks", func() Module { return m })
+	defer delete(factories, "callbacks")
+	for _, v := range []string{"8", "9"} {
+		m.table = "Foo~empty/0\x00Foo~many/*\x00Foo~one/1\x00!" + v + "\x00"
+		var s Set
+		files, err := s.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := string(files["callbacks.rb"])
+		s.Close()
+		if v == "8" {
+			if strings.Contains(body, "&block") {
+				t.Fatal(body)
+			}
+			continue
+		}
+		for _, want := range []string{"def self.empty(&block)", "def self.many(*args,&block)", "def self.one(a,&block)", `::GrubyExtension.resumable("callbacks",2,[a],&block)`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("missing %q in %s", want, body)
+			}
+		}
+	}
 }

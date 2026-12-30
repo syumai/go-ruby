@@ -177,10 +177,11 @@ module GrubyExtension
     obj.instance_variables.to_h { |key| [key.to_s.delete_prefix("@"), obj.instance_variable_get(key)] }
   end
 
-  def self.resumable(name, index, args)
+  def self.resumable(name, index, args, &block)
     roots = []
     encoder = Encoder.new(nil, roots, name, :callback)
-    request = "I".b + args.map { |v| encoder.encode(v) }.join
+    request = block ? "P".b + encoder.encode(block) : "I".b
+    request << args.map { |v| encoder.encode(v) }.join
     depth = Thread.current[:gruby_call_depth].to_i
     raise SystemStackError, "gruby callback nesting" if depth >= 16
     token = nil

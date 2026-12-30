@@ -104,6 +104,12 @@ static VALUE calculate(VALUE self, VALUE target, VALUE x) {
   VALUE z = rb_funcall(target, rb_intern("adjust"), 1, y);
   return INT2NUM(NUM2INT(z) + 1);
 }
+static VALUE yield_twice(VALUE self, VALUE item) {
+  if (rb_block_given_p() && !rb_respond_to(rb_block_proc(), rb_intern("call")))
+    rb_raise(rb_eArgError, "invalid block");
+  VALUE result = rb_yield(item);
+  return rb_yield_values(2, result, item);
+}
 static void release_count(void *p) {
   if (*(int *)p > 0)
     fprintf(stderr, "flags released %d\n", *(int *)p);
@@ -147,6 +153,7 @@ static VALUE pair_read(VALUE self) {
 }
 static void register_objects(VALUE flags) {
   gruby_define_callback_method(flags, "calculate", calculate, 2);
+  gruby_define_callback_method(flags, "yield_twice", yield_twice, 1);
   rb_define_singleton_method(flags, "count_calls", count_calls, 0);
   rb_define_singleton_method(flags, "change_then_raise", change_then_raise, 2);
   rb_define_singleton_method(flags, "callback", callback, 1);

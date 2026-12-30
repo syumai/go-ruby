@@ -70,7 +70,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
     }
     if (cap - used < 3)
       return -1;
-    memcpy(out + used, "!8", 3);
+    memcpy(out + used, "!9", 3);
     return used + 3;
   }
   if (!ready || index >= gruby_sdk_state.method_count ||
@@ -82,6 +82,11 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
   VALUE argv[65];
   int instance = m.both == 2, count = 0;
   gruby_sdk_state.saved = gruby_sdk_state.used = gruby_sdk_state.nrefs = 0;
+  if (gruby_sdk_state.block) {
+    gruby_sdk_state.block = g_decode(&in, &n, 0);
+    if (TYPE(gruby_sdk_state.block) != 'o')
+      g_fail();
+  }
   while (n > 0) {
     if (count >= 64 + instance)
       return -1;

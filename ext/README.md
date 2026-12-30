@@ -232,6 +232,14 @@ thread, runs the method inside the original CRuby VM and resumes C with the
 return value. A Ruby exception unwinds the native invocation. VM teardown
 wakes and joins all suspended workers in reverse call order.
 
+Protocol 9 forwards Ruby blocks to callback methods. Use
+`rb_block_given_p`, `rb_block_proc`, `rb_yield`, `rb_yield_values`
+or `rb_yield_values2`. A Proc stays in Ruby and its handle expires when
+the invocation ends. These methods can also use `rb_funcallv` and
+`rb_respond_to` to call back into Ruby. A block can invoke another
+callback method. Exceptions and nonlocal exits such as `break` unwind
+suspended calls. Ordinary synchronous SDK methods do not receive blocks.
+
 For long-running native loops, call `rb_thread_check_ints()` periodically.
 It unwinds the method if the host has cancelled this VM. To release
 method-local resources first, poll `gruby_interrupted()`, release them,

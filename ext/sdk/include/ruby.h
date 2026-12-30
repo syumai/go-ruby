@@ -64,7 +64,7 @@ typedef struct {
   struct g_value yes, no;
   VALUE slots[4096], refs[4096];
   int used, nrefs;
-  VALUE declared;
+  VALUE declared, block;
   char error[1024];
   VALUE classes[32], bases[32];
   int nclasses;

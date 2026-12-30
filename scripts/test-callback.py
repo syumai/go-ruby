@@ -70,7 +70,7 @@ def disconnect(addr, ready, concurrent, log):
             time.sleep(0.02)
         if concurrent:
             # Another VM must be able to call this same module while the
-            # first worker has two native stack frames suspended in Ruby.
+            # first worker has two rb_funcall frames and a yield suspended.
             check_answer(addr)
     if not concurrent:
         check_answer(addr)
@@ -101,8 +101,11 @@ run lambda { |env|
   obj.define_singleton_method(:adjust) do |n|
     if env["PATH_INFO"] == "/wait"
       next Flags.calculate(obj, 40) if n == 39
-      File.write("/data/waiting", "ready")
-      loop {}
+      Flags.yield_twice(n) do |value|
+        raise "lost block argument" unless value == 40
+        File.write("/data/waiting", "ready")
+        loop {}
+      end
     end
     n + 1
   end

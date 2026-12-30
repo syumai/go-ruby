@@ -178,6 +178,10 @@ static inline VALUE rb_str_cat(VALUE v, const char *ptr, long n) {
 // Read attribute snapshots without re-entering the guest or retaining its
 // objects.
 static inline int rb_respond_to(VALUE obj, ID id) {
+  if (gruby_sdk_state.callback) {
+    VALUE name = ID2SYM(id);
+    return RTEST(gruby_sdk_state.callback(obj, "respond_to?", 1, &name));
+  }
   return TYPE(obj) == T_STRING && !strcmp(id, "encoding");
 }
 static inline VALUE rb_funcall(VALUE obj, ID id, int argc, ...) {
@@ -205,6 +209,44 @@ static inline VALUE rb_funcall(VALUE obj, ID id, int argc, ...) {
     return obj;
   }
   g_fail();
+}
+static inline VALUE rb_funcallv(VALUE obj, ID id, int argc, const VALUE *args) {
+  if (argc < 0 || argc > 64 || (argc && !args))
+    g_fail();
+  if (gruby_sdk_state.callback)
+    return gruby_sdk_state.callback(obj, id, argc, args);
+  if (!argc)
+    return rb_funcall(obj, id, 0);
+  if (argc == 1)
+    return rb_funcall(obj, id, 1, args[0]);
+  g_fail();
+}
+static inline int rb_block_given_p(void) {
+  return gruby_sdk_state.block != Qnil;
+}
+static inline VALUE rb_block_proc(void) {
+  if (!rb_block_given_p())
+    rb_raise(rb_eArgError, "tried to create Proc object without a block");
+  return gruby_sdk_state.block;
+}
+static inline VALUE rb_yield_values2(int count, const VALUE *values) {
+  if (!rb_block_given_p())
+    rb_raise(rb_define_class("LocalJumpError", rb_cObject), "no block given");
+  return rb_funcallv(rb_block_proc(), "call", count, values);
+}
+static inline VALUE rb_yield(VALUE item) {
+  return rb_yield_values2(1, &item);
+}
+static inline VALUE rb_yield_values(int count, ...) {
+  if (count < 0 || count > 64)
+    g_fail();
+  VALUE args[64];
+  va_list ap;
+  va_start(ap, count);
+  for (int i = 0; i < count; i++)
+    args[i] = va_arg(ap, VALUE);
+  va_end(ap);
+  return rb_yield_values2(count, args);
 }
 static inline VALUE rb_obj_as_string(VALUE v) {
   if (!v)

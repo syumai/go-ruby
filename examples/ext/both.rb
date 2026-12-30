@@ -208,3 +208,24 @@ begin
 rescue FrozenError
   raise unless pair.values == [:updated, false, 3]
 end
+
+begin
+  Flags.yield_twice(1)
+  raise "missing block accepted"
+rescue LocalJumpError
+end
+raise unless Flags.yield_twice(21) { |x, y| y ? x + y : x } == 42
+raise unless Flags.yield_twice(item) { |x| break x }.equal?(item)
+begin
+  Flags.yield_twice(item) { raise ArgumentError, "yielded" }
+  raise "lost block exception"
+rescue ArgumentError => e
+  raise unless e.message == "yielded"
+end
+answer = Flags.yield_twice(item) do |x, y|
+  GC.start
+  next Flags.yield_twice(20) { |a, b| b ? a + b : a + 1 } unless y
+  raise unless y.equal?(item)
+  x + 1
+end
+raise unless answer == 42

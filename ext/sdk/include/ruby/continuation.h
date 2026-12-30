@@ -63,7 +63,7 @@ static int g_step(g_vm *vm, int index, unsigned char *input, int length,
   g_job *job = vm->top;
   int result = -1;
   int aborting = index == -2 || (length == 5 && *input == 'X');
-  if (length && *input == 'I') {
+  if (length && (*input == 'I' || *input == 'P')) {
     if (vm->depth >= 16)
       goto done;
     job = calloc(1, sizeof(*job));
@@ -78,6 +78,8 @@ static int g_step(g_vm *vm, int index, unsigned char *input, int length,
     vm->depth++;
     job->state.vm = vm;
     job->state.callback = g_callback;
+    // Protocol 9 sends an opaque Proc before the positional arguments.
+    job->state.block = *input == 'P' ? Qtrue : Qnil;
     job->state.method_count = gruby_sdk_state.method_count;
     memcpy(job->state.methods, gruby_sdk_state.methods, sizeof(job->state.methods));
     job->index = index;
