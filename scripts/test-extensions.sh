@@ -34,6 +34,21 @@ GRUBYNATIVE=load check_extension native load
 for mode in link load; do
   GRUBYNATIVE=$mode "$gruby" test -c -ext "$work/native" -ext "$work/flags" -o "$work/check" main.rb both.rb
   "$work/check"
+  if [ "${GRUBY_TEST_OCI:-}" = 1 ]; then
+    runtime="$work/runtime"
+    mkdir -p "$runtime/licenses"
+    loader=$(readelf -l "$work/check" | sed -n 's/.*interpreter: \([^]]*\)].*/\1/p')
+    cp -L "$loader" "$runtime/"
+    for lib in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0; do
+      cp -L "$(cc -print-file-name="$lib")" "$runtime/"
+    done
+    cp /usr/share/doc/libc6/copyright "$runtime/licenses/libc6"
+    tag="gruby-$mode:pid-$$"
+    "$gruby" oci -runtime "$runtime" -o "$work/$mode.tar" -tag "$tag" "$work/check"
+    docker load -i "$work/$mode.tar"
+    docker run --rm --network none --pull never "$tag"
+    docker image rm "$tag" >/dev/null
+  fi
 done
 
 # A stale adapter directory can have matching manifest strings while

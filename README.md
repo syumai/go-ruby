@@ -194,7 +194,7 @@ gruby test -c -o checks
 | `gruby rack build [-ext DIR ...] -o server config.ru` | Build a standalone HTTP server |
 | `gruby build -list script.rb` | Preview guest file sizes and paths |
 | `gruby mod lock [-update rack] candidates.txt` | Resolve pinned candidates in guest Bundler |
-| `gruby oci -o image.tar server-linux` | Package a static Linux executable |
+| `gruby oci [-runtime dir] -o image.tar server-linux` | Package a Linux executable with optional runtime libraries |
 | `gruby mod download [gems.txt]` | Populate and verify the gem cache |
 | `gruby gem install -dir vendor gems.txt` | Install verified gem files |
 | `gruby ext sdk DIR` | Export the bundled C header and entry adapter |

@@ -233,10 +233,29 @@ docker run --rm --pull=never -p 127.0.0.1:9292:9292 local-rack:demo
 
 The archive contains a static Linux arm64 or amd64 executable and a tmp
 directory. It runs as UID and GID 65532 with ADDR set to 0.0.0.0:9292.
-No shell, host libraries or CA bundle is included. Use an appropriate
-base image for dynamically linked binaries. Native extensions may need
-a target C compiler and matching system libraries. The Linux arm64 Rack
-example was verified with Docker on an arm64 host.
+The default image includes no shell, host libraries or CA bundle.
+The Linux arm64 Rack example was verified with Docker on an arm64 host.
+
+For a dynamically linked Linux executable, prepare a trusted flat directory
+of regular files from the target system. Copy the ELF interpreter under its
+basename and shared libraries under their SONAMEs. Dereference symlinks
+while copying. Put accompanying notices in regular files directly under
+`runtime/licenses/`.
+
+```sh
+gruby oci -runtime runtime -tag local-rack:native -o native.tar server-linux
+docker load -i native.tar
+```
+
+The packager inspects ELF headers without running the executable. It checks
+the interpreter under /lib or /lib64, direct and transitive DT_NEEDED entries
+and required ELF version names. It includes every supplied library, including
+those for dynamically loaded extensions. Supply those dependencies explicitly
+and test the resulting image. Embedded modules, runtime file lookups and
+individual symbol availability cannot be inferred from the executable alone.
+The image stores the notices under /usr/share/licenses. The executable's
+`licenses` command covers its own bundle, separate from these image files.
+See the [offline Docker test](../scripts/test-oci-runtime.sh).
 
 ## Native runner cache
 

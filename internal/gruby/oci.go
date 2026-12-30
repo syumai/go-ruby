@@ -28,6 +28,7 @@ func (d descriptor) path() string { return "blobs/" + strings.Replace(d.Digest, 
 func oci(ctx context.Context, args []string, out, diag io.Writer) int {
 	f := flag.NewFlagSet("gruby oci", flag.ContinueOnError)
 	f.SetOutput(diag)
+	runtimeDir := f.String("runtime", "", "directory of Linux shared libraries and licenses")
 	tag := f.String("tag", "gruby:latest", "local image name:tag")
 	dst := f.String("o", "image.tar", "new OCI image archive")
 	if err := f.Parse(args); err != nil {
@@ -37,10 +38,10 @@ func oci(ctx context.Context, args []string, out, diag io.Writer) int {
 		return 2
 	}
 	if f.NArg() != 1 || !regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`).MatchString(*tag) {
-		fmt.Fprintln(diag, "usage: gruby oci [-o image.tar] [-tag name:tag] linux-binary")
+		fmt.Fprintln(diag, "usage: gruby oci [-runtime dir] [-o image.tar] [-tag name:tag] linux-binary")
 		return 2
 	}
-	if err := writeImage(ctx, f.Arg(0), *dst, *tag); err != nil {
+	if err := writeImage(ctx, f.Arg(0), *dst, *tag, *runtimeDir); err != nil {
 		fmt.Fprintln(diag, err)
 		return 1
 	}
@@ -48,9 +49,9 @@ func oci(ctx context.Context, args []string, out, diag io.Writer) int {
 	return 0
 }
 
-// writeImage only accepts self-contained binaries. Both the OCI index and
+// Both the OCI index and
 // Docker load manifest reference the same uncompressed content-addressed layer.
-func writeImage(ctx context.Context, src, dst, tag string) error {
+func writeImage(ctx context.Context, src, dst, tag, runtimeDir string) error {
 	exe, err := os.Open(src)
 	if err != nil {
 		return err
@@ -65,13 +66,20 @@ func writeImage(ctx context.Context, src, dst, tag string) error {
 		return fmt.Errorf("build with GOOS=linux: %w", err)
 	}
 	arch := map[elf.Machine]string{elf.EM_X86_64: "amd64", elf.EM_AARCH64: "arm64"}[e.Machine]
-	if arch == "" || e.Type != elf.ET_EXEC || e.Data != elf.ELFDATA2LSB || e.Class != elf.ELFCLASS64 {
-		return fmt.Errorf("expected a static Linux amd64 or arm64 executable")
+	if arch == "" || (e.Type != elf.ET_EXEC && e.Type != elf.ET_DYN) || e.Data != elf.ELFDATA2LSB || e.Class != elf.ELFCLASS64 {
+		return fmt.Errorf("expected a Linux amd64 or arm64 executable")
 	}
+	dynamic := e.Type == elf.ET_DYN
 	for _, p := range e.Progs {
 		if p.Type == elf.PT_INTERP || p.Type == elf.PT_DYNAMIC {
-			return fmt.Errorf("dynamic executable needs a base image with its libraries")
+			dynamic = true
 		}
+	}
+	if dynamic && runtimeDir == "" {
+		return fmt.Errorf("dynamic executable needs -runtime with its loader and shared libraries")
+	}
+	if !dynamic && runtimeDir != "" {
+		return fmt.Errorf("-runtime requires a dynamic executable")
 	}
 	layer, err := os.CreateTemp(filepath.Dir(dst), ".layer-*")
 	if err != nil {
@@ -89,6 +97,11 @@ func writeImage(ctx context.Context, src, dst, tag string) error {
 	}
 	if _, err = io.CopyN(lw, exe, info.Size()); err != nil {
 		return err
+	}
+	if dynamic {
+		if err := writeRuntime(ctx, lw, e, runtimeDir); err != nil {
+			return err
+		}
 	}
 	if err = lw.Close(); err != nil {
 		return err
@@ -139,7 +152,11 @@ func writeImage(ctx context.Context, src, dst, tag string) error {
 		}
 		return d, put(name, d.Size, strings.NewReader(string(b)))
 	}
-	config, err := write("", media+"config.v1+json", obj{"architecture": arch, "os": "linux", "config": obj{"User": "65532:65532", "Entrypoint": []string{"/app"}, "Env": []string{"ADDR=0.0.0.0:9292"}}, "rootfs": obj{"type": "layers", "diff_ids": []string{blob.Digest}}})
+	env := []string{"ADDR=0.0.0.0:9292"}
+	if dynamic {
+		env = append(env, "LD_LIBRARY_PATH=/lib:/lib64")
+	}
+	config, err := write("", media+"config.v1+json", obj{"architecture": arch, "os": "linux", "config": obj{"User": "65532:65532", "Entrypoint": []string{"/app"}, "Env": env}, "rootfs": obj{"type": "layers", "diff_ids": []string{blob.Digest}}})
 	if err != nil {
 		return err
 	}

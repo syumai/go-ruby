@@ -108,7 +108,7 @@ func evaluateFS(ctx context.Context, tree fs.FS, args []string, in *os.File, out
 		fmt.Fprintln(diagnostics, "       gruby run -ext DIR [-ext DIR ...] script.rb [args...]")
 		fmt.Fprintln(diagnostics, "       gruby build [-ext DIR ...] [-o executable] script.rb")
 		fmt.Fprintln(diagnostics, "       gruby test [-isolate] [-ext DIR ...] [-c [-o executable]] [files or directories]")
-		fmt.Fprintln(diagnostics, "       gruby oci [-o image.tar] [-tag name:tag] linux-binary")
+		fmt.Fprintln(diagnostics, "       gruby oci [-runtime dir] [-o image.tar] [-tag name:tag] linux-binary")
 		fmt.Fprintln(diagnostics, "       gruby rack run|build [-ext DIR ...] [options] [config.ru]")
 		fmt.Fprintln(diagnostics, "       gruby mod download [gems.txt] | gruby mod lock [-update names] candidates.txt")
 		fmt.Fprintln(diagnostics, "       gruby gem install [-dir vendor] pins.txt")
