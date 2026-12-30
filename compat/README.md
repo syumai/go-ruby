@@ -126,6 +126,12 @@ all Test::Unit or Minitest files load, or an RSpec summary without load errors.
 Minitest may print a partial summary after a load failure. A missing summary, zero tests, a nonzero exit,
 a pending or skipped test, a failure or an error all keep the suite incomplete.
 
+For large recursive packing examples the test apps set `GRUBY_MAX_MEMORY=1073741824`
+per VM. This is a growth ceiling. Ordinary apps still default to 256 MiB.
+Run `python3 compat/gem_report.py` to print a Markdown checklist. Use a
+fresh report directory for a single run, since targeted runs only replace
+reports for the gems selected.
+
 Per-mode logs, build logs and per-gem JSON reports are in `bin/gemtests`.
 The reports record suite-level native loading. Individual calls can still use
 the fallbacks documented in the [extension checklist](../docs/rails-c-extensions.md).
@@ -136,6 +142,12 @@ children run synchronously in fresh Wasm sessions with private copies of the
 packaged filesystem and at most two levels of nesting. They inherit no host
 descriptors, mounted data, mail callback or database pools. Each VM has its
 own memory limit. Native code linked or loaded by the app remains trusted.
+
+For `system("ruby", ...)` under a subdirectory of guest `/tmp`, the child
+also receives a copy of the working directory with at most 512 entries,
+256 KiB per file and 512 KiB of encoded setup data. Symlinks are copied
+without following them. Output redirection is applied in the parent.
+The command does not invoke a host shell.
 
 This mode supports a subset of Ruby argv, buffered pipe redirection, tasks
 that run on join and one-shot Ractors using retained source and marshalled

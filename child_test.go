@@ -7,6 +7,18 @@ import (
 
 func TestGuestProcesses(t *testing.T) {
 	for _, test := range []struct{ script, want string }{
+		{`require "tmpdir"
+ Dir.mktmpdir do |root|
+   Dir.chdir(root) do
+     Dir.mkdir("real")
+     File.write("real/test.rb", "puts 42")
+     File.symlink("real", "link")
+     File.write("check.rb", 'require "link/test"; require "real/test"')
+     p system("ruby", "-I.", "check.rb", out: "out", err: "out")
+     p File.read("out")
+     p system("sh", "-c", "exit 0")
+   end
+ end`, "true\n\"42\\n\"\nnil\n"},
 		{`require "open3"
  out, status = Open3.capture2e("ruby", "-e", "puts Dir.pwd; warn 'hello'", chdir: "/tmp")
  p out, status.success?`, "\"/tmp\\nhello\\n\"\ntrue\n"},

@@ -25,7 +25,39 @@ module GuestProcess
     reply
   end
 
-  def self.execute(args, input, fd, cwd = Dir.pwd)
+  # An explicit Ruby script in a temporary working directory may depend
+  # on its siblings. Copy a bounded snapshot, without following symlinks
+  # or exposing parent file descriptors, mounted data or the host shell.
+  def self.temporary_tree(cwd)
+    root = File.realpath(cwd)
+    return "" unless root.start_with?("/tmp/")
+    setup = +"require 'fileutils'\n"
+    setup << "FileUtils.mkdir_p(#{root.dump})\n"
+    queue = [root]
+    remaining = 512
+    until queue.empty?
+      dir = queue.pop
+      Dir.each_child(dir) do |name|
+        raise IOError, "too many guest files" if (remaining -= 1) < 0
+        path = File.join(dir, name)
+        stat = File.lstat(path)
+        if stat.symlink?
+          setup << "File.symlink(#{File.readlink(path).dump}, #{path.dump})\n"
+        elsif stat.directory?
+          queue << path
+          setup << "FileUtils.mkdir_p(#{path.dump})\n"
+        elsif stat.file?
+          raise IOError, "guest file too large" if stat.size > 262144
+          data = File.binread(path).unpack1("H*")
+          setup << "File.binwrite(#{path.dump}, [#{data.dump}].pack('H*'))\n"
+        end
+        raise IOError, "guest snapshot too large" if setup.bytesize > 524288
+      end
+    end
+    setup
+  end
+
+  def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: false)
     env = ENV.to_h
     env.update(args.shift) if Hash === args.first
     exe = args.shift
@@ -34,6 +66,7 @@ module GuestProcess
     paths = []
     source = []
     setup = +"ENV.update(#{env.inspect})\n"
+    setup << temporary_tree(cwd) if snapshot
     setup << "Dir.chdir(#{cwd.dump})\n"
     setup << "GuestProcess.fd = #{Integer(fd)}\n" if fd
     while (arg = args.first) && arg.start_with?("-")
@@ -52,6 +85,7 @@ module GuestProcess
       end
     end
     path = source.empty? ? args.shift : "-e"
+    paths = paths.flat_map { |path| path.split(File::PATH_SEPARATOR) }
     setup << "$LOAD_PATH.unshift(*#{paths.inspect})\nARGV.replace(#{args.inspect})\n"
     setup << "$0 = #{(path || "-").dump}\n"
     preload.each { |lib| setup << "require #{lib.dump}\n" }
@@ -186,7 +220,33 @@ end
 
 module Kernel
   def spawn(*args) = GuestProcess.spawn(args)
-  module_function :spawn
+  def system(*args)
+    opts = Hash === args.last ? args.pop.dup : {}
+    exception = opts.delete(:exception)
+    cwd = File.expand_path(opts.delete(:chdir) || Dir.pwd)
+    out = opts.delete(:out) || $stdout
+    err = opts.delete(:err) || $stderr
+    raise ArgumentError, "unsupported guest redirection" unless opts.empty?
+    begin
+      result = GuestProcess.execute(args, "", nil, cwd, snapshot: true)
+    rescue Errno::ENOENT
+      raise if exception
+      return nil
+    end
+    if out == err || err == [:child, :out]
+      writes = [[out, result["stdout"] + result["stderr"]]]
+    else
+      writes = [[out, result["stdout"]], [err, result["stderr"]]]
+    end
+    writes.each do |dest, data|
+      next if dest == File::NULL
+      String === dest ? File.binwrite(dest, data) : dest.write(data)
+    end
+    ok = result["status"].zero?
+    raise RuntimeError, "guest Ruby exited with status #{result['status']}" if exception && !ok
+    ok
+  end
+  module_function :spawn, :system
 end
 
 module Process
