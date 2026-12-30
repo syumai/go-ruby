@@ -2,15 +2,20 @@
 // The guest never supplies a library path, address or ffi_cif.
 #include <ruby.h>
 #include <ffi.h>
-_Noreturn void gr_ffi_error(void) { rb_raise(rb_eArgError,"invalid FFI conversion"); }
+_Noreturn void gr_ffi_error(void) {
+  rb_raise(rb_eArgError, "invalid FFI conversion");
+}
 int gr_ffi_int(uintptr_t v) { return NUM2INT((VALUE)v); }
 unsigned long gr_ffi_ulong(uintptr_t v) { return NUM2ULONG((VALUE)v); }
 char *gr_ffi_string(uintptr_t v) { return RSTRING_PTR((VALUE)v); }
-ffi_arg gr_ffi_run(int,uintptr_t *,ffi_type **,ffi_type *,void *,char *,char *);
+ffi_arg gr_ffi_run(int, uintptr_t *, ffi_type **, ffi_type *, void *, char *,
+                   char *);
 
 static VALUE g_ffi_call(int argc, VALUE *argv, VALUE self) {
-  if (argc < 2 || argc > 4) rb_raise(rb_eArgError, "invalid FFI arity");
-  if (!RB_INTEGER_TYPE_P(argv[0])) rb_raise(rb_eArgError, "invalid operation");
+  if (argc < 2 || argc > 4)
+    rb_raise(rb_eArgError, "invalid FFI arity");
+  if (!RB_INTEGER_TYPE_P(argv[0]))
+    rb_raise(rb_eArgError, "invalid operation");
   int64_t op = NUM2LL(argv[0]);
   int n = argc - 1;
   VALUE args[3];
@@ -34,12 +39,14 @@ static VALUE g_ffi_call(int argc, VALUE *argv, VALUE self) {
     function = (void *)memcmp;
     Check_Type(argv[1], T_STRING);
     Check_Type(argv[2], T_STRING);
-    if (!RB_INTEGER_TYPE_P(argv[3])) rb_raise(rb_eArgError, "invalid length");
+    if (!RB_INTEGER_TYPE_P(argv[3]))
+      rb_raise(rb_eArgError, "invalid length");
     int64_t len = NUM2LL(argv[3]);
     if (len < 0 || len > RSTRING_LEN(argv[1]) || len > RSTRING_LEN(argv[2]))
       rb_raise(rb_eArgError, "buffer length out of range");
   } else if (op == 3 && n == 1) {
-    if (!RB_INTEGER_TYPE_P(argv[1])) rb_raise(rb_eArgError, "invalid integer");
+    if (!RB_INTEGER_TYPE_P(argv[1]))
+      rb_raise(rb_eArgError, "invalid integer");
     int64_t x = NUM2LL(argv[1]);
     if (argv[1]->type == 'U' || x <= INT_MIN || x > INT_MAX)
       rb_raise(rb_eArgError, "integer out of range");
@@ -64,15 +71,19 @@ static VALUE g_ffi_call(int argc, VALUE *argv, VALUE self) {
       }
     }
   }
-  for (int i=0;i<n;i++) words[i]=(uintptr_t)args[i];
-  ffi_arg result=gr_ffi_run(n,words,types,ret,function,
-      op==2 ? RSTRING_PTR(argv[1]) : NULL, op==2 ? RSTRING_PTR(argv[2]) : NULL);
-  return ret == &ffi_type_ulong ? ULONG2NUM(result) : INT2NUM((int)(ffi_sarg)result);
+  for (int i = 0; i < n; i++)
+    words[i] = (uintptr_t)args[i];
+  ffi_arg result = gr_ffi_run(n, words, types, ret, function,
+                              op == 2 ? RSTRING_PTR(argv[1]) : NULL,
+                              op == 2 ? RSTRING_PTR(argv[2]) : NULL);
+  return ret == &ffi_type_ulong ? ULONG2NUM(result)
+                                : INT2NUM((int)(ffi_sarg)result);
 }
 extern void Init_ffi_c(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_ffi
 void Init_gruby_ffi(void) {
   Init_ffi_c();
-  rb_define_singleton_method(rb_define_module("FFI"), "__native_call", g_ffi_call, -1);
+  rb_define_singleton_method(rb_define_module("FFI"), "__native_call",
+                             g_ffi_call, -1);
 }

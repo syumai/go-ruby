@@ -5,24 +5,8 @@
 #include <openssl/err.h>
 #include <openssl/rand.h>
 
-typedef long rb_len_t;
-#define RB_LEN_MAX LONG_MAX
-#define NUM2LEN NUM2LONG
-#define RSTRING_LENINT(v) ((int)RSTRING_LEN(v))
-#define rb_intern_const rb_intern
-#define ALLOCV(tmp, n) ((tmp) = rb_str_new(NULL, n), (void *)RSTRING_PTR(tmp))
-#define ALLOCV_END(tmp) ((void)(tmp))
-#define ossl_raise(klass, msg) rb_raise(klass, "%s", msg)
-#define rb_jump_tag(state) g_fail()
-#define ossl_clear_error ERR_clear_error
-static VALUE mOSSL, eOSSLError, eRandomError;
-struct ossl_err_state { int unused; };
-// The SDK doesn't release a host GVL or migrate libcrypto error queues.
-#define ossl_err_state_save(es) ((void)(es))
-#define ossl_err_state_restore(es) ((void)(es))
-#define ossl_nogvl(fn, args, unblock, ctx, state) (*(state) = 0, fn(args))
-
-static inline void rb_str_set_len(VALUE str, rb_len_t len) {
+static VALUE mOSSL, eOSSLError, eRandomError, eHMACError, eCipherError;
+static inline void rb_str_set_len(VALUE str, long len) {
   if (len < 0 || (size_t)len > str->capacity || str->borrowed)
     g_fail();
   str->len = len;
@@ -59,8 +43,8 @@ static int rb_get_kwargs(VALUE hash, const ID *keys, int required, int optional,
 // A one-shot call owns one EVP context. On an exception the next invocation
 // or VM close releases it. No EVP pointer enters the guest.
 typedef struct {
-  EVP_MD_CTX *md;
-  EVP_CIPHER_CTX *cipher;
+  void *md;
+  void *cipher;
   bool key_set;
 } g_crypto;
 static void g_crypto_free(void *storage) {
@@ -72,18 +56,261 @@ static void g_crypto_free(void *storage) {
 static g_crypto *g_crypto_state(void) {
   return gruby_vm_data(sizeof(g_crypto), g_crypto_free);
 }
-static void g_hmac_free(void *storage) {
-  EVP_MD_CTX **slot = storage;
-  EVP_MD_CTX_free(*slot);
-  *slot = NULL;
+typedef uintptr_t word;
+#undef rb_intern
+word rb_intern(const char *s) { return (word)s; }
+word gr_ssl_bool(int b) { return (word)(b ? Qtrue : Qfalse); }
+void gr_ssl_reset(void) { g_crypto_free(g_crypto_state()); }
+_Noreturn void gr_ssl_fail(int cipher) {
+  gr_ssl_reset();
+  ERR_clear_error();
+  rb_raise(cipher ? eCipherError : rb_eArgError, "OpenSSL operation failed");
 }
-static EVP_MD_CTX **g_hmac_slot(void) {
-  return &g_crypto_state()->md;
+word gr_ssl_new(const char *p, long n) {
+  if (n < 0 || n > 65535)
+    gr_ssl_fail(0);
+  return (word)rb_str_new(p, n);
 }
-static VALUE eHMACError;
-#undef RTYPEDDATA_DATA
-#define RTYPEDDATA_DATA(obj) (*g_hmac_slot())
-#define GetHMAC(obj, ctx) ((ctx) = *g_hmac_slot())
-#define ossl_want_uninitialized(obj, type) g_hmac_free(g_hmac_slot())
-// EVP_get_digestbyname returns a static digest descriptor.
-#define rb_ivar_set(obj, id, holder) ((void)(holder))
+char *gr_ssl_ptr(word v) { return RSTRING_PTR((VALUE)v); }
+long gr_ssl_len(word v) { return RSTRING_LEN((VALUE)v); }
+long gr_ssl_num(word v) { return NUM2INT((VALUE)v); }
+void gr_ssl_size(word v, long n) { rb_str_set_len((VALUE)v, n); }
+int gr_ssl_scan(int n, word *args, const char *fmt, word **out) {
+  int required = fmt[0] - '0',
+      total = required + (fmt[1] == ':' ? 1 : fmt[1] - '0');
+  if (n < required || n > total || (fmt[1] == ':' && n != total))
+    gr_ssl_fail(0);
+  for (int i = 0; i < total; i++)
+    *out[i] = i < n ? args[i] : 0;
+  return fmt[1] == ':' ? required : n;
+}
+int gr_ssl_kwargs(word hash, const word *keys, int n, int optional, word *out) {
+  ID names[5];
+  VALUE values[5];
+  if (n < 0 || n > 5)
+    gr_ssl_fail(0);
+  for (int i = 0; i < n; i++)
+    names[i] = (ID)keys[i];
+  int count = rb_get_kwargs((VALUE)hash, names, n, optional, values);
+  for (int i = 0; i < count; i++)
+    out[i] = (word)values[i];
+  return count;
+}
+const EVP_MD *gr_ssl_md(word name, volatile word *holder) {
+  VALUE unused;
+  *holder = 0;
+  return ossl_evp_md_fetch((VALUE)name, &unused);
+}
+void **gr_ssl_slot(int cipher) {
+  g_crypto *s = g_crypto_state();
+  return cipher ? &s->cipher : &s->md;
+}
+void gr_ssl_set(word id, word v) {
+  if (!strcmp((const char *)id, "key_set"))
+    g_crypto_state()->key_set = (VALUE)v == Qtrue;
+}
+word gr_ssl_get(word id) {
+  return !strcmp((const char *)id, "key_set") && g_crypto_state()->key_set
+             ? (word)Qtrue
+             : 0;
+}
+static VALUE checked_cipher(VALUE name) {
+  VALUE mode = rb_str_new(RSTRING_PTR(name), RSTRING_LEN(name));
+  const char *s = StringValueCStr(mode);
+  if (strcmp(s, "aes-128-gcm") && strcmp(s, "aes-256-gcm") &&
+      strcmp(s, "aes-192-gcm") && strcmp(s, "aes-192-cbc") &&
+      strcmp(s, "aes-192-ctr") && strcmp(s, "aes-128-cbc") &&
+      strcmp(s, "aes-128-ctr") && strcmp(s, "aes-256-cbc") &&
+      strcmp(s, "aes-256-ctr"))
+    rb_raise(eCipherError, "unsupported cipher");
+  return mode;
+}
+typedef word (*ssl_fn1)(word);
+static ssl_fn1 call_ossl_cipher_encrypt;
+static VALUE ossl_cipher_encrypt(VALUE a) {
+  return (VALUE)call_ossl_cipher_encrypt((word)a);
+}
+static ssl_fn1 call_ossl_cipher_decrypt;
+static VALUE ossl_cipher_decrypt(VALUE a) {
+  return (VALUE)call_ossl_cipher_decrypt((word)a);
+}
+static ssl_fn1 call_ossl_cipher_final;
+static VALUE ossl_cipher_final(VALUE a) {
+  return (VALUE)call_ossl_cipher_final((word)a);
+}
+static ssl_fn1 call_ossl_hmac_digest;
+static VALUE ossl_hmac_digest(VALUE a) {
+  return (VALUE)call_ossl_hmac_digest((word)a);
+}
+typedef word (*ssl_fn2)(word, word);
+static ssl_fn2 call_ossl_cipher_initialize;
+static VALUE ossl_cipher_initialize(VALUE a, VALUE b) {
+  return (VALUE)call_ossl_cipher_initialize((word)a, (word)b);
+}
+static ssl_fn2 call_ossl_cipher_set_key;
+static VALUE ossl_cipher_set_key(VALUE a, VALUE b) {
+  return (VALUE)call_ossl_cipher_set_key((word)a, (word)b);
+}
+static ssl_fn2 call_ossl_cipher_set_iv;
+static VALUE ossl_cipher_set_iv(VALUE a, VALUE b) {
+  return (VALUE)call_ossl_cipher_set_iv((word)a, (word)b);
+}
+static ssl_fn2 call_ossl_cipher_set_auth_tag;
+static VALUE ossl_cipher_set_auth_tag(VALUE a, VALUE b) {
+  return (VALUE)call_ossl_cipher_set_auth_tag((word)a, (word)b);
+}
+static ssl_fn2 call_ossl_cipher_set_auth_data;
+static VALUE ossl_cipher_set_auth_data(VALUE a, VALUE b) {
+  return (VALUE)call_ossl_cipher_set_auth_data((word)a, (word)b);
+}
+static ssl_fn2 call_ossl_hmac_update;
+static VALUE ossl_hmac_update(VALUE a, VALUE b) {
+  return (VALUE)call_ossl_hmac_update((word)a, (word)b);
+}
+static ssl_fn2 call_ossl_rand_bytes;
+static VALUE ossl_rand_bytes(VALUE a, VALUE b) {
+  return (VALUE)call_ossl_rand_bytes((word)a, (word)b);
+}
+typedef word (*ssl_fn3)(word, word, word);
+static ssl_fn3 call_ossl_hmac_initialize;
+static VALUE ossl_hmac_initialize(VALUE a, VALUE b, VALUE c) {
+  return (VALUE)call_ossl_hmac_initialize((word)a, (word)b, (word)c);
+}
+static ssl_fn3 call_ossl_crypto_fixed_length_secure_compare;
+static VALUE ossl_crypto_fixed_length_secure_compare(VALUE a, VALUE b,
+                                                     VALUE c) {
+  return (VALUE)call_ossl_crypto_fixed_length_secure_compare((word)a, (word)b,
+                                                             (word)c);
+}
+typedef word (*ssl_fn0)(int, word *, word);
+static ssl_fn0 call_ossl_cipher_update;
+static VALUE ossl_cipher_update(int n, VALUE *args, VALUE owner) {
+  word words[2];
+  if (n < 0 || n > 2)
+    gr_ssl_fail(0);
+  for (int i = 0; i < n; i++)
+    words[i] = (word)args[i];
+  return (VALUE)call_ossl_cipher_update(n, words, (word)owner);
+}
+static ssl_fn0 call_ossl_cipher_get_auth_tag;
+static VALUE ossl_cipher_get_auth_tag(int n, VALUE *args, VALUE owner) {
+  word words[2];
+  if (n < 0 || n > 2)
+    gr_ssl_fail(0);
+  for (int i = 0; i < n; i++)
+    words[i] = (word)args[i];
+  return (VALUE)call_ossl_cipher_get_auth_tag(n, words, (word)owner);
+}
+static ssl_fn0 call_kdf_pbkdf2_hmac;
+static VALUE kdf_pbkdf2_hmac(int n, VALUE *args, VALUE owner) {
+  word words[2];
+  if (n < 0 || n > 2)
+    gr_ssl_fail(0);
+  for (int i = 0; i < n; i++)
+    words[i] = (word)args[i];
+  return (VALUE)call_kdf_pbkdf2_hmac(n, words, (word)owner);
+}
+static ssl_fn0 call_kdf_hkdf;
+static VALUE kdf_hkdf(int n, VALUE *args, VALUE owner) {
+  word words[2];
+  if (n < 0 || n > 2)
+    gr_ssl_fail(0);
+  for (int i = 0; i < n; i++)
+    words[i] = (word)args[i];
+  return (VALUE)call_kdf_hkdf(n, words, (word)owner);
+}
+void gr_ssl_register(const char *name, void (*fn)(void)) {
+  if (!strcmp(name, "ossl_cipher_encrypt"))
+    call_ossl_cipher_encrypt = (ssl_fn1)fn;
+  if (!strcmp(name, "ossl_cipher_decrypt"))
+    call_ossl_cipher_decrypt = (ssl_fn1)fn;
+  if (!strcmp(name, "ossl_cipher_final"))
+    call_ossl_cipher_final = (ssl_fn1)fn;
+  if (!strcmp(name, "ossl_hmac_digest"))
+    call_ossl_hmac_digest = (ssl_fn1)fn;
+  if (!strcmp(name, "ossl_cipher_initialize"))
+    call_ossl_cipher_initialize = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_cipher_set_key"))
+    call_ossl_cipher_set_key = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_cipher_set_iv"))
+    call_ossl_cipher_set_iv = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_cipher_set_auth_tag"))
+    call_ossl_cipher_set_auth_tag = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_cipher_set_auth_data"))
+    call_ossl_cipher_set_auth_data = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_hmac_update"))
+    call_ossl_hmac_update = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_rand_bytes"))
+    call_ossl_rand_bytes = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_hmac_initialize"))
+    call_ossl_hmac_initialize = (ssl_fn3)fn;
+  if (!strcmp(name, "ossl_crypto_fixed_length_secure_compare"))
+    call_ossl_crypto_fixed_length_secure_compare = (ssl_fn3)fn;
+  if (!strcmp(name, "ossl_cipher_update"))
+    call_ossl_cipher_update = (ssl_fn0)fn;
+  if (!strcmp(name, "ossl_cipher_get_auth_tag"))
+    call_ossl_cipher_get_auth_tag = (ssl_fn0)fn;
+  if (!strcmp(name, "kdf_pbkdf2_hmac"))
+    call_kdf_pbkdf2_hmac = (ssl_fn0)fn;
+  if (!strcmp(name, "kdf_hkdf"))
+    call_kdf_hkdf = (ssl_fn0)fn;
+}
+// Use the upstream cipher lifecycle within one invocation. Authentication
+// must finish before any decrypted output is returned to the guest.
+static VALUE g_crypt(int argc, VALUE *args, VALUE owner) {
+  if (argc != 7)
+    rb_raise(rb_eArgError, "expected seven arguments");
+  int decrypt = RTEST(args[1]);
+  ossl_cipher_initialize(owner, checked_cipher(args[0]));
+  if (decrypt)
+    ossl_cipher_decrypt(owner);
+  else
+    ossl_cipher_encrypt(owner);
+  ossl_cipher_set_key(owner, args[2]);
+  ossl_cipher_set_iv(owner, args[3]);
+  int aead = EVP_CIPHER_flags(EVP_CIPHER_CTX_cipher(g_crypto_state()->cipher)) &
+             EVP_CIPH_FLAG_AEAD_CIPHER;
+  if (aead) {
+    if (decrypt) {
+      if (NIL_P(args[5]) || RSTRING_LEN(args[5]) != 16)
+        gr_ssl_fail(1);
+      ossl_cipher_set_auth_tag(owner, args[5]);
+    }
+    ossl_cipher_set_auth_data(owner, args[4]);
+  }
+  VALUE data = ossl_cipher_update(1, &args[6], owner);
+  VALUE final = ossl_cipher_final(owner);
+  VALUE tag =
+      aead && !decrypt ? ossl_cipher_get_auth_tag(0, NULL, owner) : Qnil;
+  g_crypto_free(g_crypto_state());
+  return rb_ary_new_from_args(3, data, final, tag);
+}
+static VALUE g_digest(VALUE owner, VALUE hash, VALUE key, VALUE data) {
+  ossl_hmac_initialize(owner, key, hash);
+  ossl_hmac_update(owner, data);
+  VALUE result = ossl_hmac_digest(owner);
+  gr_ssl_reset();
+  return result;
+}
+extern void Init_openssl(void);
+#undef GRUBY_INIT
+#define GRUBY_INIT Init_gruby_openssl
+void Init_gruby_openssl(void) {
+  Init_openssl();
+  mOSSL = rb_define_module("OpenSSL");
+  eOSSLError = rb_define_class_under(mOSSL, "OpenSSLError", rb_cObject);
+  VALUE random = rb_define_module_under(mOSSL, "Random");
+  eRandomError = rb_define_class_under(random, "RandomError", eOSSLError);
+  rb_define_module_function(random, "random_bytes", ossl_rand_bytes, 1);
+  rb_define_singleton_method(mOSSL, "fixed_length_secure_compare",
+                             ossl_crypto_fixed_length_secure_compare, 2);
+  eHMACError = rb_define_class_under(mOSSL, "HMACError", eOSSLError);
+  VALUE hmac = rb_define_module_under(mOSSL, "HMAC");
+  rb_define_singleton_method(hmac, "__native_digest", g_digest, 3);
+  VALUE cipher = rb_define_class_under(mOSSL, "Cipher", rb_cObject);
+  eCipherError = rb_define_class_under(cipher, "CipherError", rb_cObject);
+  rb_define_singleton_method(cipher, "__native_crypt", g_crypt, -1);
+  VALUE kdf = rb_define_module_under(mOSSL, "KDF");
+  rb_define_module_function(kdf, "pbkdf2_hmac", kdf_pbkdf2_hmac, -1);
+  rb_define_module_function(kdf, "hkdf", kdf_hkdf, -1);
+}

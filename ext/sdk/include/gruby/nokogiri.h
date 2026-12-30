@@ -52,9 +52,11 @@ static VALUE g_snapshot(VALUE klass, xmlDocPtr doc) {
   xmlFreeDoc(doc);
   if (!text || gruby_sdk_state.count > 4080 || gruby_sdk_state.used > 4080 ||
       (size_t)n + xmlStrlen(text) + gruby_sdk_state.offset + 16 >=
-                   sizeof(gruby_sdk_state.strings)) {
-    if (output) xmlBufferFree(output);
-    if (text) xmlFree(text);
+          sizeof(gruby_sdk_state.strings)) {
+    if (output)
+      xmlBufferFree(output);
+    if (text)
+      xmlFree(text);
     rb_raise(g_syntax, "invalid or oversized document or unsupported XML DTD");
   }
   VALUE markup = rb_utf8_str_new(xmlBufferContent(output), n);
@@ -65,40 +67,43 @@ static VALUE g_snapshot(VALUE klass, xmlDocPtr doc) {
 }
 _Thread_local void *gr_doc;
 typedef uintptr_t word;
-typedef word (*reader)(word,word,word,word,word);
+typedef word (*reader)(word, word, word, word, word);
 static reader read_doc[2];
-static word (*entity)(word,word);
-void gr_xml_reader(int html,reader fn) { read_doc[html]=fn; }
-void gr_xml_entity(word (*fn)(word,word)) { entity=fn; }
+static word (*entity)(word, word);
+void gr_xml_reader(int html, reader fn) { read_doc[html] = fn; }
+void gr_xml_entity(word (*fn)(word, word)) { entity = fn; }
 word gr_xml_text(const char *p) { return (word)rb_utf8_str_new_cstr(p); }
 word gr_xml_num(unsigned n) { return (word)UINT2NUM(n); }
 word gr_xml_double(double d) { return (word)rb_float_new(d); }
 word gr_xml_bool(int b) { return (word)(b ? Qtrue : Qfalse); }
-char *gr_xml_ptr(word w,int cstr) {
-  VALUE v=(VALUE)w;
-  if (cstr) return StringValueCStr(v);
+char *gr_xml_ptr(word w, int cstr) {
+  VALUE v = (VALUE)w;
+  if (cstr)
+    return StringValueCStr(v);
   return RSTRING_PTR(v);
 }
 long gr_xml_len(word w) { return ((VALUE)w)->len; }
 int gr_xml_int(word w) { return NUM2INT((VALUE)w); }
 word gr_xml_list(void) { return (word)rb_ary_new(); }
-word gr_xml_first(word w) { return (word)rb_ary_entry((VALUE)w,0); }
+word gr_xml_first(word w) { return (word)rb_ary_entry((VALUE)w, 0); }
 void gr_xml_handler(word w) { g_handler((VALUE)w); }
 _Noreturn void gr_xml_fail(word msg) {
-  rb_raise(g_syntax,"%s",msg ? RSTRING_PTR((VALUE)msg) : "Could not parse document");
+  rb_raise(g_syntax, "%s",
+           msg ? RSTRING_PTR((VALUE)msg) : "Could not parse document");
 }
-word gr_xml_snapshot(xmlDocPtr doc,word errors) {
-  gr_doc=NULL;
-  doc->_private=NULL;
-  VALUE out=g_snapshot(Qnil,doc);
-  rb_ary_push(out,(VALUE)errors);
+word gr_xml_snapshot(xmlDocPtr doc, word errors) {
+  gr_doc = NULL;
+  doc->_private = NULL;
+  VALUE out = g_snapshot(Qnil, doc);
+  rb_ary_push(out, (VALUE)errors);
   return (word)out;
 }
 word gr_xml_description(word *args) {
-  return (word)rb_ary_new_from_args(3,(VALUE)args[0],(VALUE)args[1],(VALUE)args[2]);
+  return (word)rb_ary_new_from_args(3, (VALUE)args[0], (VALUE)args[1],
+                                    (VALUE)args[2]);
 }
-static VALUE g_entity(VALUE self,VALUE name) {
-  return (VALUE)entity((word)self,(word)name);
+static VALUE g_entity(VALUE self, VALUE name) {
+  return (VALUE)entity((word)self, (word)name);
 }
 #define NOKOGIRI_STR_NEW2(ptr) rb_utf8_str_new_cstr((const char *)(ptr))
 #include <gruby/xpath.h>
@@ -107,22 +112,28 @@ static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover) {
   // Never accept arbitrary libxml flags or caller-supplied paths.
   // Reserve room for the error handler before libxml owns a document.
   if (gruby_sdk_state.count > 4060 || gruby_sdk_state.used > 4060 ||
-      gruby_sdk_state.offset + sizeof(g_diagnostic) + 32 >= sizeof(gruby_sdk_state.strings))
+      gruby_sdk_state.offset + sizeof(g_diagnostic) + 32 >=
+          sizeof(gruby_sdk_state.strings))
     rb_raise(g_syntax, "document exceeds SDK limits");
-  VALUE flags = INT2NUM(XML_PARSE_NONET | (RTEST(recover) ? XML_PARSE_RECOVER : 0));
+  VALUE flags =
+      INT2NUM(XML_PARSE_NONET | (RTEST(recover) ? XML_PARSE_RECOVER : 0));
   VALUE utf8 = rb_str_new_cstr("UTF-8");
-  return (VALUE)read_doc[!!RTEST(html)]((word)owner,(word)input,0,(word)utf8,(word)flags);
+  return (VALUE)read_doc[!!RTEST(html)]((word)owner, (word)input, 0, (word)utf8,
+                                        (word)flags);
 }
 extern void Init_nokogiri(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_nokogiri
 void Init_gruby_nokogiri(void) {
   Init_nokogiri();
-  VALUE noko=rb_define_module("Nokogiri");
-  VALUE html=rb_define_module_under(noko,"HTML4");
-  rb_define_method(rb_define_class_under(html,"EntityLookup",rb_cObject),"get",g_entity,1);
+  VALUE noko = rb_define_module("Nokogiri");
+  VALUE html = rb_define_module_under(noko, "HTML4");
+  rb_define_method(rb_define_class_under(html, "EntityLookup", rb_cObject),
+                   "get", g_entity, 1);
   VALUE xml = rb_define_module_under(noko, "XML");
-  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "xpath", g_xpath, 3);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "xpath",
+                             g_xpath, 3);
   g_syntax = rb_define_class_under(xml, "SyntaxError", rb_cObject);
-  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "read_memory", g_read, 3);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"),
+                             "read_memory", g_read, 3);
 }

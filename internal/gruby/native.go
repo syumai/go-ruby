@@ -85,7 +85,20 @@ var sdkLibraries = map[string]struct{ feature, library, directive string }{
 	"sqlite3":  {"sqlite3/sqlite3_native", "sqlite3", "LDFLAGS: -lsqlite3"},
 	"nokogiri": {"nokogiri/nokogiri", "libxml2", "LDFLAGS: -lxml2"},
 	"ffi":      {"ffi_c", "libffi", "pkg-config: libffi"},
-	"openssl":  {"gruby_openssl", "libcrypto", "pkg-config: libcrypto"},
+	"openssl":  {"openssl", "openssl", "pkg-config: openssl"},
+}
+
+// Load partial profiles alongside the built-in Wasm features and Ruby wrappers.
+var sdkLoaders = map[string]string{
+	"date/date_core":                 "gruby_date",
+	"bigdecimal/bigdecimal":          "gruby_bigdecimal",
+	"msgpack/msgpack/msgpack":        "gruby_msgpack",
+	"json/json/ext/generator":        "gruby_json",
+	"json/json/ext/parser":           "gruby_json_parser",
+	"sqlite3/sqlite3/sqlite3_native": "gruby_sqlite3",
+	"ffi/ffi_c":                      "gruby_ffi",
+	"nokogiri/nokogiri/nokogiri":     "gruby_nokogiri",
+	"openssl/openssl":                "gruby_openssl",
 }
 
 func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]string, error) {
@@ -165,13 +178,8 @@ func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]stri
 				return nil, err
 			}
 			loader := f.Feature
-			if (name == "date" && loader == "date_core") || (name == "bigdecimal" && loader == "bigdecimal") ||
-				(name == "msgpack" && loader == "msgpack/msgpack") || name == "json" || name == "sqlite3" || name == "ffi" || name == "nokogiri" {
-				// Preserve the built-in Wasm extension and its Ruby wrapper.
-				loader = "gruby_" + name
-				if f.Feature == "json/ext/parser" {
-					loader += "_parser"
-				}
+			if alias := sdkLoaders[name+"/"+f.Feature]; alias != "" {
+				loader = alias
 				body = fmt.Sprintf("require %q\n", f.Entry)
 			}
 			wrapper := filepath.Join(dir, "internal/compat/gruby_gems/features", loader+".rb")

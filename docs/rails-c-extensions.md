@@ -16,13 +16,21 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 
 ## 上流 C 拡張の無変更ビルド
 
-対象は下表で「部分」とした 13 件。Gem の `extconf.rb` が生成する全オブジェクトを
+下表で「部分」とした **13 件すべて** で link と load の個別試験に合格。Gem の `extconf.rb` が生成する全オブジェクトを
 ビルドし、上流の `Init_*` で登録した機能を両モードで実行する。
 `ext`、`src`、`include`、`wasm` の原本とビルド後の SHA-256 を比較し、パッケージ内の
 `licenses/<gem-version>/UPSTREAM.sha256` に記録する。個別試験でも Gem を再展開して
 [ソース一覧とビルド対象](../scripts/check-upstream.rb)を照合する。
 SDK ヘッダーによる C API の差し替え、公開メソッドの制限、Ruby ローダーの調整はある。
-チェック済みでも Gem 全 API の互換を意味しない。
+チェック済みでも Gem 全 API の互換を意味しない。ネイティブコードはどちらのモードでもホスト権限で動く。
+
+`sh scripts/test-rails-extensions.sh` で Rails のロックファイルから再検証する。
+13 件の計 14 拡張（JSON は生成と解析の 2 拡張）について、再展開した Gem と照合し、
+自動選択の 6 件と一緒にロードして各 API を呼び出す。
+
+2026-12-30 の macOS arm64 での統合試験では、13 件の 627 ファイルと 176 オブジェクトの一覧を照合した。
+19 件の API 試験は link、load ともに全件合格。Active Support の署名・暗号化と
+Active Record の SQLite メモリ DB も両モードで確認した。
 
 - [x] nio4r 2.8.1 — `Init_nio4r_ext`。4 オブジェクト。ByteBuffer と libev のバックエンド一覧。イベントループは Ruby 版。
 - [x] io-console 0.9.6 — `Init_console`。ANSI 出力とゲスト IO コールバック。ホスト端末操作は非公開。
@@ -36,7 +44,7 @@ SDK ヘッダーによる C API の差し替え、公開メソッドの制限、
 - [x] ffi 1.17.4 — `Init_ffi_c`。23 オブジェクト。`rbffi_SetupCallParams` と `call_blocking_function`。固定の libc 関数のみ。
 - [x] sqlite3 2.12.0 — `Init_sqlite3_native`。6 オブジェクト。接続、SQL の準備・実行、バインドと結果取得。メモリ DB に限定。
 - [x] nokogiri 1.20.0 — `Init_nokogiri`。36 オブジェクト。XML・HTML4 のメモリ読み込み、XPath 変換、文字実体の検索。
-- [ ] openssl 4.1.0
+- [x] openssl 4.1.0 — `Init_openssl`。34 オブジェクト。PBKDF2、HKDF、HMAC、AES、乱数、固定長比較。libssl と libcrypto が必要。
 
 ## ネイティブ SDK の検証状況
 

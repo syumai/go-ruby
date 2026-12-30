@@ -166,7 +166,11 @@ def compile(root, name, ext)
     File.open("Makefile", "a") do |file|
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
-      if name == "nokogiri"
+      if name == "openssl"
+        file.puts %Q{ossl.o ossl_cipher.o ossl_hmac.o ossl_kdf.o ossl_rand.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_api.h"}
+        file.puts "ossl.o: override CPPFLAGS += -DGR_OSSL_INIT"
+        file.puts "ossl_cipher.o: override CPPFLAGS += -DGR_OSSL_CIPHER"
+      elsif name == "nokogiri"
         file.puts %Q{nokogiri.o xml_document.o html4_document.o xml_xpath_context.o html4_entity_lookup.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts "nokogiri.o: override CPPFLAGS += -DGR_NOKO_INIT"
         file.puts "html4_document.o xml_document.o: override CPPFLAGS += -DGR_NOKO_DOC"
@@ -231,12 +235,13 @@ def compile(root, name, ext)
     FileUtils.mkdir_p(output)
     # Discard unregistered host-only APIs after compiling every upstream
     # translation unit. Keep only symbols reachable from the module entry.
-    prune = %w[date bigdecimal msgpack json sqlite3 ffi nokogiri].include?(name)
+    prune = %w[date bigdecimal msgpack json sqlite3 ffi nokogiri openssl].include?(name)
     darwin = RUBY_PLATFORM.include?("darwin")
     flags = prune ? (darwin ? ["-flto"] : %w[-ffunction-sections -fdata-sections]) : []
     run("make", "-j4", "gruby-objects", "CFLAGS=#{CFG['CFLAGS']} -fPIC -Werror=implicit-function-declaration #{flags.join(' ')}")
     cc = Shellwords.split(ENV["CC"] || CFG["CC"])
     adapter = case name
+    when "openssl" then ["-include", "gruby/openssl.h", *Shellwords.split(IO.popen(%w[pkg-config --cflags openssl], &:read))]
     when "nokogiri"
       inc = darwin ? ["-I#{IO.popen(%w[xcrun --show-sdk-path], &:read).strip}/usr/include/libxml2"] :
         Shellwords.split(IO.popen(%w[pkg-config --cflags libxml-2.0], &:read))
@@ -269,7 +274,7 @@ def compile(root, name, ext)
     libs = name == "nokogiri" ? ["-lxml2"] : []
     libs = ["-lsqlite3"] if name == "sqlite3"
     if %w[openssl ffi].include?(name)
-      dep = name == "ffi" ? "libffi" : "libcrypto"
+      dep = name == "ffi" ? "libffi" : "openssl"
       libs = Shellwords.split(IO.popen(["pkg-config", "--libs", dep], &:read))
       abort "#{dep} required" unless $?.success?
     end
@@ -450,35 +455,8 @@ def openssl_subset(root, lib, archive)
     abort "native OpenSSL subset requires the 4.1.0 source gem"
   end
   warn "OpenSSL native subset: KDF, HMAC, AES, random bytes and fixed length comparison (system libcrypto)"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
   FileUtils.cp("#{SDK}/include/gruby/openssl.rb", "#{lib}/openssl.rb")
-  File.write("#{dir}/ossl.h", "#include <gruby/openssl.h>\n")
-  File.open("#{dir}/loader.c", "w") do |out|
-    out.puts File.read("#{root}/ext/openssl/ossl_kdf.c")
-    {"ossl" => "ossl_crypto_fixed_length_secure_compare", "ossl_rand" => "ossl_rand_bytes"}.each do |file, method|
-      source = File.read("#{root}/ext/openssl/#{file}.c")
-      out.puts source[/^static VALUE\n#{method}\(.*?^\}/m] || abort("missing #{method}")
-    end
-    source = File.read("#{root}/ext/openssl/ossl_hmac.c")
-    %w[initialize update digest].each do |method|
-      out.puts source[/^static VALUE\nossl_hmac_#{method}\(.*?^\}/m] || abort("missing HMAC #{method}")
-    end
-    out.puts '#include <gruby/openssl_cipher.h>'
-    source = File.read("#{root}/ext/openssl/ossl_cipher.c")
-    # SDK VALUE is a pointer. The upstream IV length round-trips through void *.
-    source.sub!("(int)(VALUE)EVP_CIPHER_CTX_get_app_data", "(int)(intptr_t)EVP_CIPHER_CTX_get_app_data")
-    %w[initialize init update_long set_key set_iv set_auth_data set_auth_tag get_auth_tag update final].each do |method|
-      out.puts source[/^static (?:VALUE|int)\nossl_cipher_#{method}\(.*?^\}/m] || abort("missing cipher #{method}")
-    end
-    out.puts '#include <gruby/openssl_init.h>'
-  end
-  File.write("#{dir}/extconf.rb", <<~'RUBY')
-    require "mkmf"
-    abort "libcrypto with pkg-config required" unless pkg_config("libcrypto")
-    create_makefile("gruby_openssl")
-  RUBY
-  ["gruby/extconf.rb"]
+  ["ext/openssl/extconf.rb"]
 end
 
 gems = {}
@@ -532,7 +510,7 @@ inputs(sources).each do |archive|
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     original = {}
-    if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack json sqlite3 ffi nokogiri].include?(name)
+    if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack json sqlite3 ffi nokogiri openssl].include?(name)
       Dir.glob("{ext,src,include,wasm}/**/*", base: root).sort.each do |path|
         next unless File.file?(File.join(root, path))
         original[path] = Digest::SHA256.file(File.join(root, path)).hexdigest

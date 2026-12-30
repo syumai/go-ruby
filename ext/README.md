@@ -109,11 +109,26 @@ Local .gem files are trusted directly. Other mkmf gems can be tried
 explicitly when their methods fit the SDK. Rebuild older host-CRuby
 packages before passing them to this version of gruby.
 
+### Original sources for the 13 explicit Rails profiles
+
+The [Rails extension checklist](../docs/rails-c-extensions.md) records the
+tested APIs and limitations of each profile. For these pinned gems, gruby runs
+the original extconf.rb and compiles the complete mkmf object list. It checks
+the original files under ext, src, include and wasm before and after the build.
+The package records hashes in `licenses/<gem-version>/UPSTREAM.sha256` and
+the object list for each feature in `gruby-extension.json`.
+
+SDK headers adapt Ruby C API calls at compile time. The linker can discard
+unregistered host-only code. Each profile exposes selected methods to Wasm
+CRuby. Native code runs with host privileges in both modes. Only build and
+run trusted gems. Run `sh scripts/test-rails-extensions.sh` to verify the
+manifests against fresh extractions and exercise the profiles together.
+
 ### Nokogiri memory readers
 
 Select the 1.20.0 source gem explicitly. This partial implementation is
-excluded from automatic lockfile selection. Install system libxml2 headers
-and libraries (macOS Command Line Tools or libxml2-dev and pkg-config on Linux).
+excluded from automatic lockfile selection. Install system libxml2 and libxslt headers
+and libraries (macOS Command Line Tools or libxml2-dev, libxslt1-dev and pkg-config on Linux).
 Both modes require a compatible libxml2 on the target.
 
 ```sh
@@ -122,8 +137,7 @@ GRUBYNATIVE=link gruby build -ext readers.grubyext -o linked main.rb
 GRUBYNATIVE=load gruby build -ext readers.grubyext -o shared main.rb
 ```
 
-The build compiles Nokogiri's XML and HTML4 memory reader functions and
-HTML4 entity lookup from a checksum-pinned archive. A small SDK adapter
+The adapter uses Nokogiri's XML and HTML4 memory readers and HTML4 entity lookup. A small SDK adapter
 copies the root markup, text and first diagnostic into the guest and frees
 the native document before returning. Inputs are UTF-8. The adapter always
 sets NONET and honors only the recovery bit in parser options. XML documents
@@ -140,7 +154,7 @@ The script validates both modes and checks the license reports.
 ### OpenSSL primitives
 
 Build the checksum-pinned source gem explicitly with OpenSSL 3 development
-headers and pkg-config. Both modes require compatible libcrypto on the target.
+headers and pkg-config. Both modes require compatible libssl and libcrypto on the target.
 Include any separately distributed system libraries in your license review.
 
 ```sh
@@ -149,7 +163,7 @@ GRUBYNATIVE=link gruby build -ext crypto.grubyext -o linked main.rb
 GRUBYNATIVE=load gruby build -ext crypto.grubyext -o shared main.rb
 ```
 
-The adapter compiles upstream KDF code and selected HMAC, cipher, random
+The adapter registers upstream KDF, HMAC, cipher, random
 and comparison functions. It supports PBKDF2, HKDF, HMAC.digest, random
 bytes, fixed-length comparison and one-shot AES in GCM, CBC and CTR modes
 with 128, 192 or 256-bit keys within the SDK frame limit. GCM decryption
@@ -224,21 +238,21 @@ The guest can write packed bytes to IO and StringIO. Options, registered
 types and unpacking retain the Wasm implementation.
 Run `sh scripts/test-msgpack.sh` for byte comparisons and round trips.
 
-### JSON generator
+### JSON generation and parsing
 
-`gruby ext build -o generator.grubyext json@3.3.2` compiles the source
-gem's UTF-8 escape code, literal, number and container writers, including
-fpconv and jeaiii. The SDK supplies bounded storage and type dispatch.
+`gruby ext build -o generator.grubyext json@3.3.2` builds both upstream
+features, json/ext/generator and json/ext/parser. The SDK supplies bounded storage and type dispatch.
 The default `JSON.generate` path handles plain arrays, hashes with uniform
 string or symbol keys, UTF-8 strings, symbols, small integers, finite
 floats, booleans and nil. The upstream writers also accept short nonempty
 ASCII strings for indent, space, space_before, object_nl and array_nl.
-Parsing, other options and other input types use Wasm. Run `sh scripts/test-json.sh` for both modes.
+Default `JSON.parse` uses the upstream parser for valid UTF-8 input under
+64000 bytes within SDK limits. Wasm handles parser diagnostics, other
+options and unsupported input types. Run `sh scripts/test-json.sh` for both modes.
 
 ### BigDecimal arithmetic
 
-`gruby ext build -o decimal.grubyext bigdecimal@4.1.4` compiles VpMult,
-VpComp and VpNmlz. The SDK converts split components to bounded native
+`gruby ext build -o decimal.grubyext bigdecimal@4.1.4` uses BigDecimal_mult and VpComp. The SDK converts split components to bounded native
 operands and returns the exact product as decimal text. Finite BigDecimal
 pairs with up to 1143 significant digits per operand and absolute exponents
 up to one million use native ordering, equality and unlimited-precision multiplication.
@@ -281,8 +295,7 @@ run as trusted host code. Run `sh scripts/test-ffi.sh` to verify both modes.
 ### SQLite in memory
 
 `gruby ext build -o db.grubyext sqlite3@2.12.0` requires system SQLite
-headers and libraries. The adapter compiles selected upstream database and
-statement functions. The guest owns Ruby objects and uses per-VM IDs to
+headers and libraries. The adapter uses upstream database and statement methods. The guest owns Ruby objects and uses per-VM IDs to
 reference host SQLite connections and statements. Closing the database
 invalidates all associated statements. VM shutdown closes any remaining
 handles. Explicitly close unused connections and statements. The adapter

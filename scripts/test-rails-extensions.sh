@@ -7,6 +7,7 @@ if [ "$#" -eq 0 ]; then
   export GRUBY_BUNDLER_SHA256=${GRUBY_BUNDLER_SHA256:-06422046a19bb67b046795d744a662f01d03a7c5e8ef44afbc3431f31c8dee2f}
   export GRUBY_GEM_PLATFORM=${GRUBY_GEM_PLATFORM:-arm64-darwin}
 fi
+checker="$PWD/scripts/check-upstream.rb"
 gruby=${GRUBY:-"$PWD/bin/gruby"}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -25,6 +26,7 @@ export GRUBY_BUNDLE_WITHOUT=development:test GRUBY_BUNDLE_PRUNE=1
 cd "$tmp/app"
 "$gruby" ext build -lock Gemfile.lock -o "$tmp/bundle.grubyext"
 "$gruby" ext build -lock Gemfile.lock -o "$tmp/subsets.grubyext" $subsets
+"${GRUBY_RUBY:-ruby}" "$checker" "$tmp/subsets.grubyext" --rails
 for mode in link load; do
   GRUBYNATIVE=$mode "$gruby" build -ext "$tmp/bundle.grubyext" -ext "$tmp/subsets.grubyext" -o "$tmp/$mode" main.rb
   "$tmp/$mode" > "$tmp/results" || { cat "$tmp/results"; exit 1; }

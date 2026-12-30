@@ -41,18 +41,29 @@
 #else
 void gr_ffi_error(void) __attribute__((noreturn));
 static void *call_blocking_function(void *);
-ffi_arg gr_ffi_run(int n, VALUE *args, ffi_type **types, ffi_type *ret, void *fn, char *a, char *b) {
+ffi_arg gr_ffi_run(int n, VALUE *args, ffi_type **types, ffi_type *ret,
+                   void *fn, char *a, char *b) {
   FFIStorage storage[3];
   void *values[3];
-  Type string={.nativeType=NATIVE_STRING}, integer={.nativeType=NATIVE_INT32}, size={.nativeType=NATIVE_ULONG};
+  Type string = {.nativeType = NATIVE_STRING},
+       integer = {.nativeType = NATIVE_INT32},
+       size = {.nativeType = NATIVE_ULONG};
   Type *native[3];
-  for (int i=0;i<n;i++)
-    native[i]=types[i]==&ffi_type_pointer ? &string : types[i]==&ffi_type_sint ? &integer : &size;
-  ffi_arg result=0;
-  rbffi_blocking_call_t call={.function=fn,.ffiValues=values,.retval=&result};
-  rbffi_SetupCallParams(n,args,n,native,storage,values,NULL,0,Qnil);
-  if (a) { storage[0].ptr=a; storage[1].ptr=b; }
-  if (ffi_prep_cif(&call.cif,FFI_DEFAULT_ABI,(unsigned)n,ret,types)!=FFI_OK) gr_ffi_error();
+  for (int i = 0; i < n; i++)
+    native[i] = types[i] == &ffi_type_pointer ? &string
+                : types[i] == &ffi_type_sint  ? &integer
+                                              : &size;
+  ffi_arg result = 0;
+  rbffi_blocking_call_t call = {
+      .function = fn, .ffiValues = values, .retval = &result};
+  rbffi_SetupCallParams(n, args, n, native, storage, values, NULL, 0, Qnil);
+  if (a) {
+    storage[0].ptr = a;
+    storage[1].ptr = b;
+  }
+  if (ffi_prep_cif(&call.cif, FFI_DEFAULT_ABI, (unsigned)n, ret, types) !=
+      FFI_OK)
+    gr_ffi_error();
   call_blocking_function(&call);
   return result;
 }
@@ -60,7 +71,7 @@ ffi_arg gr_ffi_run(int n, VALUE *args, ffi_type **types, ffi_type *ret, void *fn
 #undef NUM2INT
 #undef NUM2ULONG
 #undef StringValueCStr
-#define TYPE(v) ((v)?T_STRING:T_NIL)
+#define TYPE(v) ((v) ? T_STRING : T_NIL)
 int gr_ffi_int(VALUE);
 unsigned long gr_ffi_ulong(VALUE);
 char *gr_ffi_string(VALUE);
@@ -82,17 +93,17 @@ char *gr_ffi_string(VALUE);
 #undef rb_funcall2
 #undef StringValuePtr
 #undef TypedData_Get_Struct
-#define NUM2LONG(v) (gr_ffi_error(),0L)
-#define NUM2LL(v) (gr_ffi_error(),0LL)
-#define NUM2ULL(v) (gr_ffi_error(),0ULL)
-#define NUM2UINT(v) (gr_ffi_error(),0U)
-#define NUM2DBL(v) (gr_ffi_error(),0.0)
-#define rbffi_num2longdouble(v) (gr_ffi_error(),0.0L)
-#define rb_funcall(...) (gr_ffi_error(),Qnil)
-#define rb_funcall2(...) (gr_ffi_error(),Qnil)
+#define NUM2LONG(v) (gr_ffi_error(), 0L)
+#define NUM2LL(v) (gr_ffi_error(), 0LL)
+#define NUM2ULL(v) (gr_ffi_error(), 0ULL)
+#define NUM2UINT(v) (gr_ffi_error(), 0U)
+#define NUM2DBL(v) (gr_ffi_error(), 0.0)
+#define rbffi_num2longdouble(v) (gr_ffi_error(), 0.0L)
+#define rb_funcall(...) (gr_ffi_error(), Qnil)
+#define rb_funcall2(...) (gr_ffi_error(), Qnil)
 #define rb_obj_is_kind_of(...) 0
 #define rb_respond_to(...) 0
 #define StringValuePtr gr_ffi_string
 #define TypedData_Get_Struct(...) gr_ffi_error()
-#define rbffi_Function_ForProc(...) (gr_ffi_error(),Qnil)
+#define rbffi_Function_ForProc(...) (gr_ffi_error(), Qnil)
 #endif

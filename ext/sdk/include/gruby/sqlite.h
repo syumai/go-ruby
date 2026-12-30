@@ -25,13 +25,15 @@ static void g_sql_close(g_sql *state, sqlite3Ruby *db) {
       memset(s, 0, sizeof(*s));
     }
   }
-  if (db->db) sqlite3_close_v2(db->db);
-  state->db_ids[db-state->dbs] = 0;
+  if (db->db)
+    sqlite3_close_v2(db->db);
+  state->db_ids[db - state->dbs] = 0;
   memset(db, 0, sizeof(*db));
 }
 static void g_sql_free(void *data) {
   g_sql *state = data;
-  for (int i = 0; i < G_DB_COUNT; ++i) g_sql_close(state, &state->dbs[i]);
+  for (int i = 0; i < G_DB_COUNT; ++i)
+    g_sql_close(state, &state->dbs[i]);
 }
 static g_sql *g_sql_state(void) {
   return gruby_vm_data(sizeof(g_sql), g_sql_free);
@@ -41,28 +43,44 @@ static sqlite3Ruby *g_sql_db(VALUE v) {
   g_sql *state = g_sql_state();
   int64_t id = NUM2LL(v);
   for (int i = 0; id > 0 && i < G_DB_COUNT; ++i)
-    if (state->db_ids[i] == id) return &state->dbs[i];
+    if (state->db_ids[i] == id)
+      return &state->dbs[i];
   rb_raise(SQL_ERROR, "closed database");
 }
 static sqlite3StmtRuby *g_sql_stmt(VALUE v) {
   g_sql *state = g_sql_state();
   int64_t id = NUM2LL(v);
   for (int i = 0; id > 0 && i < G_STMT_COUNT; ++i)
-    if (state->stmt_ids[i] == id) return &state->stmts[i];
+    if (state->stmt_ids[i] == id)
+      return &state->stmts[i];
   rb_raise(SQL_ERROR, "closed statement");
 }
 static void g_sql_check(sqlite3 *db, int status) {
-  if (status == SQLITE_OK) return;
-  VALUE klass = (status & 255) == SQLITE_CONSTRAINT ?
-      rb_define_class("SQLite3::ConstraintException", rb_cObject) : SQL_ERROR;
+  if (status == SQLITE_OK)
+    return;
+  VALUE klass =
+      (status & 255) == SQLITE_CONSTRAINT
+          ? rb_define_class("SQLite3::ConstraintException", rb_cObject)
+          : SQL_ERROR;
   rb_raise(klass, "%s", sqlite3_errmsg(db));
 }
-#define REQUIRE_OPEN_DB(ctx) do { if (!(ctx)->db) rb_raise(SQL_ERROR, "closed database"); } while (0)
-#define REQUIRE_OPEN_STMT(ctx) do { if (!(ctx)->st) rb_raise(SQL_ERROR, "empty statement"); } while (0)
-void gr_sql_check(sqlite3 *db,int status) { g_sql_check(db,status); }
-_Noreturn void gr_sql_fail(void) { rb_raise(SQL_ERROR,"invalid SQLite operation"); }
-void *gr_sql_get(uintptr_t v,int db) {
-  if (db) return g_sql_db((VALUE)v);
+#define REQUIRE_OPEN_DB(ctx)                                                   \
+  do {                                                                         \
+    if (!(ctx)->db)                                                            \
+      rb_raise(SQL_ERROR, "closed database");                                  \
+  } while (0)
+#define REQUIRE_OPEN_STMT(ctx)                                                 \
+  do {                                                                         \
+    if (!(ctx)->st)                                                            \
+      rb_raise(SQL_ERROR, "empty statement");                                  \
+  } while (0)
+void gr_sql_check(sqlite3 *db, int status) { g_sql_check(db, status); }
+_Noreturn void gr_sql_fail(void) {
+  rb_raise(SQL_ERROR, "invalid SQLite operation");
+}
+void *gr_sql_get(uintptr_t v, int db) {
+  if (db)
+    return g_sql_db((VALUE)v);
   return g_sql_stmt((VALUE)v);
 }
 uintptr_t gr_sql_bool(int b) { return (uintptr_t)(b ? Qtrue : Qfalse); }
@@ -74,11 +92,16 @@ char gr_sql_tag(uintptr_t v) { return TYPE((VALUE)v); }
 int gr_sql_enc(uintptr_t v) { return g_string((VALUE)v)->encoding; }
 long gr_sql_len(uintptr_t v) { return RSTRING_LEN((VALUE)v); }
 char *gr_sql_ptr(uintptr_t v) { return RSTRING_PTR((VALUE)v); }
-uintptr_t gr_sql_text(const char *p,long n) { return (uintptr_t)rb_utf8_str_new(p,n); }
-uintptr_t gr_sql_blob(const char *p,long n) { return (uintptr_t)rb_str_new(p,n); }
-uintptr_t gr_sql_array(long n,const uintptr_t *items) {
-  VALUE out=rb_ary_new2(n);
-  for (long i=0;i<n;i++) rb_ary_push(out,(VALUE)items[i]);
+uintptr_t gr_sql_text(const char *p, long n) {
+  return (uintptr_t)rb_utf8_str_new(p, n);
+}
+uintptr_t gr_sql_blob(const char *p, long n) {
+  return (uintptr_t)rb_str_new(p, n);
+}
+uintptr_t gr_sql_array(long n, const uintptr_t *items) {
+  VALUE out = rb_ary_new2(n);
+  for (long i = 0; i < n; i++)
+    rb_ary_push(out, (VALUE)items[i]);
   return (uintptr_t)out;
 }
 typedef uintptr_t (*sql_fn1)(uintptr_t);
@@ -89,7 +112,8 @@ static sql_fn1 call_total_changes;
 static sql_fn1 call_last_insert_row_id;
 #define last_insert_row_id(a) ((VALUE)call_last_insert_row_id((uintptr_t)(a)))
 static sql_fn1 call_transaction_active_p;
-#define transaction_active_p(a) ((VALUE)call_transaction_active_p((uintptr_t)(a)))
+#define transaction_active_p(a)                                                \
+  ((VALUE)call_transaction_active_p((uintptr_t)(a)))
 static sql_fn1 call_errmsg;
 #define errmsg(a) ((VALUE)call_errmsg((uintptr_t)(a)))
 static sql_fn1 call_errcode_;
@@ -107,55 +131,88 @@ static sql_fn1 call_done_p;
 static sql_fn1 call_column_count;
 #define column_count(a) ((VALUE)call_column_count((uintptr_t)(a)))
 static sql_fn1 call_bind_parameter_count;
-#define bind_parameter_count(a) ((VALUE)call_bind_parameter_count((uintptr_t)(a)))
-typedef uintptr_t (*sql_fn2)(uintptr_t,uintptr_t);
+#define bind_parameter_count(a)                                                \
+  ((VALUE)call_bind_parameter_count((uintptr_t)(a)))
+typedef uintptr_t (*sql_fn2)(uintptr_t, uintptr_t);
 static sql_fn2 call_set_busy_timeout;
-#define set_busy_timeout(a,b) ((VALUE)call_set_busy_timeout((uintptr_t)(a),(uintptr_t)(b)))
+#define set_busy_timeout(a, b)                                                 \
+  ((VALUE)call_set_busy_timeout((uintptr_t)(a), (uintptr_t)(b)))
 static sql_fn2 call_column_name;
-#define column_name(a,b) ((VALUE)call_column_name((uintptr_t)(a),(uintptr_t)(b)))
+#define column_name(a, b)                                                      \
+  ((VALUE)call_column_name((uintptr_t)(a), (uintptr_t)(b)))
 static sql_fn2 call_column_decltype;
-#define column_decltype(a,b) ((VALUE)call_column_decltype((uintptr_t)(a),(uintptr_t)(b)))
-typedef uintptr_t (*sql_fn3)(uintptr_t,uintptr_t,uintptr_t);
+#define column_decltype(a, b)                                                  \
+  ((VALUE)call_column_decltype((uintptr_t)(a), (uintptr_t)(b)))
+typedef uintptr_t (*sql_fn3)(uintptr_t, uintptr_t, uintptr_t);
 static sql_fn3 call_prepare;
-#define prepare(a,b,c) ((VALUE)call_prepare((uintptr_t)(a),(uintptr_t)(b),(uintptr_t)(c)))
+#define prepare(a, b, c)                                                       \
+  ((VALUE)call_prepare((uintptr_t)(a), (uintptr_t)(b), (uintptr_t)(c)))
 static sql_fn3 call_bind_param;
-#define bind_param(a,b,c) ((VALUE)call_bind_param((uintptr_t)(a),(uintptr_t)(b),(uintptr_t)(c)))
-typedef uintptr_t (*sql_fn4)(uintptr_t,uintptr_t,uintptr_t,uintptr_t);
+#define bind_param(a, b, c)                                                    \
+  ((VALUE)call_bind_param((uintptr_t)(a), (uintptr_t)(b), (uintptr_t)(c)))
+typedef uintptr_t (*sql_fn4)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 static sql_fn4 call_rb_sqlite3_open_v2;
-#define rb_sqlite3_open_v2(a,b,c,d) ((VALUE)call_rb_sqlite3_open_v2((uintptr_t)(a),(uintptr_t)(b),(uintptr_t)(c),(uintptr_t)(d)))
-void gr_sql_register(const char *name,void (*fn)(void)) {
-  if (!strcmp(name,"changes")) call_changes=(sql_fn1)fn;
-  if (!strcmp(name,"total_changes")) call_total_changes=(sql_fn1)fn;
-  if (!strcmp(name,"last_insert_row_id")) call_last_insert_row_id=(sql_fn1)fn;
-  if (!strcmp(name,"transaction_active_p")) call_transaction_active_p=(sql_fn1)fn;
-  if (!strcmp(name,"errmsg")) call_errmsg=(sql_fn1)fn;
-  if (!strcmp(name,"errcode_")) call_errcode_=(sql_fn1)fn;
-  if (!strcmp(name,"sqlite3_rb_close")) call_sqlite3_rb_close=(sql_fn1)fn;
-  if (!strcmp(name,"step")) call_step=(sql_fn1)fn;
-  if (!strcmp(name,"reset_bang")) call_reset_bang=(sql_fn1)fn;
-  if (!strcmp(name,"clear_bindings_bang")) call_clear_bindings_bang=(sql_fn1)fn;
-  if (!strcmp(name,"done_p")) call_done_p=(sql_fn1)fn;
-  if (!strcmp(name,"column_count")) call_column_count=(sql_fn1)fn;
-  if (!strcmp(name,"bind_parameter_count")) call_bind_parameter_count=(sql_fn1)fn;
-  if (!strcmp(name,"set_busy_timeout")) call_set_busy_timeout=(sql_fn2)fn;
-  if (!strcmp(name,"column_name")) call_column_name=(sql_fn2)fn;
-  if (!strcmp(name,"column_decltype")) call_column_decltype=(sql_fn2)fn;
-  if (!strcmp(name,"prepare")) call_prepare=(sql_fn3)fn;
-  if (!strcmp(name,"bind_param")) call_bind_param=(sql_fn3)fn;
-  if (!strcmp(name,"rb_sqlite3_open_v2")) call_rb_sqlite3_open_v2=(sql_fn4)fn;
+#define rb_sqlite3_open_v2(a, b, c, d)                                         \
+  ((VALUE)call_rb_sqlite3_open_v2((uintptr_t)(a), (uintptr_t)(b),              \
+                                  (uintptr_t)(c), (uintptr_t)(d)))
+void gr_sql_register(const char *name, void (*fn)(void)) {
+  if (!strcmp(name, "changes"))
+    call_changes = (sql_fn1)fn;
+  if (!strcmp(name, "total_changes"))
+    call_total_changes = (sql_fn1)fn;
+  if (!strcmp(name, "last_insert_row_id"))
+    call_last_insert_row_id = (sql_fn1)fn;
+  if (!strcmp(name, "transaction_active_p"))
+    call_transaction_active_p = (sql_fn1)fn;
+  if (!strcmp(name, "errmsg"))
+    call_errmsg = (sql_fn1)fn;
+  if (!strcmp(name, "errcode_"))
+    call_errcode_ = (sql_fn1)fn;
+  if (!strcmp(name, "sqlite3_rb_close"))
+    call_sqlite3_rb_close = (sql_fn1)fn;
+  if (!strcmp(name, "step"))
+    call_step = (sql_fn1)fn;
+  if (!strcmp(name, "reset_bang"))
+    call_reset_bang = (sql_fn1)fn;
+  if (!strcmp(name, "clear_bindings_bang"))
+    call_clear_bindings_bang = (sql_fn1)fn;
+  if (!strcmp(name, "done_p"))
+    call_done_p = (sql_fn1)fn;
+  if (!strcmp(name, "column_count"))
+    call_column_count = (sql_fn1)fn;
+  if (!strcmp(name, "bind_parameter_count"))
+    call_bind_parameter_count = (sql_fn1)fn;
+  if (!strcmp(name, "set_busy_timeout"))
+    call_set_busy_timeout = (sql_fn2)fn;
+  if (!strcmp(name, "column_name"))
+    call_column_name = (sql_fn2)fn;
+  if (!strcmp(name, "column_decltype"))
+    call_column_decltype = (sql_fn2)fn;
+  if (!strcmp(name, "prepare"))
+    call_prepare = (sql_fn3)fn;
+  if (!strcmp(name, "bind_param"))
+    call_bind_param = (sql_fn3)fn;
+  if (!strcmp(name, "rb_sqlite3_open_v2"))
+    call_rb_sqlite3_open_v2 = (sql_fn4)fn;
 }
 // No host paths, virtual tables, external functions or disk-backed scratch.
 static int g_sql_auth(void *ctx, int op, const char *a, const char *b,
                       const char *db, const char *origin) {
   switch (op) {
-  case SQLITE_ATTACH: case SQLITE_DETACH: case SQLITE_CREATE_VTABLE:
-  case SQLITE_DROP_VTABLE: return SQLITE_DENY;
+  case SQLITE_ATTACH:
+  case SQLITE_DETACH:
+  case SQLITE_CREATE_VTABLE:
+  case SQLITE_DROP_VTABLE:
+    return SQLITE_DENY;
   case SQLITE_FUNCTION:
-    if (b && !sqlite3_stricmp(b, "load_extension")) return SQLITE_DENY;
+    if (b && !sqlite3_stricmp(b, "load_extension"))
+      return SQLITE_DENY;
     break;
   case SQLITE_PRAGMA:
-    if (a && (!sqlite3_stricmp(a,"temp_store") || !sqlite3_stricmp(a,"temp_store_directory") ||
-              !sqlite3_stricmp(a,"data_store_directory") || !sqlite3_stricmp(a,"writable_schema")))
+    if (a && (!sqlite3_stricmp(a, "temp_store") ||
+              !sqlite3_stricmp(a, "temp_store_directory") ||
+              !sqlite3_stricmp(a, "data_store_directory") ||
+              !sqlite3_stricmp(a, "writable_schema")))
       return SQLITE_DENY;
   }
   return SQLITE_OK;
@@ -164,14 +221,18 @@ static VALUE g_sql_open(VALUE mod) {
   g_sql *state = g_sql_state();
   for (int i = 0; i < G_DB_COUNT; ++i) {
     sqlite3Ruby *d = &state->dbs[i];
-    if (d->db) continue;
+    if (d->db)
+      continue;
     VALUE id = g_num(state->db_ids[i] = ++state->serial);
     rb_sqlite3_open_v2(id, rb_str_new_cstr(":memory:"),
-        INT2NUM(SQLITE_OPEN_MEMORY | SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE), Qnil);
+                       INT2NUM(SQLITE_OPEN_MEMORY | SQLITE_OPEN_READWRITE |
+                               SQLITE_OPEN_CREATE),
+                       Qnil);
     sqlite3_limit(d->db, SQLITE_LIMIT_COLUMN, 256);
     sqlite3_limit(d->db, SQLITE_LIMIT_ATTACHED, 0);
     sqlite3_limit(d->db, SQLITE_LIMIT_LENGTH, 65535);
-    if (sqlite3_exec(d->db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL) != SQLITE_OK ||
+    if (sqlite3_exec(d->db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL) !=
+            SQLITE_OK ||
         sqlite3_set_authorizer(d->db, g_sql_auth, NULL) != SQLITE_OK) {
       g_sql_close(state, d);
       rb_raise(SQL_ERROR, "SQLite configuration failed");
@@ -193,7 +254,8 @@ static VALUE g_sql_prepare(VALUE mod, VALUE db, VALUE sql) {
   VALUE text = rb_str_new(sql->ptr, (long)sql->len);
   for (int i = 0; i < G_STMT_COUNT; ++i) {
     sqlite3StmtRuby *s = &state->stmts[i];
-    if (s->st) continue;
+    if (s->st)
+      continue;
     memset(s, 0, sizeof(*s));
     VALUE id = g_num(state->stmt_ids[i] = ++state->serial);
     VALUE rest = prepare(id, db, text);
@@ -204,7 +266,8 @@ static VALUE g_sql_prepare(VALUE mod, VALUE db, VALUE sql) {
 }
 static VALUE g_sql_bind(VALUE mod, VALUE stmt, VALUE key, VALUE value) {
   if (TYPE(key) == T_STRING) {
-    if (key->len < 2 || key->len > 1024 || key->ptr[0] != ':' || memchr(key->ptr, 0, key->len))
+    if (key->len < 2 || key->len > 1024 || key->ptr[0] != ':' ||
+        memchr(key->ptr, 0, key->len))
       rb_raise(rb_eArgError, "invalid bind name");
     key = rb_str_new(key->ptr, (long)key->len);
   } else if (TYPE(key) != 'i' || NUM2LL(key) <= 0 || NUM2LL(key) > INT_MAX) {
@@ -216,11 +279,12 @@ static VALUE g_sql_close_stmt(VALUE mod, VALUE stmt) {
   sqlite3StmtRuby *s = g_sql_stmt(stmt);
   sqlite3_rb_close(stmt);
   g_sql *state = g_sql_state();
-  state->stmt_ids[s-state->stmts] = 0;
+  state->stmt_ids[s - state->stmts] = 0;
   memset(s, 0, sizeof(*s));
   return Qnil;
 }
-#define G_SQL_UNARY(fn) static VALUE g_sql_##fn(VALUE mod, VALUE v) { return fn(v); }
+#define G_SQL_UNARY(fn)                                                        \
+  static VALUE g_sql_##fn(VALUE mod, VALUE v) { return fn(v); }
 G_SQL_UNARY(step)
 G_SQL_UNARY(done_p)
 G_SQL_UNARY(reset_bang)
@@ -234,18 +298,24 @@ G_SQL_UNARY(transaction_active_p)
 G_SQL_UNARY(errmsg)
 G_SQL_UNARY(errcode_)
 static VALUE g_sql_set_busy_timeout(VALUE self, VALUE db, VALUE value) {
-  if (!RB_INTEGER_TYPE_P(value) || value->type == 'U' || NUM2LL(value) < 0 || NUM2LL(value) > INT_MAX)
+  if (!RB_INTEGER_TYPE_P(value) || value->type == 'U' || NUM2LL(value) < 0 ||
+      NUM2LL(value) > INT_MAX)
     rb_raise(rb_eArgError, "invalid busy timeout");
   return set_busy_timeout(db, value);
 }
-static VALUE g_sql_column_name(VALUE mod, VALUE v, VALUE idx) { return column_name(v, idx); }
-static VALUE g_sql_column_decltype(VALUE mod, VALUE v, VALUE idx) { return column_decltype(v, idx); }
+static VALUE g_sql_column_name(VALUE mod, VALUE v, VALUE idx) {
+  return column_name(v, idx);
+}
+static VALUE g_sql_column_decltype(VALUE mod, VALUE v, VALUE idx) {
+  return column_decltype(v, idx);
+}
 extern void Init_sqlite3_native(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_sqlite
 void Init_gruby_sqlite(void) {
   Init_sqlite3_native();
-  VALUE mod = rb_define_module_under(rb_define_module("SQLite3"), "NativeMemory");
+  VALUE mod =
+      rb_define_module_under(rb_define_module("SQLite3"), "NativeMemory");
 #define G_SQL_METHOD(fn, n) rb_define_singleton_method(mod, #fn, g_sql_##fn, n)
   G_SQL_METHOD(open, 0);
   G_SQL_METHOD(disconnect, 1);

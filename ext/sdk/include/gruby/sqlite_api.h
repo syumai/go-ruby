@@ -9,35 +9,41 @@
 #define rb_undef_alloc_func(...) ((void)0)
 #define rb_obj_freeze(v) (v)
 #define rb_intern_str(v) ((ID)0)
-void gr_sql_register(const char *,void (*)(void));
+void gr_sql_register(const char *, void (*)(void));
 #undef rb_define_method
 #undef rb_define_private_method
 #define rb_define_private_method rb_define_method
-#define rb_define_method(c,n,f,a) do { if (\
- (!strcmp(#c,"cSqlite3Database") && (\
- !strcmp(#f,"rb_sqlite3_open_v2") || !strcmp(#f,"changes") || !strcmp(#f,"total_changes") ||\
- !strcmp(#f,"last_insert_row_id") || !strcmp(#f,"transaction_active_p") || !strcmp(#f,"errmsg") ||\
- !strcmp(#f,"errcode_") || !strcmp(#f,"set_busy_timeout"))) ||\
- (!strcmp(#c,"cSqlite3Statement") && (\
- !strcmp(#f,"prepare") || !strcmp(#f,"sqlite3_rb_close") || !strcmp(#f,"step") || !strcmp(#f,"bind_param") ||\
- !strcmp(#f,"reset_bang") || !strcmp(#f,"clear_bindings_bang") || !strcmp(#f,"done_p") ||\
- !strcmp(#f,"column_count") || !strcmp(#f,"column_name") || !strcmp(#f,"column_decltype") ||\
- !strcmp(#f,"bind_parameter_count")))) gr_sql_register(#f,(void (*)(void))f); } while(0)
+#define rb_define_method(c, n, f, a)                                           \
+  do {                                                                         \
+    if ((!strcmp(#c, "cSqlite3Database") &&                                    \
+         (!strcmp(#f, "rb_sqlite3_open_v2") || !strcmp(#f, "changes") ||       \
+          !strcmp(#f, "total_changes") || !strcmp(#f, "last_insert_row_id") || \
+          !strcmp(#f, "transaction_active_p") || !strcmp(#f, "errmsg") ||      \
+          !strcmp(#f, "errcode_") || !strcmp(#f, "set_busy_timeout"))) ||      \
+        (!strcmp(#c, "cSqlite3Statement") &&                                   \
+         (!strcmp(#f, "prepare") || !strcmp(#f, "sqlite3_rb_close") ||         \
+          !strcmp(#f, "step") || !strcmp(#f, "bind_param") ||                  \
+          !strcmp(#f, "reset_bang") || !strcmp(#f, "clear_bindings_bang") ||   \
+          !strcmp(#f, "done_p") || !strcmp(#f, "column_count") ||              \
+          !strcmp(#f, "column_name") || !strcmp(#f, "column_decltype") ||      \
+          !strcmp(#f, "bind_parameter_count"))))                               \
+      gr_sql_register(#f, (void (*)(void))f);                                  \
+  } while (0)
 #define rb_ext_ractor_safe(...) ((void)0)
 #define rb_ivar_get(...) Qnil
 #define rb_str_new_frozen(v) (v)
 #define rb_default_internal_encoding() NULL
-#define rb_str_export_to_enc(v,enc) (v)
+#define rb_str_export_to_enc(v, enc) (v)
 #define rb_utf8_encoding() NULL
 #define rb_enc_find_index(...) -1
 #define rb_enc_str_asciionly_p(...) 0
-#define rb_str_encode(v,...) (v)
+#define rb_str_encode(v, ...) (v)
 #define rb_ascii8bit_encindex() 's'
 #define rb_utf8_encindex() 'u'
 #define rb_enc_get_index gr_sql_enc
 #define rb_jump_tag(...) gr_sql_fail()
 void gr_sql_fail(void) __attribute__((noreturn));
-void *gr_sql_get(VALUE,int);
+void *gr_sql_get(VALUE, int);
 VALUE gr_sql_bool(int);
 VALUE gr_sql_num(long long);
 long long gr_sql_long(VALUE);
@@ -47,10 +53,10 @@ char gr_sql_tag(VALUE);
 int gr_sql_enc(VALUE);
 long gr_sql_len(VALUE);
 char *gr_sql_ptr(VALUE);
-VALUE gr_sql_text(const char *,long);
-VALUE gr_sql_blob(const char *,long);
-VALUE gr_sql_array(long,const VALUE *);
-void gr_sql_check(sqlite3 *,int);
+VALUE gr_sql_text(const char *, long);
+VALUE gr_sql_blob(const char *, long);
+VALUE gr_sql_array(long, const VALUE *);
+void gr_sql_check(sqlite3 *, int);
 #undef Qnil
 #undef Qtrue
 #undef Qfalse
@@ -60,28 +66,34 @@ void gr_sql_check(sqlite3 *,int);
 #define Qfalse gr_sql_bool(0)
 #define NIL_P(v) (!(v))
 #undef TypedData_Get_Struct
-#define TypedData_Get_Struct(v,type,d,p) ((p)=(type*)gr_sql_get(v,!strcmp(#type,"sqlite3Ruby")))
+#define TypedData_Get_Struct(v, type, d, p)                                    \
+  ((p) = (type *)gr_sql_get(v, !strcmp(#type, "sqlite3Ruby")))
 #undef CLASS_OF
 #undef TYPE
 #define CLASS_OF(v) ((VALUE)1)
 static inline int gr_sql_type(VALUE v) {
-  switch(gr_sql_tag(v)) {
-    case 's': return T_STRING;
-    case 'i': return T_FIXNUM;
-    case 'd': return T_FLOAT;
-    case 'n': return T_NIL;
-    default: gr_sql_fail();
+  switch (gr_sql_tag(v)) {
+  case 's':
+    return T_STRING;
+  case 'i':
+    return T_FIXNUM;
+  case 'd':
+    return T_FLOAT;
+  case 'n':
+    return T_NIL;
+  default:
+    gr_sql_fail();
   }
 }
 #define TYPE gr_sql_type
 #undef ALLOCV_N
 #undef ALLOCV_END
-#define ALLOCV_N(type,tmp,n) ((tmp)=Qnil,(type[256]){0})
+#define ALLOCV_N(type, tmp, n) ((tmp) = Qnil, (type[256]){0})
 #define ALLOCV_END(tmp) ((void)(tmp))
 #undef rb_funcall
 #define rb_funcall(...) Qnil
 #define rb_raise(...) gr_sql_fail()
-#define rb_str_plus(...) (gr_sql_fail(),Qnil)
+#define rb_str_plus(...) (gr_sql_fail(), Qnil)
 #undef StringValue
 #undef StringValuePtr
 #undef StringValueCStr
@@ -110,20 +122,24 @@ static inline int gr_sql_type(VALUE v) {
 #undef rb_utf8_str_new_cstr
 #define rb_str_new gr_sql_blob
 #define rb_utf8_str_new gr_sql_text
-#define rb_utf8_str_new_cstr(s) gr_sql_text(s,strlen(s))
-#define rb_enc_interned_str_cstr(s,e) rb_utf8_str_new_cstr(s)
+#define rb_utf8_str_new_cstr(s) gr_sql_text(s, strlen(s))
+#define rb_enc_interned_str_cstr(s, e) rb_utf8_str_new_cstr(s)
 #define rb_ary_new_from_values gr_sql_array
-#define rb_ary_new() gr_sql_array(0,NULL)
+#define rb_ary_new() gr_sql_array(0, NULL)
 #undef CHECK
 #undef CHECK_MSG
 #undef CHECK_PREPARE
 #define CHECK gr_sql_check
-#define CHECK_MSG(db,status,msg) do { sqlite3_free(msg); gr_sql_fail(); } while(0)
-#define CHECK_PREPARE(db,status,sql) gr_sql_check(db,status)
+#define CHECK_MSG(db, status, msg)                                             \
+  do {                                                                         \
+    sqlite3_free(msg);                                                         \
+    gr_sql_fail();                                                             \
+  } while (0)
+#define CHECK_PREPARE(db, status, sql) gr_sql_check(db, status)
 #ifdef GR_SQL_STMT
 #define rb_sqlite3_push_callback_frame(x) ((void)(x))
 #define rb_sqlite3_pop_callback_frame(x) 0
-#define bignum_to_int64(v,n) 0
+#define bignum_to_int64(v, n) 0
 #endif
 #undef rb_str_new_cstr
-#define rb_str_new_cstr(s) gr_sql_text(s,strlen(s))
+#define rb_str_new_cstr(s) gr_sql_text(s, strlen(s))
