@@ -4,6 +4,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 gruby="$PWD/bin/gruby"
 "$gruby" ext build -o "$tmp/msgpack.grubyext" msgpack@1.8.8
+"${GRUBY_RUBY:-ruby}" scripts/check-upstream.rb "$tmp/msgpack.grubyext" msgpack msgpack/msgpack
 for mode in link load; do
   GRUBYNATIVE=$mode "$gruby" build -root compat/gemext/msgpack -ext "$tmp/msgpack.grubyext" -o "$tmp/test"
   PATH="$tmp" "$tmp/test" > "$tmp/result"

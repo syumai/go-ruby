@@ -19,7 +19,9 @@ mod = gem.fetch("features").fetch(0)
 abort "wrong target for #{id}" unless mod.fetch("feature") == feature
 Dir.mktmpdir do |root|
   Gem::Package.new(archive).extract_files(root)
-  if name == "rbs"
+  if name == "msgpack"
+    objects = Dir.glob("ext/msgpack/*.c", base: root).map { |path| File.basename(path, ".c") + ".o" }
+  elsif name == "rbs"
     objects = Dir.glob("{ext/rbs_extension,src}/**/*.c", base: root).map { |path| File.basename(path, ".c") + ".o" }
   elsif name == "prism"
     objects = Dir.glob("{ext/prism,src}/*.c", base: root).map { |path| File.basename(path, ".c") + ".o" }

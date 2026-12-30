@@ -163,7 +163,14 @@ def compile(root, name, ext)
     File.open("Makefile", "a") do |file|
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
-      if name == "date"
+      if name == "msgpack"
+        file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/msgpack_api.h"}
+        file.puts "packer.o packer_class.o: override CPPFLAGS += -DGRUBY_PACK"
+        file.puts "packer_class.o: override CPPFLAGS += -DGRUBY_PACK_CLASS"
+        file.puts "rmem.o: override CPPFLAGS += -DGRUBY_RMEM"
+      elsif name == "bigdecimal"
+        file.puts %Q{bigdecimal.o: override CPPFLAGS += -include "#{SDK}/include/gruby/bigdecimal_api.h"}
+      elsif name == "date"
         file.puts %Q{date_core.o: override CPPFLAGS += -include "#{SDK}/include/gruby/date_api.h"}
       elsif name == "rbs"
         file.puts %Q{main.o ast_translation.o class_constants.o legacy_location.o rbs_string_bridging.o: override CPPFLAGS += -include "#{SDK}/include/gruby/rbs_api.h"}
@@ -206,12 +213,14 @@ def compile(root, name, ext)
     FileUtils.mkdir_p(output)
     # Discard unregistered host-only APIs after compiling every upstream
     # translation unit. Keep only symbols reachable from the module entry.
-    prune = %w[date].include?(name)
+    prune = %w[date bigdecimal msgpack].include?(name)
     darwin = RUBY_PLATFORM.include?("darwin")
     flags = prune ? (darwin ? ["-flto"] : %w[-ffunction-sections -fdata-sections]) : []
     run("make", "-j4", "gruby-objects", "CFLAGS=#{CFG['CFLAGS']} -fPIC -Werror=implicit-function-declaration #{flags.join(' ')}")
     cc = Shellwords.split(ENV["CC"] || CFG["CC"])
     adapter = case name
+    when "msgpack" then ["-include", "gruby/msgpack.h"]
+    when "bigdecimal" then ["-include", "gruby/bigdecimal.h"]
     when "date" then ["-include", "gruby/date.h"]
     when "io-console" then ["-include", "gruby/console.h"]
     when "rbs" then ["-include", "gruby/rbs.h", "-I#{root}/include", "-I#{root}"]
@@ -378,25 +387,8 @@ def decimal_ops(root, lib, archive)
     abort "native BigDecimal requires the 4.1.4 source gem"
   end
   warn "BigDecimal native subset: finite comparison and exact multiplication"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
-  header = File.read("#{root}/ext/bigdecimal/bigdecimal.h")
-  source = File.read("#{root}/ext/bigdecimal/bigdecimal.c")
-  File.open("#{dir}/real.h", "w") do |out|
-    out.puts header.lines.grep(/^#define (?:DECDIG|DECDIG_DBL|BIGDECIMAL_BASE|BIGDECIMAL_COMPONENT_FIGURES|VP_SIGN_\w+) /)
-    out.puts header[/^typedef struct \{\n    size_t MaxPrec.*?^\} Real;/m] || abort("missing Real")
-    out.puts header[/^#define VpGetSign.*?^#define VpIsOne[^\n]+/m] || abort("missing sign macros")
-    out.puts source.lines.grep(/^#define (?:VPMULT_BATCH_SIZE|NTT_MULTIPLICATION_THRESHOLD) /)
-  end
-  File.open("#{dir}/decimal_ops.h", "w") do |out|
-    %w[VpNmlz VpComp VpMult].each do |fn|
-      out.puts source[/^(?:static|VP_EXPORT) (?:int|size_t)\n#{fn}\(.*?^\}/m] || abort("missing #{fn}")
-    end
-  end
-  File.write("#{dir}/bridge.c", "#include <gruby/bigdecimal.h>\n")
-  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_bigdecimal')\n")
   File.open("#{lib}/bigdecimal.rb", "a") { |f| f.puts "\n", File.read("#{SDK}/include/gruby/bigdecimal.rb") }
-  ["gruby/extconf.rb"]
+  ["ext/bigdecimal/extconf.rb"]
 end
 
 def json_generator(root, lib, archive)
@@ -438,20 +430,8 @@ def msgpack_writer(root, lib, archive)
     abort "native MessagePack writer requires the 1.8.8 source gem"
   end
   warn "MessagePack native subset: packer, with Wasm unpacker"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
-  src = File.join(root, "ext/msgpack")
-  FileUtils.cp(Dir.glob("#{src}/sysdep*.h"), dir)
-  header = File.read("#{src}/packer.h")
-  source = File.read("#{src}/packer.c")
-  File.open("#{dir}/writers.h", "w") do |out|
-    out.puts header[/^static inline void msgpack_packer_write_nil.*?(?=^static inline void msgpack_packer_write_ext\()/m] || abort("missing packer primitives")
-    out.puts source[/^void msgpack_packer_write_array_value.*?^void msgpack_packer_write_hash_value.*?^\}/m] || abort("missing container writers")
-  end
-  File.write("#{dir}/bridge.c", "#include <gruby/msgpack.h>\n")
-  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_msgpack')\n")
   File.open("#{lib}/msgpack.rb", "a") { |f| f.puts "\n", File.read("#{SDK}/include/gruby/msgpack.rb") }
-  ["gruby/extconf.rb"]
+  ["ext/msgpack/extconf.rb"]
 end
 
 def date_calendar(root, lib, archive)
@@ -618,7 +598,7 @@ inputs(sources).each do |archive|
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     original = {}
-    if %w[nio4r io-console bootsnap prism rbs date].include?(name)
+    if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack].include?(name)
       Dir.glob("{ext,src,include,wasm}/**/*", base: root).sort.each do |path|
         next unless File.file?(File.join(root, path))
         original[path] = Digest::SHA256.file(File.join(root, path)).hexdigest

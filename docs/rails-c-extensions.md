@@ -30,9 +30,9 @@ SDK ヘッダーによる C API の差し替え、公開メソッドの制限、
 - [x] prism 2.3.0 — `Init_prism`。33 オブジェクト。上流の dump、parse_success?、parse_failure?。AST の復元には上流 Ruby デシリアライザーを使用。
 - [x] rbs 4.4.1 — `Init_rbs_extension`。18 オブジェクト。UTF-8 の署名は MRI 用の _parse_signature_to_bytes、その他の操作とエラーは同梱の wasm/rbs_wasm.c でシリアライズ。
 - [x] date 3.7.1 — `Init_date_core`。4 オブジェクト。暦日・通日・ISO週・うるう年の検証は MRI のメソッドに即値整数を渡す。Date 本体は Wasm 版。
-- [ ] bigdecimal 4.1.4
+- [x] bigdecimal 4.1.4 — `Init_bigdecimal`。2 オブジェクト。上流の Real 型、BigDecimal_mult と VpComp を使用。精度制限付き演算は Wasm 版。
 - [ ] json 3.3.2
-- [ ] msgpack 1.8.8
+- [x] msgpack 1.8.8 — `Init_msgpack`。12 オブジェクト。Packer#write でゲストの値を符号化。復号と登録型は Wasm 版。
 - [ ] ffi 1.17.4
 - [ ] sqlite3 2.12.0
 - [ ] nokogiri 1.20.0

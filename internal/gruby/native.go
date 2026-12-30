@@ -165,9 +165,11 @@ func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]stri
 				return nil, err
 			}
 			loader := f.Feature
-			if name == "date" && loader == "date_core" {
-				// Leave the built-in Wasm extension available for Date objects.
-				loader = "gruby_date"
+			if (name == "date" && loader == "date_core") || (name == "bigdecimal" && loader == "bigdecimal") ||
+				(name == "msgpack" && loader == "msgpack/msgpack") {
+				// Preserve the built-in Wasm extension and its Ruby wrapper.
+				loader = "gruby_" + name
+				body = fmt.Sprintf("require %q\n", f.Entry)
 			}
 			wrapper := filepath.Join(dir, "internal/compat/gruby_gems/features", loader+".rb")
 			if err := os.MkdirAll(filepath.Dir(wrapper), 0700); err != nil {
