@@ -15,12 +15,14 @@ SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
+DATE_SOURCE_SHA = "43ee12d968755d823e88b146f226e4d82895988d213aeb3bba7b2583b5e9ded7"
 RBS_SOURCE_SHA = "8a2a1d5c601d2e20561d3a9925a9eb8cdca6480fde5b6ed022e4c325cf3c539a"
 PRISM_SOURCE_SHA = "1a12f07cfc8627ae13036759d3b02347752badaadd596a2e98b88d12f38d3ad3"
 NIO_SOURCE_SHA = "7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad465709"
 OPENSSL_SOURCE_SHA = "b5e2d34361ff57a5d8d66ca998da106c07810af57c95b840a470edd65bf2f207"
 NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
 SUBSETS = {
+  "date" => ["3.7.1", DATE_SOURCE_SHA],
   "rbs" => ["4.4.1", RBS_SOURCE_SHA],
   "prism" => ["2.3.0", PRISM_SOURCE_SHA],
   "nio4r" => ["2.8.1", NIO_SOURCE_SHA],
@@ -221,6 +223,25 @@ def nokogiri_readers(root, lib, archive)
   ["gruby/extconf.rb"]
 end
 
+def date_calendar(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == DATE_SOURCE_SHA
+    abort "native date calendar requires the 3.7.1 source gem"
+  end
+  warn "date native subset: calendar validation, other operations use Wasm date_core"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  source = File.read("#{root}/ext/date/date_core.c")
+  File.open("#{dir}/calendar.h", "w") do |out|
+    out.puts source[/^#define NDIV.*?^#define MOD[^\n]*/m] || abort("missing date macros")
+    out.puts source[/^#define ITALY[^\n]*/] || abort("missing calendar reform date")
+    out.puts source[/^static int c_valid_civil_p\(int,.*?^c_valid_commercial_p\(int y,.*?^\}/m] || abort("missing date functions")
+  end
+  File.write("#{dir}/bridge.c", "#include <gruby/date.h>\n")
+  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_date')\n")
+  File.open("#{lib}/date.rb", "a") { |f| f.puts "\n", File.read("#{SDK}/include/gruby/date.rb") }
+  ["gruby/extconf.rb"]
+end
+
 def rbs_parser(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == RBS_SOURCE_SHA
     abort "native RBS parser requires the 4.4.1 source gem"
@@ -401,6 +422,7 @@ inputs(sources).each do |archive|
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     extensions = case name
     when "nokogiri" then nokogiri_readers(root, lib, archive)
+    when "date" then date_calendar(root, lib, archive)
     when "rbs" then rbs_parser(root, lib, archive)
     when "prism" then prism_parser(root, lib, archive)
     when "nio4r" then nio_buffer(root, lib, archive)

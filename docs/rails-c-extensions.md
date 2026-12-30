@@ -17,7 +17,7 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 ## ネイティブ SDK の検証状況
 
 標準同梱の Wasm 版とは別に、明示的に `-ext` を指定した場合を集計する。
-両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 5 件、未対応 8 件。
+両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 6 件、未対応 7 件。
 各チェックは対象 API を実行し、`wasm32-wasi`、実行モード、Gem バージョン、
 SDK が生成したメソッドの定義元を確認する。Gem 全体の互換性は別途検証する。
 
@@ -30,7 +30,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | puma 8.2.1 | ✅ | ✅ | HTTP パーサーのみ。分割入力、GC、本文、リセット、例外。SSL 無効 |
 | bigdecimal | 未 | 未 | ruby/atomic.h |
 | json | 未 | 未 | json.h の型定義 |
-| date | 未 | 未 | rb_obj_is_kind_of など |
+| date 3.7.1 | 部分 | 部分 | 上流 date_core.c の暦日・通日・ISO 週日・うるう年判定。Date の生成、解析、特殊な引数は上流 Wasm 版 |
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack | 未 | 未 | 文字列バッファ API |
 | sqlite3 | 未 | 未 | timespec、DB ハンドルの寿命管理 |
@@ -55,6 +55,7 @@ sh scripts/test-openssl.sh
 sh scripts/test-nio4r.sh
 sh scripts/test-prism.sh
 sh scripts/test-rbs.sh
+sh scripts/test-date.sh
 sh scripts/test-locked-subsets.sh
 # 新規 Rails アプリの Gemfile と Gemfile.lock を一時ディレクトリにコピーして検証
 GRUBY_GEM_PLATFORM=arm64-darwin \
@@ -147,7 +148,7 @@ sh scripts/test-rails-extensions.sh /path/to/rails-app
 | puma | あり、SSL 除外 | 8.2.1 の HTTP パーサー |
 | nokogiri、openssl、nio4r、pg、mysql2 | なし | 対象外 |
 
-部分対応の 5 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs` で指定する。
+部分対応の 6 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs date` で指定する。
 ロックファイルから指定した Gem のみをビルドし、対象外バージョンやハッシュの不一致で停止する。
 Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers) で検証。ビルド時と実行時にシステムの libxml2 が必要。
 
@@ -174,5 +175,6 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 | 2026-12-30 | openssl 4.1.0 | a1db5c3 link / load | 8 拡張を同時に読み込み Active Support の署名と暗号化を確認 | libcrypto が必要 |
 | 2026-12-30 | nio4r 2.8.1 | 1e18ea9 link / load | ByteBuffer と GC、境界条件を確認 | 最大 16 KiB、libev なし |
 | 2026-12-30 | prism 2.3.0 | 50ccb92 link / load | 10 拡張の統合試験、ロックの指定不備・不一致を拒否 | パーサーの詳細オプションなし |
+| 2026-12-30 | rbs 4.4.1 | 2a4d7c5 link / load | 11 拡張の統合試験、型定義ファイルの読み込み | C パーサーと JRuby 用変換処理 |
 
 関連資料は [Rails 全体の互換性](rails-coverage.md) と [ランタイムの制約](runtime.md) を参照。

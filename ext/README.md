@@ -195,6 +195,15 @@ The package includes the gem's core and standard library type definitions.
 Run `sh scripts/test-rbs.sh` to exercise signatures, types, method types,
 tokens, locations, parser errors and bundled type definitions in both modes.
 
+### Date calendar validation
+
+`gruby ext build -o calendar.grubyext date@3.7.1` compiles upstream
+calendar functions from date_core.c. Integer arguments with years from
+-9999 through 9999 and the default reform date use native civil, ordinal,
+ISO week and leap-year checks for ordinary field ranges. Other cases,
+including explicit reform dates, retain the built-in Wasm date_core.
+`sh scripts/test-date.sh` compares both modes with the Wasm implementation.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),
