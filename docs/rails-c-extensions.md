@@ -67,11 +67,11 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | date 3.7.1 | 部分 | 部分 | 上流 date_core.c の暦日・通日・ISO 週日・うるう年判定、曜日・年内通算日・ISO 週の取得。Date の生成、解析、特殊な引数は上流 Wasm 版 |
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |
-| sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=。ファイル DB は Wasm の VFS で再読込 |
-| nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込みと実体参照。文書 XPath は libxml2 と上流の結果変換を使用。ノード単位の検索、CSS と DOM 編集には互換層が残る。HTML5・XSLT は未対応 |
-| openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、HMAC、AES（128/192/256 ビットの GCM・CBC・CTR）、乱数、固定長比較に上流 C と libcrypto を使用。TLS、証明書、ストリーミングは対象外 |
+| sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。ファイル DB は Wasm の VFS で再読込 |
+| nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性取得、HTML4 実体参照と要素情報。文書 XPath は libxml2 と上流の結果変換を使用。ノード単位の検索、CSS と DOM 編集には互換層が残る。HTML5・XSLT は未対応 |
+| openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、HMAC、AES（128/192/256 ビットの GCM・CBC・CTR）、乱数、固定長比較、PKey.read、Digest.digest に上流 C または libcrypto を使用。HMAC はゲストで入力を蓄積。TLS、証明書、ストリーミングは対象外 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby、libev と FD 操作は未対応 |
-| bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流のキャッシュパス計算を単体で検証。ホストのディレクトリを開かずゲストで列挙。ISeq・YAML は未対応 |
+| bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流のキャッシュパス計算を単体で検証。ホストのディレクトリを開かずゲストで列挙。ISeq・YAML は VM 内のみ。永続化は未対応 |
 | ffi 1.17.4 | 部分 | 部分 | libffi 経由で libc の strlen、strcmp、memcmp、abs、strspn、strcspn、strncmp。バッファ長を検査。任意の関数、ライブラリ、ポインタは対象外 |
 | prism 2.3.0 | 部分 | 部分 | 上流 libprism で構文木、トークン、コメント、エラーを生成。parse_success? は構文木の転送なしで直接判定。Gem の Ruby デシリアライザーを使用。MRI 用バインディングと詳細オプションは対象外 |
 | rbs 4.4.1 | 部分 | 部分 | 上流 C パーサーと JRuby 向け Ruby デシリアライザー。型、メソッド、クラス、位置、エラー、標準型定義を確認。解析結果は最大 8 MiB まで分割転送。MRI 用バインディングは対象外 |
@@ -199,7 +199,7 @@ Rails サーバーの起動試験と各 Gem の上流全テストは含まない
 
 部分対応の 13 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs date msgpack json bigdecimal io-console bootsnap ffi sqlite3` で指定する。
 ロックファイルから指定した Gem のみをビルドし、対象外バージョンやハッシュの不一致で停止する。
-Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers) で検証。ビルド時と実行時にシステムの libxml2 が必要。
+Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers) で検証。ビルド時と実行時にシステムの libxml2、libxslt が必要。
 
 - [ ] **P0** Nokogiri と依存ライブラリを組み込み、上流 Loofah、rails-html-sanitizer、Action Text の試験後に[独自サニタイザー](../internal/compat/rails-html-sanitizer.rb)への依存を解消する。
 - [ ] **P0** OpenSSL の上流拡張と libcrypto、libssl を組み込み、既存アプリの credentials とセッションの互換性を確認する。
@@ -239,15 +239,47 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 
 ### 上流テスト全体の実行記録
 
-2026-12-30 に macOS arm64 で `python3 compat/gem_suites.py date io-console` を実行。
-両モードとも上流のテストファイルを変更せず、独自の除外なしで実行した。
-各欄の件数はモードごとの値。スキップ・保留・失敗・エラーはいずれも 0 件。
+2026-12-30、macOS arm64、Wasm CRuby 4.1.0、rubywasm2go `1bbccdd`。
+一括実行には go-ruby `a629b6b` 相当を使用し、Bootsnap と OpenSSL は `7a6295d` に含まれる各アダプターで再実行した。
+[固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
+各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
+両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
+RSpec のテスト外エラーはエラー欄に含める。読み込み未完了や集計前の停止は合格に含めない。
 
-| Gem | link | load | アサーション |
-| --- | ---: | ---: | ---: |
-| date 3.7.1 | 168 | 168 | 162,807 |
-| io-console 0.9.6 | 9 | 9 | 32 |
+| Gem | link | load |
+| --- | --- | --- |
+| [x] date 3.7.1 | 168 / 0 / 0 / 0 / 0 | 168 / 0 / 0 / 0 / 0 |
+| [ ] bigdecimal 4.1.4 | 286 / 0 / 7 / 1 / 0 | 286 / 0 / 7 / 1 / 0 |
+| [ ] json 3.3.2 | 742 / 0 / 0 / 2 / 0 | 742 / 0 / 0 / 2 / 0 |
+| [x] io-console 0.9.6 | 9 / 0 / 0 / 0 / 0 | 9 / 0 / 0 / 0 / 0 |
+| [ ] openssl 4.1.0 | 686 / 15 / 597 / 31 / 3 | 686 / 15 / 597 / 31 / 3 |
+| [ ] prism 2.3.0 | 22623 / 1 / 0 / 0 / 0 | 22623 / 1 / 0 / 0 / 0 |
+| [ ] rbs 4.4.1 | 集計前に停止 | 集計前に停止 |
+| [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
+| [ ] nio4r 2.8.1 | 0 / 0 / 3 / 0 / 0（読込未完了） | 0 / 0 / 3 / 0 / 0（読込未完了） |
+| [ ] ffi 1.17.4 | 0 / 0 / 37 / 0 / 0（読込未完了） | 0 / 0 / 37 / 0 / 0（読込未完了） |
+| [ ] bootsnap 1.27.1 | 195 / 11 / 10 / 13 / 0 | 195 / 11 / 10 / 13 / 0 |
+| [ ] nokogiri 1.20.0 | 2349 / 215 / 1641 / 126 / 0 | 2349 / 215 / 1641 / 126 / 0 |
+| [ ] sqlite3 2.12.0 | 465 / 22 / 103 / 44 / 0 | 465 / 22 / 103 / 44 / 0 |
 
-ネイティブ拡張の読み込みを検査し、子 Ruby は別の Wasm VM で実行した。
-上流の条件分岐で WASI 上に定義されないテストや実端末操作、並列動作は未検証。
-各 API のネイティブ化の範囲は上の表、実行時の制約は [互換テストの説明](../compat/README.md) を参照。
+全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
+個々の呼び出しでは上表の範囲で Wasm・Ruby・Go への委譲がある。
+上流の条件分岐で WASI 上に定義されないテスト、実端末や OS スレッドの動作は保証しない。
+date のアサーションは各 162,807 件、io-console は各 32 件。
+
+- **json** は GC 圧縮を要求する 2 件を上流が省略した。WASI では CRuby が必要とするメモリ保護機能を利用できない。
+- **msgpack** は [上流の spec](https://github.com/msgpack/msgpack-ruby/blob/v1.8.8/spec/msgpack_spec.rb#L119) に無条件の `skip` がある。未変更のままでは保留 0 件にならない。
+- **bigdecimal** では wasm32 の指数範囲を超える演算にエラーが出る。上流は `EXPONENT_MAX` の値によって 1 件を省略する。
+- **prism** は各 2,530,034 アサーションを完走。正規表現のコメント中の非 ASCII 文字をめぐり、parse.y と Prism が返すエンコーディングが異なる。同じ [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) がホスト版 CRuby 4.1.0 と Prism 2.3.0 でも失敗した。
+- **rbs** は標準ライブラリのテストが `dbm` を要求して停止した。
+- **ffi** はテスト用共有ライブラリのビルド、**nio4r** はソケット関連の依存関係で読み込みに失敗した。
+- **bootsnap** は 永続キャッシュの形式とファイル権限操作、**sqlite3** は集約関数や照合順序のコールバック、**openssl** は 鍵生成・X509・SSL、**nokogiri** は SAX と DOM 操作などに未対応部分がある。
+
+再現手順は [テストランナーの説明](../compat/README.md) を参照。
+一括実行後に修正した Gem は個別の再実行結果で更新した。各 VM のメモリ上限は 1 GiB。
+
+```sh
+make gruby
+python3 compat/gem_suites.py --timeout 1800
+python3 compat/gem_report.py
+```
