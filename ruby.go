@@ -7,7 +7,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +48,27 @@ type Template struct {
 
 // NewTemplate initializes CRuby before mounting any application inputs.
 func NewTemplate(ctx context.Context, cfg Config) (*Template, error) {
+	return newTemplate(ctx, cfg, nil)
+}
+
+// NewRackTemplate preloads a checked Rack distribution. The application
+// and its configuration still run separately in each restored session.
+func NewRackTemplate(ctx context.Context, cfg Config) (*Template, error) {
+	if cfg.FS == nil || !slices.Contains(cfg.LoadPaths, internal.RackLib) {
+		return nil, errors.New("Rack preload requires " + internal.RackLib)
+	}
+	for _, pair := range cfg.Env {
+		if strings.HasPrefix(pair, "RUBY") || strings.HasPrefix(pair, "GEM_") || strings.HasPrefix(pair, "BUNDLE_") {
+			return nil, errors.New("Rack preload excludes RubyGems and Bundler environment overrides")
+		}
+	}
+	if len(cfg.Databases) > 0 || cfg.DataDir != "" {
+		return nil, errors.New("Rack preload excludes databases and data mounts")
+	}
+	return newTemplate(ctx, cfg, cfg.FS)
+}
+
+func newTemplate(ctx context.Context, cfg Config, rack fs.FS) (*Template, error) {
 	if cfg.Stdin != nil {
 		return nil, errors.New("templates cannot share stdin")
 	}
@@ -53,7 +76,7 @@ func NewTemplate(ctx context.Context, cfg Config) (*Template, error) {
 	cfg.Env = append([]string(nil), cfg.Env...)
 	cfg.LoadPaths = append([]string(nil), cfg.LoadPaths...)
 	cfg.Args = append([]string(nil), cfg.Args...)
-	img, err := internal.BootImage(ctx, cfg.Env, cfg.MaxMemoryBytes)
+	img, err := internal.BootImage(ctx, cfg.Env, cfg.MaxMemoryBytes, rack)
 	if err != nil {
 		return nil, err
 	}

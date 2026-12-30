@@ -33,6 +33,7 @@ jobs:
       - name: Exercise native extensions
         run: sh scripts/test-extensions.sh
       - run: python3 scripts/test-callback.py
+      - run: python3 scripts/test-rack-image.py
       - name: Verify native gems with the Wasm interpreter
         run: |
           sudo apt-get update

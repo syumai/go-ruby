@@ -14,6 +14,8 @@ type Options struct {
 	Workers int
 	// Snapshot reuses CRuby boot state before any Rack code runs.
 	Snapshot bool
+	// PreloadRack includes verified Rack sources in the boot image.
+	PreloadRack bool
 	// MaxRequests retires a worker after this many calls. Zero keeps it warm.
 	MaxRequests int
 	// Prewarm starts the replacement immediately after retirement.
@@ -59,8 +61,12 @@ func NewPool(ctx context.Context, cfg ruby.Config, entry string, opts Options) (
 		return nil, errors.New("Rack workers cannot share stdin")
 	}
 	open := func(ctx context.Context) (*ruby.Session, error) { return ruby.NewSession(ctx, cfg) }
-	if opts.Snapshot {
-		tpl, err := ruby.NewTemplate(ctx, cfg)
+	if opts.Snapshot || opts.PreloadRack {
+		create := ruby.NewTemplate
+		if opts.PreloadRack {
+			create = ruby.NewRackTemplate
+		}
+		tpl, err := create(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}

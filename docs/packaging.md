@@ -61,7 +61,7 @@ precedence over environment variables, then build defaults.
 
 | Flag | Environment | Default | Effect |
 | --- | --- | --- | --- |
-| `-snapshot` | `GRUBY_SNAPSHOT` | 0 | Use 1 to restore pristine CRuby boot state before starting each application |
+| `-snapshot` | `GRUBY_SNAPSHOT` | 0 | Use 1 for pristine CRuby or 2 for verified Rack 3.2.9 preloading |
 | `-workers` | `GRUBY_WORKERS` | 1 | Persistent VMs to boot before listening |
 | `-max-requests` | `GRUBY_MAX_REQUESTS` | 0 | Retire after this many calls per VM. Zero disables scheduled replacement |
 | `-max-memory` | `GRUBY_MAX_MEMORY` | 0 | Linear memory bytes per VM. Zero uses the 256 MiB reactor ceiling |
@@ -219,3 +219,27 @@ still require preparing the extension before lookup. Prefer a prebuilt
 extension directory. Keep this directory trusted and delete it after
 changing system libraries or to remove old embedded application data.
 Set GRUBY_NOCACHE=1 to bypass this executable cache.
+
+
+## Rack preloading
+
+For a project using `gems.txt` with Rack 3.2.9, try the following commands.
+
+```sh
+gruby rack build -snapshot 2 -workers 2 -o server config.ru
+./server
+```
+
+The boot VM sees the embedded standard library and five
+[hash-checked Rack files](../internal/rack_image.go). It loads RubyGems,
+Rack and Rack::Builder before taking the image. No application code runs
+in that VM. Each restore mounts the application, reseeds the default Ruby
+PRNG and runs config.ru. File descriptors, application connections and
+exit hooks created by config.ru belong to that worker.
+
+This mode requires `/vendor/rack-3.2.9/lib` in the guest load path.
+It rejects mismatched Rack sources, Bundler setup, RUBY*, GEM_* and
+BUNDLE_* environment overrides, database grants, data mounts, native
+extensions and custom stdin. Keep dependencies immutable for the lifetime
+of the pool. Choose `-snapshot 1` for ordinary CRuby templates or
+`-snapshot 0` to boot each interpreter independently.

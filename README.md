@@ -133,6 +133,12 @@ and database capabilities remain shared when configured. Templates require
 memory mapping support and exclude native modules, custom stdin, RUBYLIB
 and RUBYOPT.
 
+Use `-snapshot 2` or `rack.Options{PreloadRack: true}` to preload
+[verified Rack 3.2.9 sources](docs/packaging.md#rack-preloading).
+Each worker still executes its own config.ru. This mode supports
+the gems.txt layout and excludes native modules, database grants,
+data mounts and Bundler setup.
+
 The default handler keeps one persistent VM. Use
 [rack.NewPool](rack/pool.go) or `gruby rack run -workers 2 config.ru` to
 boot independent interpreters. Each worker has separate Ruby state and

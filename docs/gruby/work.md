@@ -27,7 +27,7 @@
 - 14–15 [snapshot.go](../../internal/gruby/snapshot.go) がキャッシュを原子的に更新し、同名ファイルと親子衝突を拒否。破損・並行生成・内容変更をテスト。gems.txt 経路が対象。
 - 16 [MemFS の共有](https://github.com/syumai/rubywasm2go/commit/425bc69) と書き込み時の分離を導入。削除、切り詰め、別VMでの読み取りを race 検査。MountStdlib の3回平均は2.04 ms / 8.00 MBから0.94 ms / 0.74 MBへ変化。
 - 17 [初期化済みCRuby](../../internal/image.go) の復元を実装。アプリをマウントする前に保存し、復元ごとにWASI、ファイル、割り込み状態と乱数シードを分離。[テスト](../../template_test.go) でFD、GC、終了フック、キャンセルを検証。5回の生成・終了の平均は通常185.7 ms、テンプレート作成後16.6 ms。Goの割当量は18.4 MBと0.83 MB。マッピングとテンプレート保持分は別途必要。
-- 18 Rack の -snapshot 1 はプール内でCRubyを複製。config.ru の処理は各VMで実行する。アプリ初期化後の無条件の[複製実験](../../internal/snapshot_test.go)では乱数が一致し、FDが EBADF になるため、使用しない。
+- 18 Rack の -snapshot 1 はプール内でCRubyを複製。[-snapshot 2](../packaging.md#rack-preloading) は検証したRack 3.2.9の5ファイルだけを追加し、RubyGemsとRack::Builderのロード後に保存。[実HTTPでの比較](../../scripts/test-rack-image.py) では2ワーカー、各2件で交替、合計12件。交換直後4件の中央値は2試行で582→75 ms、489→74 ms。各VMで別の乱数をファイルに保存し、同じVMで再読、交換後の分離を確認。config.ru の処理は各VMで実行する。アプリ初期化後の無条件の[複製実験](../../internal/snapshot_test.go)では乱数が一致し、FDが EBADF になるため、使用しない。
 - 19–22 [設定方法](../packaging.md) と [回帰テスト](../../rack/pool_test.go) を追加。先行補充、期限付きHTTP終了、明示ルートの変更監視と起動失敗時の旧世代維持、受付制限。[交替計測](../../bench/recycle.py) では201回の連続GET、1 VM、20件ごとに交換。先行補充なしでp99 1.54秒 / 113 MiB、ありで1.56秒 / 116 MiB。待ち時間がほぼない連続アクセスでは改善しなかった。送信途中のリクエストを残し、追加受付が503、SIGTERM後に約1秒で終了することを確認。ネイティブ呼び出し中の終了期限は未保証。
 - 23–24 本文のBase64を廃止。[WASIファイル](../../internal/exchange.go) で評価ごとに入出力を接続。ストリーミングは選択制。送信後の例外は接続を打ち切る。実HTTPで8 MiBの入力成功、超過時の413、17 MiBのストリーム送信、[切断時のbody.close](../../rack/disconnect_test.go) と次リクエストの成功を確認。Goハンドラー単体の256 KiB往復は従来約2.65 msから5回平均0.47 ms。下表のHTTP計測とは条件が異なる。
 

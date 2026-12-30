@@ -91,3 +91,29 @@ func BenchmarkFreshSession(b *testing.B) {
 		}
 	}
 }
+
+func TestRackPreloadBoundaries(t *testing.T) {
+	const path = "vendor/rack-3.2.9/lib"
+	files := fstest.MapFS{}
+	for _, f := range []string{"rack.rb", "rack/builder.rb", "rack/urlmap.rb", "rack/constants.rb", "rack/version.rb"} {
+		files[path+"/"+f] = &fstest.MapFile{Data: []byte("raise 'must not execute'")}
+	}
+	cfg := ruby.Config{FS: files, LoadPaths: []string{"/" + path}}
+	check := func(c ruby.Config, want string) {
+		t.Helper()
+		if _, err := ruby.NewRackTemplate(t.Context(), c); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want %q, got %v", want, err)
+		}
+	}
+	check(cfg, "unverified")
+	files[".gruby-bundle.rb"] = &fstest.MapFile{}
+	check(cfg, "Bundler setup")
+	cfg.Env = []string{"RUBYGEMS_GEMDEPS=/Gemfile"}
+	check(cfg, "overrides")
+	cfg.Env = nil
+	cfg.DataDir = t.TempDir()
+	check(cfg, "data mounts")
+	cfg.DataDir = ""
+	cfg.LoadPaths = nil
+	check(cfg, "requires")
+}
