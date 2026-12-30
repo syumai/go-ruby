@@ -25,4 +25,12 @@ begin
   raise "invalid signature accepted"
 rescue RBS::ParsingError
 end
+buffer = RBS::Buffer.new(content: "(String, ...) -> void", name: "forwarding.rbs")
+bytes = RBS::Parser._parse_method_type_to_bytes(buffer, 0, buffer.content.bytesize, nil, true, true)
+raise unless RBS::WASM::Deserializer.deserialize(bytes, buffer).type.forwarding?
+begin
+  RBS::Parser.parse_method_type(buffer)
+  raise "forwarding leaked into default parser"
+rescue RBS::ParsingError
+end
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} rbs 4.4.1 parser"

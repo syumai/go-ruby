@@ -17,7 +17,13 @@ static g_rbs_result *g_rbs_storage(void) {
 // Build the gem's extra serialization wrapper verbatim. Its static result
 // is moved into the active VM under a lock before returning to the guest.
 #include <pthread.h>
+#include "rbs/parser.h"
+// The Wasm serializer uses the default parser constructor. Pass through
+// MRI's opt-in forwarding syntax while holding the serializer lock.
+static int g_rbs_forwarding;
+#define rbs_parser_new(...) rbs_parser_new_with_options(__VA_ARGS__, (rbs_parser_options_t){.enable_forwarding_params = g_rbs_forwarding})
 #include "wasm/rbs_wasm.c"
+#undef rbs_parser_new
 static pthread_mutex_t g_rbs_lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef uintptr_t (*gr_signature_fn)(uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t);
@@ -87,6 +93,7 @@ static VALUE g_rbs_parse(int argc, VALUE *argv, VALUE self) {
   g_rbs_result *result = g_rbs_storage();
   g_rbs_clear(result);
   pthread_mutex_lock(&g_rbs_lock);
+  g_rbs_forwarding = (op == 0 && flag) || (op == 2 && RTEST(argv[7]));
   switch (op) {
   case 0: status = rbs_wasm_parse_signature(G_RBS_RANGE); break;
   case 1: status = rbs_wasm_parse_type(G_RBS_VARS, flag, RTEST(argv[7]), RTEST(argv[8]), RTEST(argv[9])); break;
