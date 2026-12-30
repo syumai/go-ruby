@@ -8,10 +8,27 @@ import unittest
 
 from gem_report import checklist, compare_cases, format_row, regressions, verbose_cases
 
-from gem_suites import RELEASES, loaded_all, rbs_batches, run_rbs, summary
+from gem_suites import RELEASES, loaded_all, rbs_batches, run, run_rbs, summary
 
 
 class UpstreamReports(unittest.TestCase):
+    def test_failed_build_never_runs_ffi_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp)
+            vendor = report / "vendor"
+            vendor.mkdir()
+            with (patch("gem_suites.REPORT", report),
+                  patch("gem_suites.prepare", return_value=("1.17.4", "*.rb", 37)),
+                  patch("ffi_fixture.build", return_value="bindings"),
+                  patch("gem_suites.isolate_ffi") as diagnose,
+                  patch("gem_suites.subprocess.run", side_effect=[
+                      None, subprocess.CalledProcessError(1, "link"),
+                      subprocess.CalledProcessError(1, "load")])):
+                rows = run("ffi", vendor, 60, isolate=True)
+            self.assertEqual([r["mode"] for r in rows], ["link", "load"])
+            self.assertTrue(all("error" in r and not r["passed"] for r in rows))
+            diagnose.assert_not_called()
+
     def test_verbose_cases(self):
         log = "OpenSSL::TestCipher: \n  test_1: .: (0.1)\n  test_2: O\n"
         row = dict(tests=2, skipped=1)

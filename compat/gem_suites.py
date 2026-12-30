@@ -226,12 +226,14 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
             return rows
         for row in rows:
             mode = row["mode"]
+            built = False
             path = REPORT / f"{name}.{mode}.log"
             with path.open("wb") as log:
                 try:
                     subprocess.run([GRUBY, "build", "-root", root, "-ext", package, "-o", binary],
                                    env=dict(os.environ, GRUBYNATIVE=mode), stdout=log,
                                    stderr=subprocess.STDOUT, check=True, timeout=timeout)
+                    built = True
                     if name == "rbs":
                         run_rbs(row, root, pattern, binary, log, timeout, rbs_jobs)
                         continue
@@ -259,7 +261,8 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
                                   and "Verified prebuilt FFI fixture " in output)
                 row["gc_enabled"] = "UPSTREAM_FFI_GC enabled" in output
                 row["loaded_all"] &= row["gc_enabled"]
-                if isolate:
+                # The previous mode's executable may still be on disk.
+                if isolate and built:
                     isolate_ffi(row, root, pattern, binary, timeout)
             row["passed"] = passed(row)
     return rows
