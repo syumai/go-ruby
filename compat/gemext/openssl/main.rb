@@ -3,7 +3,7 @@ raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("openssl") == "4.1.0"
 raise unless OpenSSL.errors == [] && [true, false].include?(OpenSSL.fips_mode)
 raise unless OpenSSL::Cipher.ciphers.include?("aes-128-gcm")
-[OpenSSL.method(:errors), OpenSSL.method(:fips_mode),
+[OpenSSL.method(:__tls), OpenSSL.method(:errors), OpenSSL.method(:fips_mode),
  OpenSSL.method(:fixed_length_secure_compare), OpenSSL::Random.method(:random_bytes),
  OpenSSL::KDF.method(:__native_pbkdf2_hmac), OpenSSL::KDF.method(:__native_hkdf),
  OpenSSL::HMAC.method(:__native_digest), OpenSSL::PKey.method(:__native_read)].each do |m|
@@ -187,6 +187,69 @@ copy = OpenSSL::X509::Certificate.new(cert.to_pem)
 raise unless copy == cert && copy.serial == cert.serial && copy.verify(pub)
 raise if copy.verify(other) || copy.check_private_key(other)
 raise unless copy.extensions.first.critical? && copy.extensions.first.value == "CA:FALSE"
+
+require "socket"
+def tls_pair(cert, key, verify, host = nil)
+  listener = TCPServer.new("127.0.0.1", 0)
+  listener.setsockopt(:TCP, :NODELAY, 1)
+  local = TCPSocket.new("127.0.0.1", listener.connect_address.ip_port)
+  remote = listener.accept
+  server_ctx = OpenSSL::SSL::SSLContext.new
+  server_ctx.add_certificate(cert, key)
+  client_ctx = OpenSSL::SSL::SSLContext.new
+  client_ctx.verify_mode = verify
+  if host
+    client_ctx.cert_store = OpenSSL::X509::Store.new.add_cert(cert)
+    client_ctx.verify_hostname = true
+  end
+  server = OpenSSL::SSL::SSLSocket.new(remote, server_ctx)
+  client = OpenSSL::SSL::SSLSocket.new(local, client_ctx)
+  client.hostname = host if host
+  12.times do
+    c = client.connect_nonblock(exception: false)
+    s = server.accept_nonblock(exception: false)
+    return yield(client, server, remote) if c == client && s == server
+  end
+  raise "TLS handshake did not finish"
+ensure
+  local&.close
+  remote&.close
+  listener&.close
+end
+
+tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE) do |client, server, transport|
+  raise unless client.ssl_version.start_with?("TLS") && client.ssl_version == server.ssl_version
+  raise unless server.read_nonblock(1, exception: false) == :wait_readable
+  message = "private message\0".b * 256
+  client.write(message)
+  wire = transport.read_nonblock(16384)
+  raise if wire.include?("private message")
+  transport.send(:input).prepend(wire)
+  raise unless server.sysread(1) == "p" && server.pending == message.bytesize - 1
+  raise unless server.read(message.bytesize - 1) == message.byteslice(1..)
+  server.write("reply")
+  server.close_write
+  raise unless client.read == "reply"
+  client.close
+  server.close
+end
+begin
+  tls_pair(copy, key, OpenSSL::SSL::VERIFY_PEER) { raise "accepted untrusted peer" }
+  raise "expected certificate error"
+rescue OpenSSL::SSL::SSLError
+end
+
+tls_pair(copy, key, OpenSSL::SSL::VERIFY_PEER, "guest") do |client, server|
+  raise unless client.verify_result.zero? && client.peer_cert == copy
+  client.close
+  server.close
+end
+begin
+  tls_pair(copy, key, OpenSSL::SSL::VERIFY_PEER, "other") { raise "accepted wrong hostname" }
+  raise "expected hostname error"
+rescue OpenSSL::SSL::SSLError
+end
+
 cert.serial += 1
 raise if cert.verify(pub)
 request = OpenSSL::X509::Request.new

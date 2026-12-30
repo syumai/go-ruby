@@ -1,0 +1,177 @@
+// libssl sees only memory BIOs. Guest IO, scheduling and retries stay in Ruby.
+word gr_tls_version(SSL *);
+word gr_tls_pending(SSL *);
+word gr_tls_number(int n) { return (word)INT2NUM(n); }
+
+static VALUE g_tls_open(VALUE self, VALUE server, VALUE cert, VALUE key, VALUE verify) {
+  int mode = NUM2INT(verify);
+  if (mode != SSL_VERIFY_NONE && mode != SSL_VERIFY_PEER &&
+      mode != (SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT))
+    rb_raise(rb_eArgError, "unsupported TLS verification mode");
+  if (!NIL_P(cert) || !NIL_P(key)) {
+    Check_Type(cert, T_STRING);
+    Check_Type(key, T_STRING);
+  }
+  g_crypto_vm *vm = g_crypto_sessions();
+  int i = 0;
+  while (i < G_TLS_LIMIT && vm->sessions[i]) ++i;
+  if (i == G_TLS_LIMIT || vm->sequence >= INT_MAX)
+    rb_raise(rb_eArgError, "TLS session limit reached");
+
+  ERR_clear_error();
+  SSL_CTX *ctx = SSL_CTX_new(TLS_method());
+  SSL *ssl = ctx ? SSL_new(ctx) : NULL;
+  SSL_CTX_free(ctx);
+  if (!ssl) goto fail;
+  BIO *in = BIO_new(BIO_s_mem()), *out = BIO_new(BIO_s_mem());
+  if (!in || !out) {
+    BIO_free(in);
+    BIO_free(out);
+    goto fail;
+  }
+  SSL_set_bio(ssl, in, out);
+  SSL_set_verify(ssl, mode, NULL);
+  SSL_set_mode(ssl, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
+  if (!NIL_P(cert)) {
+    const unsigned char *p = g_cert_bytes(cert), *q = g_cert_bytes(key);
+    X509 *x = d2i_X509(NULL, &p, RSTRING_LEN(cert));
+    EVP_PKEY *k = d2i_AutoPrivateKey(NULL, &q, RSTRING_LEN(key));
+    int ok = x && k && SSL_use_certificate(ssl, x) == 1 &&
+             SSL_use_PrivateKey(ssl, k) == 1 && SSL_check_private_key(ssl) == 1;
+    EVP_PKEY_free(k);
+    X509_free(x);
+    if (!ok) goto fail;
+  }
+  if (server == Qtrue) SSL_set_accept_state(ssl);
+  else SSL_set_connect_state(ssl);
+  vm->sessions[i] = ssl;
+  vm->ids[i] = ++vm->sequence;
+  return LONG2NUM(vm->ids[i]);
+fail:
+  SSL_free(ssl);
+  gr_ssl_fail(0);
+}
+
+static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
+  long id = NUM2LONG(handle);
+  int op = NUM2INT(operation);
+  g_crypto_vm *vm = g_crypto_sessions();
+  int i = 0;
+  while (i < G_TLS_LIMIT && vm->ids[i] != id) ++i;
+  if (i == G_TLS_LIMIT || !vm->sessions[i])
+    rb_raise(rb_eArgError, "closed TLS session");
+  SSL *ssl = vm->sessions[i];
+  BIO *in = SSL_get_rbio(ssl), *out = SSL_get_wbio(ssl);
+  char buf[16384];
+  int n;
+  ERR_clear_error();
+  if (op != 0 && op != 2 && BIO_ctrl_pending(out) > 262144)
+    rb_raise(rb_eArgError, "drain TLS output first");
+  switch (op) {
+  case 0:
+    SSL_free(ssl);
+    vm->sessions[i] = NULL;
+    return Qnil;
+  case 1:
+    Check_Type(arg, T_STRING);
+    if (RSTRING_LEN(arg) > 16384 || BIO_ctrl_pending(in) > 65536 ||
+        BIO_write(in, RSTRING_PTR(arg), RSTRING_LEN(arg)) != RSTRING_LEN(arg))
+      gr_ssl_fail(0);
+    return Qnil;
+  case 2:
+    if (!BIO_ctrl_pending(out)) return Qnil;
+    n = BIO_read(out, buf, sizeof(buf));
+    if (n <= 0) gr_ssl_fail(0);
+    return rb_str_new(buf, n);
+  case 3:
+    n = SSL_do_handshake(ssl);
+    break;
+  case 4:
+    n = NUM2INT(arg);
+    if (n <= 0 || n > 16384) rb_raise(rb_eArgError, "invalid TLS read length");
+    n = SSL_read(ssl, buf, n);
+    if (n > 0) return rb_str_new(buf, n);
+    break;
+  case 5:
+    Check_Type(arg, T_STRING);
+    if (RSTRING_LEN(arg) > 16384) rb_raise(rb_eArgError, "oversized TLS write");
+    n = SSL_write(ssl, RSTRING_PTR(arg), RSTRING_LEN(arg));
+    break;
+  case 6:
+    n = SSL_shutdown(ssl);
+    if (n >= 0) return INT2NUM(n);
+    break;
+  case 7: return (VALUE)gr_tls_pending(ssl);
+  case 8: return (VALUE)gr_tls_version(ssl);
+  case 9: {
+    X509 *cert = SSL_get0_peer_certificate(ssl);
+    return cert ? (VALUE)gr_cert_op(cert, 0, NULL, 0) : Qnil;
+  }
+  case 10: {
+    STACK_OF(X509) *chain = SSL_get_peer_cert_chain(ssl);
+    if (!chain) return Qnil;
+    VALUE result = rb_ary_new();
+    for (int j = 0; j < sk_X509_num(chain); j++)
+      rb_ary_push(result, (VALUE)gr_cert_op(sk_X509_value(chain, j), 0, NULL, 0));
+    return result;
+  }
+  case 11:
+  case 12: {
+    const unsigned char *p = g_cert_bytes(arg);
+    X509 *x = d2i_X509(NULL, &p, RSTRING_LEN(arg));
+    if (!x) gr_ssl_fail(0);
+    int ok = op == 11 ? X509_STORE_add_cert(SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl)), x)
+                      : SSL_add1_chain_cert(ssl, x);
+    X509_free(x);
+    if (ok != 1) gr_ssl_fail(0);
+    return Qnil;
+  }
+  case 13: {
+    const char *host = g_cert_text(arg);
+    if (!*host || SSL_set_tlsext_host_name(ssl, host) != 1) gr_ssl_fail(0);
+    return Qnil;
+  }
+  case 14: {
+    const char *host = g_cert_text(arg);
+    if (!*host) gr_ssl_fail(0);
+    ASN1_OCTET_STRING *ip = a2i_IPADDRESS(host);
+    if (ip) {
+      int ok = X509_VERIFY_PARAM_set1_ip(SSL_get0_param(ssl),
+          ASN1_STRING_get0_data(ip), ASN1_STRING_length(ip));
+      ASN1_OCTET_STRING_free(ip);
+      if (!ok) gr_ssl_fail(0);
+    } else {
+      ERR_clear_error();
+      if (SSL_set1_host(ssl, host) != 1) gr_ssl_fail(0);
+    }
+    return Qnil;
+  }
+  case 15:
+    if (!SSL_set_min_proto_version(ssl, NUM2INT(arg))) gr_ssl_fail(0);
+    return Qnil;
+  case 16:
+    if (!SSL_set_max_proto_version(ssl, NUM2INT(arg))) gr_ssl_fail(0);
+    return Qnil;
+  case 17:
+    SSL_clear_options(ssl, SSL_get_options(ssl));
+    SSL_set_options(ssl, NUM2LONG(arg));
+    return Qnil;
+  case 18: return LONG2NUM(SSL_get_verify_result(ssl));
+  // A single transport read can contain both Finished and application data.
+  // SSL_pending counts only already-decrypted bytes.
+  case 19: return SSL_pending(ssl) || BIO_ctrl_pending(in) ? Qtrue : Qfalse;
+  default: rb_raise(rb_eArgError, "unknown TLS operation");
+  }
+  if (n > 0) return INT2NUM(n);
+  switch (SSL_get_error(ssl, n)) {
+  case SSL_ERROR_WANT_READ: return INT2NUM(-1);
+  case SSL_ERROR_WANT_WRITE: return INT2NUM(-2);
+  case SSL_ERROR_ZERO_RETURN: return Qnil;
+  default: gr_ssl_fail(0);
+  }
+}
+
+static VALUE g_tls_options(VALUE self) {
+  return rb_ary_new_from_args(3, LONG2NUM(SSL_OP_ALL),
+      LONG2NUM(SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS), LONG2NUM(SSL_OP_NO_COMPRESSION));
+}

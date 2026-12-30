@@ -2,6 +2,7 @@
 // synchronously and never retains a pointer to a borrowed guest string.
 #include <ruby.h>
 #include <openssl/evp.h>
+#include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/err.h>
 #include <openssl/conf.h>
@@ -96,8 +97,25 @@ static void g_crypto_free(void *storage) {
   EVP_CIPHER_free(state->fetched_cipher);
   memset(state, 0, sizeof(*state));
 }
+// Short-lived crypto scratch is reset between calls. TLS sessions live until
+// explicit shutdown or VM teardown, independently of scratch resets.
+#define G_TLS_LIMIT 128
+typedef struct {
+  g_crypto scratch;
+  SSL *sessions[G_TLS_LIMIT];
+  long ids[G_TLS_LIMIT], sequence;
+} g_crypto_vm;
+static void g_crypto_close(void *storage) {
+  g_crypto_vm *vm = storage;
+  for (int i = 0; i < G_TLS_LIMIT; ++i)
+    SSL_free(vm->sessions[i]);
+  g_crypto_free(&vm->scratch);
+}
+static g_crypto_vm *g_crypto_sessions(void) {
+  return gruby_vm_data(sizeof(g_crypto_vm), g_crypto_close);
+}
 static g_crypto *g_crypto_state(void) {
-  return gruby_vm_data(sizeof(g_crypto), g_crypto_free);
+  return &g_crypto_sessions()->scratch;
 }
 typedef uintptr_t word;
 #undef rb_intern
@@ -457,6 +475,7 @@ static VALUE g_fips_mode(VALUE self) {
 #include <gruby/openssl_name.h>
 #include <gruby/openssl_asn1.h>
 #include <gruby/openssl_cert.h>
+#include <gruby/openssl_tls.h>
 extern void Init_openssl(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_openssl
@@ -470,6 +489,9 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(mOSSL, "fips_mode", g_fips_mode, 0);
   rb_define_singleton_method(rb_define_module_under(mOSSL, "PKey"),
                              "__native_read", g_key_read, 2);
+  rb_define_singleton_method(mOSSL, "__tls", g_tls, 3);
+  rb_define_singleton_method(mOSSL, "__tls_open", g_tls_open, 4);
+  rb_define_singleton_method(mOSSL, "__tls_options", g_tls_options, 0);
   rb_define_singleton_method(mOSSL, "__bn", g_bn_call, 4);
   g_init_x509_name();
   g_init_asn1();

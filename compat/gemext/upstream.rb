@@ -33,7 +33,7 @@ if name == "openssl"
              OpenSSL::ASN1.method(:__decode), OpenSSL::ASN1.method(:__encode),
              OpenSSL::X509.method(:__certificate), OpenSSL::X509.method(:__request),
              OpenSSL::PKey.method(:__signature), OpenSSL.method(:__config),
-             OpenSSL.method(:__bn), OpenSSL::PKey.method(:__derive),
+             OpenSSL.method(:__bn), OpenSSL.method(:__tls), OpenSSL::PKey.method(:__derive),
              OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__generate),
              OpenSSL::PKey.method(:__export), OpenSSL::PKey.method(:__rsa_public),
              OpenSSL::PKey.method(:__generate_progress), OpenSSL::PKey.method(:__operate)]
@@ -46,6 +46,10 @@ if name == "nio4r"
     abort "wrong ByteBuffer method: #{method}" unless location == origin
   end
   puts "UPSTREAM_NATIVE nio4r ByteBuffer #{origin}"
+  require "openssl"
+  tls = OpenSSL.method(:__tls).source_location.first
+  abort "wrong TLS binding" unless tls.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+  puts "UPSTREAM_NATIVE nio4r TLS #{tls}"
 end
 if name == "ffi"
   %i[__bound_call __extra_call __callback_call].each do |method|

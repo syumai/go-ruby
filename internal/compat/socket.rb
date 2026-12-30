@@ -72,7 +72,8 @@ end
 class IPSocket < BasicSocket; end
 
 module GuestStreamSocket
-  def guest_readable? = @peer && (!@input.empty? || @peer.closed?)
+  attr_accessor :timeout
+  def guest_readable? = @peer && (!@input.empty? || @peer.closed_write?)
   def guest_writable? = @peer && (@peer.closed? || @peer.input.bytesize < CAPACITY)
 
   def read_nonblock(length, buffer = nil, exception: true)
@@ -80,7 +81,8 @@ module GuestStreamSocket
     raise Errno::ENOTCONN unless @peer
     raise ArgumentError if length < 0
     if length > 0 && @input.empty?
-      if @peer.closed?
+      if @peer.closed_write?
+        buffer&.clear
         raise EOFError if exception
         return nil
       end
@@ -91,19 +93,126 @@ module GuestStreamSocket
     buffer ? buffer.replace(bytes) : bytes
   end
 
+  def closed_write? = closed? || !!@write_closed
+  def close_write
+    check_open
+    @write_closed = true
+    nil
+  end
+
+  def wait_readable(timeout = nil) = IO.select([self], nil, nil, timeout) && self
+  def wait_writable(timeout = nil) = IO.select(nil, [self], nil, timeout) && self
+
+  def readpartial(n, buf = nil)
+    wait_readable if n > 0 && !guest_readable?
+    read_nonblock(n, buf)
+  end
+  alias sysread readpartial
+
   def read(length = nil, buffer = nil)
     check_open
-    raise Errno::ENOTCONN unless @peer
-    raise Errno::EAGAIN if length.nil? && !@peer.closed?
-    read_nonblock(length || @input.bytesize, buffer)
-  rescue EOFError
+    raise ArgumentError, "negative length" if length && length < 0
+    result = buffer ? buffer.replace(+"".b) : +"".b
+    while !length || result.bytesize < length
+      break if eof?
+      result << read_nonblock(length ? length - result.bytesize : @input.bytesize)
+    end
+    result unless length && length > 0 && result.empty?
+  end
+
+  def eof?
+    check_open
+    wait_readable unless guest_readable?
+    @input.empty?
+  end
+  alias eof eof?
+  def getc = read(1)
+  def getbyte = getc&.ord
+  def readchar = getc || raise(EOFError)
+  def readbyte = getbyte || raise(EOFError)
+  def ungetc(c)
+    check_open
+    @input.prepend(Integer === c ? c.chr(Encoding::BINARY) : c.b) if c
     nil
+  end
+  def ungetbyte(c) = ungetc(Integer === c ? c & 255 : c)
+
+  # Use the guest's StringIO for IO separator, limit and chomp semantics.
+  # Release consumed bytes before waiting so large lines can span the pipe.
+  def gets(separator = $/, limit = nil, chomp: false)
+    require "stringio"
+    separator, limit = $/, separator if Integer === separator
+    return +"".b if limit == 0
+    bytes = +"".b
+    loop do
+      done = eof?
+      bytes << @input
+      @input.clear
+      stream = StringIO.new(bytes, "rb")
+      line = stream.gets(separator, limit)
+      if done || (line && ((limit && limit > 0 && stream.pos >= limit) ||
+          (separator && line.end_with?(separator.empty? ? "\n\n" : separator))))
+        @input << bytes.byteslice(stream.pos..)
+        stream.rewind
+        return stream.gets(separator, limit, chomp: chomp)
+      end
+    end
+  end
+
+  def readline(...) = gets(...) || raise(EOFError)
+  def readlines(...) = each_line(...).to_a
+  def each_line(*args, **opts)
+    raise ArgumentError, "invalid limit: 0" if args.first == 0 || args[1] == 0
+    return enum_for(__method__, *args, **opts) unless block_given?
+    while (line = gets(*args, **opts))
+      yield line
+    end
+    self
+  end
+  alias each each_line
+  def each_char
+    return enum_for(__method__) unless block_given?
+    yield getc until eof?
+    self
+  end
+  def each_byte
+    return enum_for(__method__) unless block_given?
+    each_char { |c| yield c.ord }
+  end
+
+  def write(*values)
+    values.sum do |value|
+      bytes = value.to_s.b
+      offset = 0
+      while offset < bytes.bytesize
+        n = write_nonblock(bytes.byteslice(offset..), exception: false)
+        n == :wait_writable ? wait_writable : offset += n
+      end
+      offset
+    end
+  end
+  def syswrite(value) = write(value)
+  def <<(value)
+    write(value)
+    self
+  end
+  def puts(*args)
+    require "stringio"
+    output = StringIO.new(+"".b)
+    output.puts(*args)
+    write(output.string)
+    nil
+  end
+  def putc(value)
+    write(String === value ? value[0].to_s : (value.to_int & 255).chr)
+    value
   end
 
   def write_nonblock(bytes, exception: true)
     check_open
     raise Errno::ENOTCONN unless @peer
     raise Errno::EPIPE if @peer.closed?
+    raise IOError, "closed write stream" if closed_write?
     available = CAPACITY - @peer.input.bytesize
     if available.zero? && !bytes.empty?
       raise IO::EAGAINWaitWritable if exception
@@ -113,13 +222,6 @@ module GuestStreamSocket
     @peer.input << data
     data.bytesize
   end
-  alias write write_nonblock
-  def <<(bytes)
-    raise IO::EAGAINWaitWritable if @peer && bytes.bytesize > CAPACITY - @peer.input.bytesize
-    write(bytes)
-    self
-  end
-
   protected
 
   CAPACITY = BasicSocket::CAPACITY
@@ -143,8 +245,19 @@ module GuestStreamSocket
 end
 
 class TCPSocket < IPSocket
+  alias connect_address local_address
+  def sync = true
+  # Guest streams always deliver writes immediately, without a Nagle queue.
+  def setsockopt(level, option, value)
+    check_open
+    raise Errno::ENOPROTOOPT unless level == :TCP && option == :NODELAY && [true, 1].include?(value)
+    0
+  end
   include GuestStreamSocket
-  def initialize(host, port) = connect_guest(host, port)
+  def initialize(host, port, local_host = nil, local_port = nil)
+    raise NotImplementedError, "local bind unavailable" if local_host || local_port
+    connect_guest(host, port)
+  end
 end
 
 class TCPServer < TCPSocket
@@ -280,6 +393,9 @@ module GuestSelect
       if deadline
         remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
         return nil if remaining <= 0
+        # A joiner can resume the same timed waiter on every yield. Give the
+        # peer a turn to make the descriptor ready before sleeping.
+        next if defined?(GuestProcess::Task) && GuestProcess::Task.step
         sleep([remaining, 0.01].min)
       elsif defined?(GuestProcess::Task)
         blocked = GuestProcess::Task.suspend do
@@ -292,6 +408,22 @@ module GuestSelect
     end
   end
 end
+# IO.copy_stream otherwise asks CRuby for a real descriptor on IO subclasses.
+# Use its generic readpartial/write path for guest endpoints.
+module GuestStreamCopy
+  Adapter = Struct.new(:socket) do
+    def readpartial(...) = socket.readpartial(...)
+    def write(...) = socket.write(...)
+  end
+  private_constant :Adapter
+
+  def copy_stream(src, dst, ...)
+    src = Adapter.new(src) if GuestStreamSocket === src
+    dst = Adapter.new(dst) if GuestStreamSocket === dst
+    super(src, dst, ...)
+  end
+end
+IO.singleton_class.prepend(GuestStreamCopy)
 IO.singleton_class.prepend(GuestSelect)
 Kernel.singleton_class.prepend(GuestSelect)
 Kernel.prepend(Module.new do

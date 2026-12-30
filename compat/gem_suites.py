@@ -208,6 +208,9 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
             version, pattern, count = prepare(name, root)
             shutil.copytree(vendor, root / "vendor")
             gems = [name + "@" + version]
+            if name == "nio4r":
+                # Its selectable stream specs negotiate TLS 1.2 and 1.3.
+                gems.append("openssl@" + RELEASES["openssl"][1][1:])
             if name == "rbs":
                 # RBS exercises standard libraries as well as its own parser.
                 for dep in ("prism", "io-console", "openssl"):
@@ -256,6 +259,8 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1):
                                 for line in output.splitlines())
             row["loaded_all"] = loaded_all(output, name, mode, count, pattern)
             row.update(summary(output))
+            if name == "nio4r":
+                row["native"] &= "UPSTREAM_NATIVE nio4r TLS /" in output
             if name == "ffi":
                 row["native"] &= ("UPSTREAM_NATIVE ffi __bound_call /" in output
                                   and "Verified prebuilt FFI fixture " in output)

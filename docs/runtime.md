@@ -26,7 +26,10 @@ The handles are guest proxies, so CRuby type checks for Ractor still differ.
 Timeout uses cooperative line tracing.
 Use Go deadlines as an outer limit. The OpenSSL compatibility layer uses
 Go crypto for SHA-family HMAC, HKDF, PBKDF2 and single-update AES-256-CTR, CBC or GCM. It does not
-provide TLS, certificates, RSA or EC keys. This is experimental hosting
+provide TLS, certificates, RSA or EC keys. The optional
+[native OpenSSL extension](../ext/README.md#openssl-primitives) adds
+guest TLS, certificate handling and selected key operations.
+This is experimental hosting
 for trusted applications. Resource isolation for hostile inputs needs
 additional controls outside the interpreter.
 
@@ -63,7 +66,9 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
   checks via `IO.select` and `Kernel.select`. Mixing guest endpoints with
   other descriptor types in the same select call is unsupported. Empty
   reads may raise a wait exception. Blocking accept and indefinite select
-  require cooperative tasks. No TLS handshake is available.
+  require cooperative tasks. The native OpenSSL extension can exchange
+  TLS records over these guest streams. External connections still
+  require an explicit host integration.
 * NIO::Selector supports guest sockets, IO.pipe and StringIO readiness, polling and bounded
   waits in a single-threaded VM. With no timeout, a manually resumed
   nonblocking Fiber yields until readiness or wakeup. ByteBuffer and Monitor adapt nio4r 2.7.5

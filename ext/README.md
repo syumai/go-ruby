@@ -274,10 +274,24 @@ public key does not validate a certificate chain or a hostname.
 
 Config reads files and resolves includes in the guest. The native parser
 receives bounded in-memory data. The bundled default config has an empty
-custom OID section and loads no host configuration modules. This adapter
-does not implement TLS, a trust store or persistent
-native streaming contexts. Select it explicitly with `-ext`. It remains
-excluded from lockfile auto-selection.
+custom OID section and loads no host configuration modules. Select the
+adapter explicitly with `-ext`. It remains excluded from lockfile auto-selection.
+
+The adapter loads the gem's unmodified `openssl/ssl.rb` and
+`openssl/buffering.rb`. The upstream C getters report the negotiated
+version and pending plaintext. The SDK drives libssl through memory BIOs
+for handshakes, record IO and shutdown. The host library receives bytes
+from the guest transport and never opens a network socket. Each VM has
+128 session slots. Close sockets explicitly to release them. Closing only
+the transport releases the slot at the next session allocation.
+
+The raw SSLContext default is VERIFY_NONE. For peer authentication, call
+`set_params`, supply the expected `hostname` and add trusted certificates
+to an X.509 store or use a guest CA file. The default store reads
+`SSL_CERT_FILE` from the guest when present. It has no host trust roots.
+The tests cover explicit trust, an untrusted peer and a hostname mismatch.
+The standalone Store verification API, server name callbacks, session
+resumption and custom verification callbacks remain incomplete.
 
 After `make gruby`, run `sh scripts/test-openssl.sh` for both modes.
 The [Rails integration test](../docs/rails-c-extensions.md) also exercises
@@ -295,7 +309,9 @@ checks and use guest read_nonblock and write_nonblock for IO. The package
 does not expose host descriptors or libev. TCP and UDP endpoints are
 [local to one guest](../docs/runtime.md#database-and-gem-adapters). The
 full upstream suite uses cooperative tasks for accept and selector wakeup.
-TLS sockets remain unsupported.
+For guest TLS streams, build both gems together with
+`gruby ext build -o streams.grubyext nio4r@2.8.1 openssl@4.1.0`.
+The upstream suite checks readiness with TLS 1.2 and 1.3.
 Use `sh scripts/test-nio4r.sh` to check both modes.
 
 ### Prism parser
