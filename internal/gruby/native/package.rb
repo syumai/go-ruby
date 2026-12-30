@@ -15,6 +15,7 @@ SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
+NIO_SOURCE_SHA = "7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad465709"
 OPENSSL_SOURCE_SHA = "b5e2d34361ff57a5d8d66ca998da106c07810af57c95b840a470edd65bf2f207"
 NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
 KNOWN = %w[
@@ -55,6 +56,7 @@ def inputs(sources)
       next File.absolute_path(source) if source.end_with?(".gem")
       name, version = source.split("@", 2)
       pinned, sha = DEFAULTS[name]
+      pinned, sha = "2.8.1", NIO_SOURCE_SHA if name == "nio4r"
       pinned, sha = "4.1.0", OPENSSL_SOURCE_SHA if name == "openssl"
       pinned, sha = "1.20.0", NOKOGIRI_SOURCE_SHA if name == "nokogiri"
       version ||= pinned
@@ -195,6 +197,58 @@ def nokogiri_readers(root, lib, archive)
   ["gruby/extconf.rb"]
 end
 
+def nio_buffer(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == NIO_SOURCE_SHA
+    abort "native NIO buffer requires the 2.8.1 source gem"
+  end
+  warn "nio4r native subset: ByteBuffer with Ruby selector, no host descriptors"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  source = File.read("#{root}/ext/nio4r/bytebuffer.c")
+  # Keep the upstream in-memory operations. No host file descriptors or
+  # heap pointers may cross the guest boundary.
+  init = source[/^void Init_NIO_ByteBuffer.*?^\}/m] or abort "missing NIO init"
+  init = init.lines.reject { |l| l.match?(/rb_include_module|"(read_from|write_to|inspect|each)"/) }.join
+  body = source[/^static VALUE NIO_ByteBuffer_initialize\([^\n]+\n\{.*\z/m] or abort "missing NIO methods"
+  body.sub!(/^static VALUE NIO_ByteBuffer_read_from.*?(?=^static VALUE NIO_ByteBuffer_flip)/m, "")
+  body.sub!(/^static VALUE NIO_ByteBuffer_each.*\z/m, "")
+  body.sub!("buffer->buffer = xmalloc(buffer->capacity);", "") or abort "missing buffer allocation"
+  body.sub!("requested_capacity = NUM2INT(capacity);", <<~C)
+    if (NUM2LONG(capacity) > GRUBY_NIO_MAX || NUM2LONG(capacity) < 0)
+        rb_raise(rb_eArgError, "capacity outside SDK range");
+    requested_capacity = NUM2INT(capacity);
+  C
+  File.write("#{dir}/buffer.c", [
+    "#include <gruby/nio4r.h>", source[/^static VALUE mNIO.*?(?=^\/\* Allocator)/m],
+    "static VALUE NIO_ByteBuffer_clear(VALUE self);", body, init
+  ].join("\n"))
+  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('NIO_ByteBuffer')\n")
+  loader = File.read("#{lib}/nio.rb")
+  loader.sub!(/^if NIO.pure\?.*\z/m, <<~RUBY) or abort "missing NIO loader"
+    require "nio/monitor"
+    require "nio/selector"
+    require "gruby_extension"
+    class NIO::ByteBuffer < GrubyExtension::Data; end
+    require "NIO_ByteBuffer"
+    class NIO::ByteBuffer
+      include Enumerable
+      # Keep the Ruby block in the VM. A yield can relocate TypedData.
+      def each
+        raise ArgumentError, "no block given" unless block_given?
+        index = 0
+        while index < limit
+          yield self[index]
+          index += 1
+        end
+        self
+      end
+    end
+    NIO::ENGINE = "ruby"
+  RUBY
+  File.write("#{lib}/nio.rb", loader)
+  ["gruby/extconf.rb"]
+end
+
 def openssl_subset(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == OPENSSL_SOURCE_SHA
     abort "native OpenSSL subset requires the 4.1.0 source gem"
@@ -277,6 +331,7 @@ inputs(sources).each do |archive|
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     extensions = case name
     when "nokogiri" then nokogiri_readers(root, lib, archive)
+    when "nio4r" then nio_buffer(root, lib, archive)
     when "openssl" then openssl_subset(root, lib, archive)
     else spec.extensions
     end

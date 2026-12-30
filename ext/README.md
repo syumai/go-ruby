@@ -149,6 +149,16 @@ After `make gruby`, run `sh scripts/test-openssl.sh` for both modes.
 The [Rails integration test](../docs/rails-c-extensions.md) also exercises
 Active Support key generation, message signing and encrypted messages.
 
+### nio4r byte buffers
+
+`gruby ext build -o buffer.grubyext nio4r@2.8.1` compiles the upstream
+in-memory ByteBuffer operations. The adapter uses inline storage in Wasm
+linear memory and validates offsets on each call. Capacity is limited to
+16384 bytes. The wrapper iterates through native indexed reads, keeping
+block execution in Ruby. Selector and Monitor use the gem's Ruby sources.
+The package does not expose host descriptors, read_from, write_to or libev.
+Use `sh scripts/test-nio4r.sh` to check both modes.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),

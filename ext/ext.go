@@ -41,7 +41,7 @@ type instance struct {
 // Set owns the modules for a single reactor.
 type Set map[string]instance
 
-var method = regexp.MustCompile(`^(\+?[A-Z][A-Za-z0-9_]*(?:::\+?[A-Z][A-Za-z0-9_]*)*)([.#@~^])([A-Za-z_][A-Za-z0-9_]*[!?]?)/([0-4*])$`)
+var method = regexp.MustCompile(`^(\+?[A-Z][A-Za-z0-9_]*(?:::\+?[A-Z][A-Za-z0-9_]*)*)([.#@~^])([A-Za-z_][A-Za-z0-9_]*[!?=]?|\[\]=?|<<)/([0-4*])$`)
 
 var subclass = regexp.MustCompile(`^!([A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*)<([A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*)$`)
 
