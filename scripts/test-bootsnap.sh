@@ -4,6 +4,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 gruby="$PWD/bin/gruby"
 "$gruby" ext build -o "$tmp/bootsnap.grubyext" bootsnap@1.27.1
+"${GRUBY_RUBY:-ruby}" scripts/check-upstream.rb "$tmp/bootsnap.grubyext" bootsnap bootsnap/bootsnap bootsnap.o
 for mode in link load; do
   GRUBYNATIVE=$mode "$gruby" build -root compat/gemext/bootsnap -ext "$tmp/bootsnap.grubyext" -o "$tmp/test"
   PATH="$tmp" "$tmp/test" > "$tmp/result"

@@ -163,9 +163,13 @@ def compile(root, name, ext)
     File.open("Makefile", "a") do |file|
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
+      if name == "io-console"
+        file.puts %Q{console.o: override CPPFLAGS += -include "#{SDK}/include/gruby/console_api.h"}
+      else
+        file.puts %Q{override INCFLAGS = -I"#{SDK}/include" -I. -I$(srcdir)}
+      end
       file.puts <<~MAKE
 
-        override INCFLAGS = -I"#{SDK}/include" -I. -I$(srcdir)
         gruby-objects: $(OBJS)
         gruby-info:
         \t@echo "$(target_prefix)/$(TARGET)"
@@ -179,13 +183,24 @@ def compile(root, name, ext)
     symbol = "Init_" + File.basename(feature)
     entry = "gruby_entry_" + Digest::SHA256.hexdigest(name + "/" + feature)
     state = "-DGRUBY_MODULE=#{entry}_state"
-    File.open("Makefile", "a") { |f| f.puts "override CPPFLAGS += #{state}" }
+    File.open("Makefile", "a") do |f|
+      f.puts "override CPPFLAGS += #{state}"
+      f.puts "bootsnap.o: override CPPFLAGS += -include gruby/bootsnap.h" if name == "bootsnap"
+      if name == "nio4r"
+        f.puts %Q{override INCFLAGS += -I"#{SDK}/include/gruby/nio"}
+        f.puts "bytebuffer.o: override CPPFLAGS += -DGRUBY_NIO_BUFFER"
+        # The upstream monitor stores an integer bitmask in a VALUE.
+        # Its host descriptor operations are not registered in this SDK.
+        f.puts "monitor.o: override CFLAGS += -Wno-int-conversion"
+      end
+    end
     output = File.join(DEST, "modules", entry)
     abort "duplicate extension #{feature}" if File.exist?(output)
     FileUtils.mkdir_p(output)
     run("make", "-j4", "gruby-objects", "CFLAGS=#{CFG['CFLAGS']} -fPIC -Werror=implicit-function-declaration")
     cc = Shellwords.split(ENV["CC"] || CFG["CC"])
-    run(*cc, "-fPIC", "-O2", state, "-I#{SDK}/include", "-DGRUBY_INIT=#{symbol}",
+    adapter = name == "io-console" ? ["-include", "gruby/console.h"] : []
+    run(*cc, "-fPIC", "-O2", *adapter, state, "-I#{SDK}/include", "-DGRUBY_INIT=#{symbol}",
         "-DGRUBY_ENTRY=#{entry}", "-c", "#{SDK}/entry.c", "-o", "adapter.o")
     obj = "#{output}/module.o"
     inputs = Shellwords.split(objects) + ["adapter.o"]
@@ -204,7 +219,7 @@ def compile(root, name, ext)
       abort "#{dep} required" unless $?.success?
     end
     run(*cc, "-shared", *strict, obj, *libs, "-o", "#{output}/module.so")
-    {feature: feature, entry: entry}
+    {feature: feature, entry: entry, objects: Shellwords.split(objects)}
   end
 end
 
@@ -252,23 +267,6 @@ def bootsnap_scanner(root, lib, archive)
     abort "native Bootsnap scanner requires the 1.27.1 source gem"
   end
   warn "Bootsnap native subset: guest load path cache, no ISeq or YAML compilation"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
-  source = File.read("#{root}/ext/bootsnap/bootsnap.c")
-  scan = source[/^static VALUE\nbs_rb_scan_dir\(.*?^\}/m] or abort "missing Bootsnap scanner"
-  scan.sub!("Check_Type(abspath, T_STRING);", "Check_Type(abspath, T_ARRAY);")
-  scan.sub!(/^    DIR \*dirp.*?(?=^        if \(entry->d_type == DT_DIR\))/m, <<~C) or abort "missing directory loop"
-    struct g_dir_entry item, *entry = &item;
-    for (long i = 0; i < RARRAY_LEN(abspath); ++i) {
-      g_guest_entry(entry, rb_ary_entry(abspath, i));
-      if (entry->d_name[0] == '.') continue;
-  C
-  scan.sub!(/^    if \(errno\).*?(?=^    return result;)/m, "") or abort "missing directory cleanup"
-  hashing = source[/^static uint64_t\nfnv1a_64_iter\(.*?^fnv1a_64_str\(.*?^\}/m] or abort "missing Bootsnap hashing"
-  paths = source[/^static void\nbs_cache_path\(.*?^\}/m] or abort "missing Bootsnap paths"
-  File.write("#{dir}/scan.h", [scan, hashing, paths].join("\n"))
-  File.write("#{dir}/bridge.c", "#include <gruby/bootsnap.h>\n")
-  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_bootsnap')\n")
   FileUtils.cp("#{SDK}/include/gruby/bootsnap.rb", "#{lib}/bootsnap/bootsnap.rb")
   %w[load_path_cache load_path_cache/path_scanner].each do |part|
     path = "#{lib}/bootsnap/#{part}.rb"
@@ -277,7 +275,7 @@ def bootsnap_scanner(root, lib, archive)
   store = "#{lib}/bootsnap/load_path_cache/store.rb"
   File.write(store, File.read(store).sub(/^Bootsnap::ExplicitRequire.*msgpack.*$/, 'require "msgpack"'))
   File.write("#{lib}/bootsnap.rb", "require 'rubygems'\n" + File.read("#{lib}/bootsnap.rb"))
-  ["gruby/extconf.rb"]
+  ["ext/bootsnap/extconf.rb"]
 end
 
 def ffi_calls(root, lib, archive)
@@ -343,37 +341,15 @@ def console_output(root, lib, archive)
     abort "native console output requires the 0.9.6 source gem"
   end
   warn "io-console native subset: ANSI output via guest IO, no terminal descriptors"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
-  source = File.read("#{root}/ext/io/console/console.c")
   names = %w[hide_cursor show_cursor goto goto_column erase_line erase_screen
              cursor_up cursor_down cursor_left cursor_right scroll_forward scroll_backward clear_screen cursor_set]
-  File.open("#{dir}/terminal.h", "w") do |out|
-    out.puts source[/^#define CSI [^\n]+/] || abort("missing CSI")
-    mode = source[/^mode_in_range\(.*?^\}/m] || abort("missing erase modes")
-    mode.sub!(/"wrong %s mode: .*?, modename, val/, '"wrong %s mode", modename')
-    out.puts "static int", mode
-    %w[scroll cursor_visibility move].concat(names).each do |name|
-      method = source.scan(/^static VALUE\nconsole_#{name}\(.*?^\}/m).last or abort "missing #{name}"
-      out.puts method
-    end
-    out.puts 'void Init_gruby_console(void) { VALUE io = rb_define_class("IO", rb_cObject);'
-    names.each do |name|
-      argc = %w[hide_cursor show_cursor clear_screen].include?(name) ? 0 : (name == "goto" ? 2 : 1)
-      out.puts %Q{g_define(io, "#{name == "cursor_set" ? "cursor=" : name}", (g_func)console_#{name}, #{argc}, 4);}
-    end
-    out.puts "}"
-  end
-  File.write("#{dir}/bridge.c", "#include <gruby/console.h>\n")
-  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_console')\n")
   File.write("#{lib}/io/console.rb", <<~RUBY)
-    require "gruby_console"
     class IO
       public #{names.map { |n| n == "cursor_set" ? ":cursor=" : ":" + n }.join(", ")}
       def self.console = nil
     end
   RUBY
-  ["gruby/extconf.rb"]
+  ["ext/io/console/extconf.rb"]
 end
 
 def decimal_ops(root, lib, archive)
@@ -527,50 +503,13 @@ def nio_buffer(root, lib, archive)
     abort "native NIO buffer requires the 2.8.1 source gem"
   end
   warn "nio4r native subset: ByteBuffer with Ruby selector, no host descriptors"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
-  source = File.read("#{root}/ext/nio4r/bytebuffer.c")
-  # Keep the upstream in-memory operations. No host file descriptors or
-  # heap pointers may cross the guest boundary.
-  init = source[/^void Init_NIO_ByteBuffer.*?^\}/m] or abort "missing NIO init"
-  init = init.lines.reject { |l| l.match?(/rb_include_module|"(inspect|each)"/) }.join
-  init.gsub!(/"(read_from|write_to)"/, '"__native_\1"')
-  body = source[/^static VALUE NIO_ByteBuffer_initialize\([^\n]+\n\{.*\z/m] or abort "missing NIO methods"
-  # Keep the upstream position and overflow checks. Replace only the
-  # descriptor operations with bounded input and guest write counts.
-  body.gsub!(/^    io = rb_convert_type.*?^    io_set_nonblock\(io\);/m, "")
-  body.sub!(/^    bytes_read = read.*?(?=^    buffer->position)/m, <<~C) or abort "missing NIO read"
-    Check_Type(io, T_STRING);
-    bytes_read = RSTRING_LEN(io);
-    if (bytes_read > nbytes) rb_raise(rb_eArgError, "oversized read");
-    memcpy(buffer->buffer + buffer->position, RSTRING_PTR(io), (size_t)bytes_read);
-  C
-  body.sub!(/^    bytes_written = write.*?(?=^    buffer->position)/m, <<~C) or abort "missing NIO write"
-    if (NIL_P(io)) return rb_str_new(buffer->buffer + buffer->position, nbytes);
-    bytes_written = NUM2LONG(io);
-    if (bytes_written < 0 || bytes_written > nbytes) {
-        rb_raise(rb_eArgError, "invalid write count");
-    }
-  C
-  body.sub!(/^static VALUE NIO_ByteBuffer_each.*\z/m, "")
-  body.sub!("buffer->buffer = xmalloc(buffer->capacity);", "") or abort "missing buffer allocation"
-  body.sub!("requested_capacity = NUM2INT(capacity);", <<~C)
-    if (NUM2LONG(capacity) > GRUBY_NIO_MAX || NUM2LONG(capacity) < 0)
-        rb_raise(rb_eArgError, "capacity outside SDK range");
-    requested_capacity = NUM2INT(capacity);
-  C
-  File.write("#{dir}/buffer.c", [
-    "#include <gruby/nio4r.h>", source[/^static VALUE mNIO.*?(?=^\/\* Allocator)/m],
-    "static VALUE NIO_ByteBuffer_clear(VALUE self);", body, init
-  ].join("\n"))
-  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('NIO_ByteBuffer')\n")
   loader = File.read("#{lib}/nio.rb")
   loader.sub!(/^if NIO.pure\?.*\z/m, <<~RUBY) or abort "missing NIO loader"
     require "nio/monitor"
     require "nio/selector"
     require "gruby_extension"
     class NIO::ByteBuffer < GrubyExtension::Data; end
-    require "NIO_ByteBuffer"
+    require "nio4r_ext"
     class NIO::ByteBuffer
       include Enumerable
       def read_from(io)
@@ -579,7 +518,10 @@ def nio_buffer(root, lib, archive)
         data.nil? || data == :wait_readable ? 0 : __native_read_from(data)
       end
       def write_to(io)
-        bytes = __native_write_to(nil)
+        return __native_write_to(0) if remaining.zero?
+        before = position
+        bytes = get
+        self.position = before
         count = io.to_io.write_nonblock(bytes, exception: false)
         count == :wait_writable ? 0 : __native_write_to(Integer(count))
       end
@@ -598,7 +540,7 @@ def nio_buffer(root, lib, archive)
     NIO::ENGINE = "ruby"
   RUBY
   File.write("#{lib}/nio.rb", loader)
-  ["gruby/extconf.rb"]
+  ["ext/nio4r/extconf.rb"]
 end
 
 def openssl_subset(root, lib, archive)
@@ -687,6 +629,13 @@ inputs(sources).each do |archive|
       end
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
+    original = {}
+    if %w[nio4r io-console bootsnap].include?(name)
+      Dir.glob("{ext,src,include}/**/*", base: root).sort.each do |path|
+        next unless File.file?(File.join(root, path))
+        original[path] = Digest::SHA256.file(File.join(root, path)).hexdigest
+      end
+    end
     extensions = case name
     when "nokogiri" then nokogiri_readers(root, lib, archive)
     when "bootsnap" then bootsnap_scanner(root, lib, archive)
@@ -703,7 +652,17 @@ inputs(sources).each do |archive|
     when "openssl" then openssl_subset(root, lib, archive)
     else spec.extensions
     end
+    if !original.empty? && extensions != spec.extensions
+      abort "changed extension targets for #{name}"
+    end
     features = extensions.map { |ext| compile(root, name, ext) }
+    unless original.empty?
+      original.each do |path, sha|
+        abort "modified upstream file #{path}" unless Digest::SHA256.file(File.join(root, path)).hexdigest == sha
+      end
+      File.write("#{notices}/UPSTREAM.sha256", original.map { |path, sha| "#{sha}  #{path}\n" }.join)
+      warn "Verified #{name} upstream sources: #{original.length} unchanged files"
+    end
     gems[name] = {version: spec.version.to_s, sha: Digest::SHA256.file(archive).hexdigest, features: features}
   end
 end

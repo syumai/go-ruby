@@ -1,5 +1,7 @@
 require "nio"
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("nio4r") == "2.8.1"
+raise unless NIO::Selector.method(:__native_backends).source_location.first.include?("/gruby_entry_")
+raise unless NIO::Selector.__native_backends.include?(:select)
 buf = NIO::ByteBuffer.new(8)
 %w[get << flip reset compact __native_read_from __native_write_to].each do |name|
   raise name unless buf.method(name).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})

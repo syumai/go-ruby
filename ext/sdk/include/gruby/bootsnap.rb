@@ -1,5 +1,3 @@
-require "gruby_bootsnap"
-
 module Bootsnap::LoadPathCache::Native
   def self.scan_dir(path)
     files, dirs = [], []

@@ -4,10 +4,21 @@
 #include <stdbool.h>
 #define DLEXT ".so"
 #define DLEXT_MAXLEN 3
-#define DT_DIR 1
-#define DT_REG 2
-struct g_dir_entry { int d_type; char d_name[1025]; };
-static void g_guest_entry(struct g_dir_entry *entry, VALUE pair) {
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <errno.h>
+
+struct g_bs_dir {
+  VALUE entries;
+  long index;
+  struct dirent item;
+};
+static struct dirent *g_bs_next(DIR *stream) {
+  struct g_bs_dir *dir = (struct g_bs_dir *)stream;
+  if (dir->index >= RARRAY_LEN(dir->entries)) return NULL;
+  VALUE pair = rb_ary_entry(dir->entries, dir->index++);
+  struct dirent *entry = &dir->item;
   if (RARRAY_LEN(pair) != 2) rb_raise(rb_eArgError, "invalid directory entry");
   VALUE name = rb_ary_entry(pair, 0);
   size_t len = RSTRING_LEN(name);
@@ -17,11 +28,47 @@ static void g_guest_entry(struct g_dir_entry *entry, VALUE pair) {
   memcpy(entry->d_name, RSTRING_PTR(name), len);
   entry->d_name[len] = 0;
   entry->d_type = RTEST(rb_ary_entry(pair, 1)) ? DT_DIR : DT_REG;
+  return entry;
 }
 #include <inttypes.h>
 #define MAX_CACHEPATH_SIZE 1000
 #define MAX_CACHEDIR_SIZE 981
-#include "scan.h"
+static void bs_cache_path(VALUE, VALUE, VALUE, char (*)[MAX_CACHEPATH_SIZE]);
+static VALUE bs_rb_scan_dir(VALUE, VALUE);
+static VALUE g_bs_scan(VALUE mod, VALUE entries) {
+  Check_Type(entries, T_ARRAY);
+  struct g_bs_dir dir = {.entries = entries};
+  struct g_value path = {.type = T_STRING, .ptr = (char *)&dir};
+  return bs_rb_scan_dir(mod, &path);
+}
+#define opendir(p) ((DIR *)(p))
+#define readdir g_bs_next
+#define closedir(d) 0
+#undef dirfd
+#define dirfd(d) (-1)
+#define fstatat(...) (-1)
+// Compile cache and its process-global settings are unavailable in this VM.
+#define umask(m) 0
+#define rb_global_variable(v) ((void)0)
+#define rb_define_const(...) ((void)0)
+#undef rb_define_module_function
+#define rb_define_module_function(...) ((void)0)
+#undef rb_const_get
+#define rb_const_get(m,id) rb_str_new_cstr(id)
+#define rb_get_path(v) (v)
+#define rb_syserr_fail_str(...) g_fail()
+#define rb_syserr_new_str(...) (g_fail(), Qnil)
+#define rb_protect(...) (g_fail(), Qnil)
+#define rb_errinfo() (g_fail(), Qnil)
+#define rb_set_errinfo(...) g_fail()
+#define rb_exc_raise(...) g_fail()
+#define rb_jump_tag(...) g_fail()
+#define rb_obj_is_kind_of(...) (g_fail(), 0)
+#define rb_sprintf(...) (g_fail(), Qnil)
+#define rb_str_concat(...) (g_fail(), Qnil)
+#define rb_str_set_len(...) g_fail()
+#define Qundef Qnil
+
 static VALUE g_bs_path(VALUE mod, VALUE dir, VALUE ns, VALUE key) {
   char path[MAX_CACHEPATH_SIZE];
   Check_Type(dir, T_STRING);
@@ -34,10 +81,16 @@ static VALUE g_bs_path(VALUE mod, VALUE dir, VALUE ns, VALUE key) {
   bs_cache_path(dir, ns, key, &path);
   return rb_utf8_str_new_cstr(path);
 }
-void Init_gruby_bootsnap(void) {
-  VALUE bootsnap = rb_define_module("Bootsnap");
-  VALUE cache = rb_define_module_under(bootsnap, "LoadPathCache");
-  VALUE native = rb_define_module_under(cache, "Native");
-  rb_define_singleton_method(native, "__native_cache_path", g_bs_path, 3);
-  rb_define_singleton_method(native, "__native_scan", bs_rb_scan_dir, 1);
-}
+#undef rb_define_singleton_method
+#define rb_define_singleton_method(m, n, f, a) do { \
+  if (!strcmp(n, "scan_dir")) { \
+    g_define(m, "__native_scan", (g_func)g_bs_scan, 1, 0); \
+    g_define(m, "__native_cache_path", (g_func)g_bs_path, 3, 0); \
+  } \
+} while (0)
+#define T_BIGNUM 'U'
+#define T_FIXNUM 'i'
+#define FilePathValue(v) Check_Type(v,T_STRING)
+#define NUM2UIDT(v) ((uid_t)NUM2UINT(v))
+#define rb_iseq_load_from_binary(...) (g_fail(), Qnil)
+#define ruby_xfree_sized(p,n) free(p)

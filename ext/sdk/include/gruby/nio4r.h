@@ -1,25 +1,66 @@
-// Inline storage keeps TypedData relocatable. The guest owns the whole
-// buffer and can change its bytes, so validate all offsets on every call.
-#include <ruby.h>
-#define SIZET2NUM ULONG2NUM
-#define rb_eIOError rb_define_class("IOError", rb_cObject)
-#define MARK_UNSET -1
+// nio4r uses a separately allocated char buffer. Keep the bytes inline in
+// guest TypedData and reconstruct the pointer only in call-local scratch.
 #define GRUBY_NIO_MAX 16384
-struct NIO_ByteBuffer {
-  int position, limit, capacity, mark;
-  char buffer[GRUBY_NIO_MAX];
-};
-static const rb_data_type_t NIO_ByteBuffer_type = {
-    .wrap_struct_name = "NIO::ByteBuffer"};
-static VALUE NIO_ByteBuffer_allocate(VALUE klass) {
-  return g_make_data(klass, &NIO_ByteBuffer_type, sizeof(struct NIO_ByteBuffer));
+static inline VALUE g_nio_wrap(VALUE klass, const rb_data_type_t *type, void *p, size_t n) {
+  free(p);
+  rb_data_type_t plain = {.wrap_struct_name = type->wrap_struct_name};
+  return g_make_data(klass, &plain, n + GRUBY_NIO_MAX);
+}
+#define TypedData_Wrap_Struct(klass, t, p) g_nio_wrap(klass, t, p, sizeof(*(p)))
+
+static inline void *g_nio_view(VALUE v, const rb_data_type_t *t, size_t n) {
+  if (!rb_typeddata_is_kind_of(v, t) || v->len != n + GRUBY_NIO_MAX)
+    rb_raise(rb_eTypeError, "invalid byte buffer");
+  if (!v->payload) {
+    char *scratch = g_data_storage(v->len);
+    memcpy(scratch, v->ptr, v->len);
+    v->payload = v->ptr;
+    v->ptr = scratch;
+    v->next_data = gruby_sdk_state.declared;
+    gruby_sdk_state.declared = v;
+    char *bytes = scratch + n;
+    memcpy(scratch, &bytes, sizeof(bytes));
+  }
+  return v->ptr;
 }
 #undef TypedData_Get_Struct
-#define TypedData_Get_Struct(v, type, t, var) \
-  do { \
-    (var) = (type *)g_get_data(v, t, sizeof(type)); \
-    if ((var)->position < 0 || (var)->position > (var)->limit || \
-        (var)->limit > (var)->capacity || (var)->capacity > GRUBY_NIO_MAX || \
-        (var)->mark < -1 || (var)->mark > (var)->limit) \
-      rb_raise(rb_eArgError, "invalid byte buffer"); \
-  } while (0)
+#define TypedData_Get_Struct(v, type, t, var) do { \
+  _Static_assert(offsetof(type, buffer) == 0, "expected leading buffer"); \
+  (var) = g_nio_view(v, t, sizeof(type)); \
+  if ((var)->position < 0 || (var)->position > (var)->limit || \
+      (var)->limit > (var)->capacity || (var)->capacity > GRUBY_NIO_MAX || \
+      (var)->mark < -1 || (var)->mark > (var)->limit) \
+    rb_raise(rb_eArgError, "invalid byte buffer"); \
+} while (0)
+#undef xmalloc
+static inline void *g_nio_alloc(size_t n) {
+  VALUE view = gruby_sdk_state.declared;
+  if (!view) return ruby_xmalloc(n);
+  if (n > GRUBY_NIO_MAX) rb_raise(rb_eArgError, "capacity outside SDK range");
+  return view->ptr + view->len - GRUBY_NIO_MAX;
+}
+#define xmalloc g_nio_alloc
+#undef rb_define_method
+#define rb_define_method(m,n,f,a) do { \
+  if (strcmp(n, "each") && strcmp(n, "inspect")) \
+    g_define(m, (!strcmp(n,"read_from") || !strcmp(n,"write_to")) ? "__native_" n : n, (g_func)(f), a, 2); \
+} while (0)
+#define rb_sprintf(...) (g_fail(), Qnil)
+#undef rb_convert_type
+#define rb_convert_type(v,...) (v)
+#undef rb_io_descriptor
+#define rb_io_descriptor(io) (io)
+static inline ssize_t g_nio_read(VALUE io, char *dst, ssize_t n) {
+  Check_Type(io, T_STRING);
+  long len = RSTRING_LEN(io);
+  if (len > n) rb_raise(rb_eArgError, "oversized read");
+  memcpy(dst, RSTRING_PTR(io), (size_t)len);
+  return len;
+}
+static inline ssize_t g_nio_write(VALUE io, ssize_t n) {
+  long count = NUM2LONG(io);
+  if (count < 0 || count > n) rb_raise(rb_eArgError, "invalid write count");
+  return count;
+}
+#define read(io, dst, n) g_nio_read(io, dst, n)
+#define write(io, src, n) g_nio_write(io, n)

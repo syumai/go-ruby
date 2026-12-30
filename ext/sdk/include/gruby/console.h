@@ -1,36 +1,54 @@
+// ABI bridge for console.c built against the gem's original mkmf headers.
+// Treat VALUE words as opaque SDK descriptors. No host libruby is linked.
 #include <ruby.h>
-// The IO object is an opaque reference in a resumable call. All writes
-// and flushes go to the original Ruby receiver, never to a host fd.
-#define rb_io_write(io, s) rb_funcall(io, "write", 1, s)
-#define rb_io_flush(io) rb_funcall(io, "flush", 0)
-static VALUE g_console_format(const char *fmt, ...) {
+#undef rb_intern
+uintptr_t rb_intern(const char *name) { return (uintptr_t)name; }
+
+void gr_console_define(const char *name, void (*fn)(void), int arity) {
+  VALUE io = rb_define_class("IO", rb_cObject);
+  g_define(io, name, (g_func)fn, arity, 4);
+}
+uintptr_t gr_console_call(uintptr_t io, const char *method, uintptr_t arg) {
+  return (uintptr_t)rb_funcall((VALUE)io, method, arg ? 1 : 0, (VALUE)arg);
+}
+uintptr_t gr_console_str(const char *s) { return (uintptr_t)rb_str_new_cstr(s); }
+static VALUE g_console_format(const char *fmt, va_list args) {
   char buf[64];
-  va_list args;
-  va_start(args, fmt);
   int n = vsnprintf(buf, sizeof(buf), fmt, args);
-  va_end(args);
   if (n < 0 || (size_t)n >= sizeof(buf)) g_fail();
   return rb_str_new(buf, n);
 }
-#define rb_sprintf g_console_format
-#define rb_str_catf(s, ...) do { VALUE seq = g_console_format(__VA_ARGS__); \
-  rb_str_cat(s, seq->ptr, (long)seq->len); } while (0)
-static int g_console_int(VALUE v) {
+uintptr_t gr_console_fmt(const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  VALUE result = g_console_format(fmt, args);
+  va_end(args);
+  return (uintptr_t)result;
+}
+uintptr_t gr_console_cat(uintptr_t str, const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  VALUE seq = g_console_format(fmt, args);
+  va_end(args);
+  rb_str_cat((VALUE)str, seq->ptr, (long)seq->len);
+  return str;
+}
+int gr_console_integer_p(uintptr_t word) {
+  return RB_INTEGER_TYPE_P((VALUE)word);
+}
+int gr_console_integer(uintptr_t word) {
+  VALUE v = (VALUE)word;
   if (!RB_INTEGER_TYPE_P(v)) rb_raise(rb_eTypeError, "expected an integer");
   int64_t n = NUM2LL(v);
   if (v->type == 'U' || n <= INT_MIN || n >= INT_MAX)
     rb_raise(rb_eArgError, "console coordinate out of range");
   return (int)n;
 }
-#undef NUM2INT
-#undef NUM2UINT
-#define NUM2INT g_console_int
-#define NUM2UINT g_console_int
-// Resumable calls keep arrays in the guest. Read coordinates through
-// the original receiver to avoid carrying pointers across callbacks.
-#define rb_convert_type(v, t, name, conversion) rb_funcall(v, conversion, 0)
-#undef RARRAY_LEN
-#undef RARRAY_AREF
-#define RARRAY_LEN(v) NUM2LONG(rb_funcall(v, "length", 0))
-#define RARRAY_AREF(v, i) rb_funcall(v, "[]", 1, INT2NUM(i))
-#include "terminal.h"
+uintptr_t gr_console_number(int n) { return (uintptr_t)INT2NUM(n); }
+long gr_console_length(uintptr_t array) {
+  return NUM2LONG(rb_funcall((VALUE)array, "length", 0));
+}
+uintptr_t gr_console_at(uintptr_t array, int i) {
+  return (uintptr_t)rb_funcall((VALUE)array, "[]", 1, INT2NUM(i));
+}
+_Noreturn void gr_console_error(const char *s) { rb_raise(rb_eArgError, "%s", s); }

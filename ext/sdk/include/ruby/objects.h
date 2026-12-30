@@ -303,7 +303,9 @@ static inline void g_flush_data(int raising) {
     gruby_sdk_state.declared = v->next_data;
     if (raising && v->frozen)
       continue;
-    for (size_t i = 0; v->edges[i] != RUBY_REF_END; i++) {
+    // An inline native buffer uses the first word only during dispatch.
+    if (!v->edges) memset(v->ptr, 0, sizeof(void *));
+    for (size_t i = 0; v->edges && v->edges[i] != RUBY_REF_END; i++) {
       char *field = v->ptr + v->edges[i];
       VALUE item;
       memcpy(&item, field, sizeof(item));
