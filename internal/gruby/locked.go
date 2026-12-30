@@ -38,7 +38,15 @@ $LOAD_PATH.unshift(*Dir['/locked/gems/bundler-[0-9]*/lib'])
 require 'rubygems'
 Gem.clear_paths
 `
-const bundleSetup = bundleEnv + `
+
+func lockedPlatform() string {
+	if platform := os.Getenv("GRUBY_GEM_PLATFORM"); platform != "" {
+		return platform
+	}
+	return "ruby"
+}
+
+const bundleSetup = `
 ENV["BUNDLE_FROZEN"]="true"
 require 'bundler/setup'
 abort 'Bundler version mismatch' unless Bundler.locked_gems.bundler_version.to_s == Bundler::VERSION
@@ -68,7 +76,8 @@ func (s snapshot) locked(ctx context.Context, base string) error {
 		return err
 	}
 	sum := os.Getenv("GRUBY_BUNDLER_SHA256")
-	pins, _, err := mod.ProjectPins(lock, "ruby", "", sum)
+	platform := lockedPlatform()
+	pins, _, err := mod.ProjectPins(lock, platform, "", sum)
 	if err != nil {
 		return err
 	}
@@ -85,7 +94,26 @@ func (s snapshot) locked(ctx context.Context, base string) error {
 	if err := s.repository(ctx, pins); err != nil {
 		return err
 	}
-	return s.add(".gruby-bundle.rb", []byte(bundleSetup))
+	var groups strings.Builder
+	// Let the bundled Bundler evaluate group membership and transitive
+	// dependencies. Only explicit group defaults cross the host boundary.
+	for _, key := range []string{"BUNDLE_WITH", "BUNDLE_WITHOUT"} {
+		if value := os.Getenv("GRUBY_" + key); value != "" {
+			fmt.Fprintf(&groups, "ENV['%s'] ||= ['%x'].pack('H*').force_encoding('UTF-8')\n", key, value)
+		}
+	}
+	groups.WriteString(bundleEnv)
+	if platform != "ruby" {
+		// Only the selected archive's Ruby files are installed. Keep
+		// RUBY_PLATFORM and the guest native ABI unchanged.
+		fmt.Fprintf(&groups, `
+require "bundler"
+platform = Gem::Platform.new(['%x'].pack('H*').force_encoding('UTF-8'))
+Gem.platforms = [Gem::Platform::RUBY, platform]
+Bundler.define_singleton_method(:local_platform) { platform }
+`, platform)
+	}
+	return s.add(".gruby-bundle.rb", []byte(groups.String()+bundleSetup))
 }
 func (s snapshot) repository(ctx context.Context, pins []mod.Pin) error {
 	cache := os.Getenv("GRUBY_GEM_CACHE")

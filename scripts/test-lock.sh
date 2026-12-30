@@ -13,10 +13,14 @@ bundler 4.0.9 $GRUBY_BUNDLER_SHA256
 PINS
 cat > Gemfile <<'RUBY'
 source "https://rubygems.org/"
-gem "rack", "~> 3.2"
+gem "rack", "~> 3.2", group: :web
 RUBY
 "$gruby" mod lock candidates.txt > Gemfile.lock
 cp Gemfile.lock original
+echo 'abort "excluded group active" if Gem.loaded_specs.key?("rack")' >excluded.rb
+GRUBY_BUNDLE_WITHOUT=web "$gruby" run excluded.rb
+GRUBY_BUNDLE_WITHOUT=web "$gruby" build -o excluded excluded.rb
+./excluded
 echo "rack 3.2.7 93e13e1c24f93556671d85d2d79fa228c3485815c50d7e2f265b5330c6528fb7" >>candidates.txt
 "$gruby" mod lock -update rack candidates.txt >updated
 grep -q "rack (3.2.9) sha256=" updated
@@ -32,6 +36,14 @@ done
 "$gruby" test -isolate >results
 test "$(cat results)" = "$(printf 'a\nb')"
 cmp Gemfile.lock original
+sed '/^PLATFORMS$/,/^$/c\
+PLATFORMS\
+  arm64-darwin\
+
+' original >Gemfile.lock
+echo 'abort unless Bundler.local_platform.to_s == "arm64-darwin" && RUBY_PLATFORM == "wasm32-wasi"' >variant.rb
+GRUBY_GEM_PLATFORM=arm64-darwin "$gruby" run variant.rb
+cp original Gemfile.lock
 sed '/^CHECKSUMS$/,/^$/d' original >Gemfile.lock
 cp Gemfile.lock legacy
 export GRUBY_LOCK_PINS="$work/candidates.txt"

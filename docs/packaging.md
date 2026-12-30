@@ -181,9 +181,21 @@ paths. gruby reads the locked commit with git archive. The working tree
 and network are unused. PATH and Git staging includes a top-level
 gemspec, notices and lib. Use run or build directly for these sources.
 The download command handles archive pins only. For pinned submodules under lib, add an explicit mapping for each parent URL followed by # and its gitlink path. Alternate
-registries, additional app files, platform-specific gems and custom group
-selection may require explicit staging with -root. Supply C extensions
-separately. [The integration test](../scripts/test-lock.sh) exercises
+registries and additional app files may require explicit staging with
+`-root`. Supply C extensions separately.
+
+Set `GRUBY_GEM_PLATFORM=arm64-darwin`, for example, to select the Ruby
+files from that locked variant alongside generic gems. The guest uses
+the selected platform for RubyGems and Bundler resolution. Its
+`RUBY_PLATFORM` remains `wasm32-wasi`. Host shared objects from the archive
+are never loaded. Use a matching extension build where required.
+
+`GRUBY_BUNDLE_WITH` and `GRUBY_BUNDLE_WITHOUT` set guest Bundler defaults
+during staging. For example, `GRUBY_BUNDLE_WITHOUT=development:test gruby build main.rb`
+excludes those groups from activation. The archive still contains the
+staged gems. Explicit guest environment values take precedence.
+See the [Rails lock test](https://github.com/syumai/go-ruby-examples/tree/main/rails-url-shortener).
+[The integration test](../scripts/test-lock.sh) exercises
 the supported layouts.
 
 ## Preview files and package Linux executables

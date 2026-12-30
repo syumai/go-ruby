@@ -41,7 +41,7 @@ func gemCommand(ctx context.Context, args []string, out, diag io.Writer, downloa
 	}
 	cache := f.String("cache", os.Getenv("GRUBY_GEM_CACHE"), "verified .gem download cache")
 	offline := f.Bool("offline", os.Getenv("GRUBY_OFFLINE") == "1", "only use cached downloads")
-	platform := f.String("platform", "ruby", "additional lockfile platform for Ruby files")
+	platform := f.String("platform", lockedPlatform(), "additional lockfile platform for Ruby files")
 	skip := f.String("exclude", "", "comma-separated gem names to omit")
 	bundler := f.String("bundler-sha256", os.Getenv("GRUBY_BUNDLER_SHA256"), "SHA-256 of the lockfile's Bundler gem")
 	if err := f.Parse(args); err != nil {
