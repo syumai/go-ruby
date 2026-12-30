@@ -13,6 +13,25 @@ doc = Nokogiri::XML("<doc><item>豆 &amp; tea</item></doc>")
 raise unless doc.text == "豆 & tea" && doc.errors.empty?
 raise unless doc.at_xpath("//item").text == doc.text
 raise unless Nokogiri::Native.method(:xpath).source_location.first.include?("/gruby_entry_")
+staff = Nokogiri.XML(<<~XML)
+  <!DOCTYPE staff SYSTEM "missing.dtd" [
+    <!ENTITY city "Dallas">
+    <!ENTITY entry "<name>Marie</name>">
+  ]>
+  <staff city="&city;">&entry;<address>&city;, TX</address></staff>
+XML
+raise staff.to_xml unless staff.root["city"] == "Dallas" && staff.at_xpath("//name").text == "Marie"
+raise unless staff.at_xpath("//address").text == "Dallas, TX"
+[
+  '<!ENTITY e SYSTEM "file:///nonexistent">',
+  '<!ENTITY child "value"><!ENTITY e "&child;">',
+].each do |declarations|
+  begin
+    Nokogiri.XML("<!DOCTYPE r [#{declarations}]><r>&e;</r>")
+    raise "unsupported reference accepted"
+  rescue Nokogiri::XML::SyntaxError
+  end
+end
 catalog = Nokogiri::XML('<books><b id="1">豆</b><b id="2">茶</b></books>')
 raise unless catalog.xpath("count(//b)") == 2.0 && catalog.xpath("boolean(//b)")
 raise unless catalog.xpath("string(//b[2])") == "茶"
@@ -45,4 +64,40 @@ reader = Nokogiri::XML::Reader.new("<root><child/></root>")
 raise unless reader.map { |r| [r.name, r.depth, r.self_closing?] } ==
   [["root", 0, false], ["child", 1, true], ["root", 0, false]]
 raise unless Nokogiri::XML::Reader.new("<r>雪</r>").map(&:value) == [nil, "雪", nil]
+doc = Nokogiri.XML('<r xmlns:n="urn:book"><n:b id="42"/><b class="one two"/><b>last</b></r>')
+node = doc.at_xpath('//x:b[@id=$key]', {"x" => "urn:book"}, {"key" => "42"})
+raise unless node.name == "b" && node["id"] == "42"
+raise unless doc.at_xpath('//b[nokogiri-builtin:css-class(@class,"two")]').equal?(doc.at_css("b.two"))
+raise unless doc.root.at_xpath("./b[last()]").text == "last"
+raise unless doc.at_xpath("//b").parent.equal?(doc.root)
+cdata = Nokogiri.XML("<r><![CDATA[<x>]]></r>").at_xpath("//text()")
+raise unless Nokogiri::XML::CDATA === cdata && cdata.text == "<x>"
+built = Nokogiri::XML::Document.new
+built.root = built.create_element("r", "A & B", {"id" => 'a"b'})
+copy = Nokogiri.XML(built.to_xml)
+raise unless copy.text == "A & B" && copy.root["id"] == 'a"b'
+reader = Nokogiri::XML::Reader.from_memory('<root xmlns:p="urn:example" id="3"/>')
+raise unless reader.depth.zero? && reader.node_type.zero? && reader.attribute_count.zero?
+raise unless reader.read && reader.namespaces == {"xmlns:p" => "urn:example"}
+raise unless reader.attribute("id") == "3" && reader.attribute_hash == {"id" => "3"}
+reader = Nokogiri::XML::Reader.from_memory("<root></broken>")
+begin
+  reader.read
+  raise "expected reader error"
+rescue Nokogiri::SyntaxError => error
+  raise unless reader.errors == [error]
+end
+fragment = Nokogiri::HTML4.fragment("<div><ul><li>one</li></ul></div><p>two</p>")
+raise unless fragment.at_css("li").text == "one" && fragment.at_css("p").text == "two"
+xml = '<r xmlns:xi="http://www.w3.org/2001/XInclude"><xi:include href="piece.xml"/></r>'
+File.write("/tmp/piece.xml", "<piece>guest</piece>")
+plain = Nokogiri.XML(xml, "/tmp/main.xml")
+raise if plain.at_xpath("//piece")
+included = Nokogiri.XML(xml, "/tmp/main.xml", &:xinclude)
+raise included.to_xml unless included.at_xpath("//piece")&.text == "guest"
+begin
+  Nokogiri.XML(xml, "https://example.invalid/main.xml", &:xinclude)
+  raise "unexpected remote include"
+rescue Nokogiri::XML::SyntaxError
+end
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} nokogiri 1.20.0 readers"

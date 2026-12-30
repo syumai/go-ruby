@@ -138,21 +138,38 @@ GRUBYNATIVE=link gruby build -ext readers.grubyext -o linked main.rb
 GRUBYNATIVE=load gruby build -ext readers.grubyext -o shared main.rb
 ```
 
-The adapter uses Nokogiri's XML and HTML4 memory readers and HTML4 entity lookup. A small SDK adapter
-copies the root markup, text and first diagnostic into the guest and frees
-the native document before returning. Inputs are UTF-8. The adapter always
-sets NONET and honors only the recovery bit in parser options. XML documents
-with a DTD are rejected. The output must fit the 64 KiB SDK frame.
-Document XPath reparses the snapshot with libxml2 and uses Nokogiri's
-XPath conversion for numbers, booleans, strings and node sets. Returned
-nodes are copies with line numbers, attributes and namespaces. The XML reader
-uses the upstream C getters on a libxml2 cursor. It snapshots at most 128 nodes
-from a UTF-8 input of at most 64,000 bytes with strict options. This is not a
-streaming IO implementation. Encoding aliases and error observers are VM-local.
-The adapter delivers libxml2 notifications after native calls return.
-Node-relative queries, CSS and DOM edits still use the
-compatibility adapters. HTML5
-parsing with Gumbo, XSLT and full Nokogiri API compatibility are outstanding.
+The adapter calls Nokogiri's XML and HTML4 memory readers and HTML4 entity
+lookup. It copies the root markup, text and first diagnostic into the guest,
+then frees the native document. Inputs are UTF-8. The parser sets NONET and
+only accepts the recovery bit from the guest. It does not request external
+DTD loading or entity substitution. Before discarding the DTD the adapter
+copies simple internal entity replacements already parsed by libxml2.
+Nested or external references are unsupported. Both the replacement budget
+and the SDK string buffer are 64 KiB.
+
+Explicit XInclude processing reads local XML or text through the guest
+filesystem. No guest path is passed to libxml2 for loading. Each included
+file must be valid UTF-8 and smaller than 64 KiB. Applications enabling
+XInclude should only expose files they are willing to include in the
+result. Network targets, recursive loading and XPointer are unsupported.
+
+Nokogiri's CSS parser translates selectors to XPath. The SDK reparses the
+snapshot with libxml2 for document and node queries, registers Nokogiri's
+built-in XPath functions, and uses its result conversion. String variables
+and namespace bindings are scoped to one query. Node objects keep their
+line numbers, attributes and namespace data in Ruby. The gem supplies the
+Ruby Document, Node, NodeSet and fragment APIs. The SDK implements a subset
+of editing operations on these snapshots and uses libxml2 for element and
+attribute serialization. Moving nodes can invalidate paths and cached
+objects. Namespace inheritance, formatting and node identity after edits
+remain incomplete.
+
+The XML reader snapshots at most 128 nodes from up to 64,000 bytes of UTF-8
+input with strict options and no DTD. It uses upstream C getters on a
+libxml2 cursor and captures attributes and namespace declarations before
+moving on. Streaming IO, SAX, HTML5 with Gumbo and XSLT remain unsupported.
+Encoding aliases and error observers are VM-local. The adapter delivers
+libxml2 notifications after native calls return.
 
 Run `sh scripts/test-nokogiri.sh` from the repository root after `make gruby`.
 The script validates both modes and checks the license reports.

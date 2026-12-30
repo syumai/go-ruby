@@ -74,6 +74,7 @@ module Nokogiri
 end
 require_relative "nokogiri/encoding_handler"
 require_relative "nokogiri/xml/pp"
+require_relative "nokogiri/xml/syntax_error"
 require_relative "nokogiri/xml/namespace"
 module Nokogiri::XML
   class Namespace
@@ -85,6 +86,7 @@ module Nokogiri::XML
 
   class Node
     attr_reader :document, :namespace, :line
+    def content = @text
 
     def namespace_definitions = @definitions || []
     def values = @attrs.values
@@ -94,8 +96,9 @@ module Nokogiri::XML
     def attributes
       @attributes ||= @attrs.to_h do |name, value|
         [name, Attr.new(@document, name).tap do |attr|
-          attr.parent = self
           attr.value = value
+          attr.instance_variable_set(:@parent, self)
+          attr.instance_variable_set(:@line, line)
           ns = @attribute_ns && @attribute_ns[name]
           attr.instance_variable_set(:@namespace, Namespace.new(@document, *ns)) if ns
         end]
@@ -105,13 +108,27 @@ module Nokogiri::XML
 
   class Attr < Node
     def initialize(document, name)
+      raise ArgumentError, "expected a document" unless Document === document
+      @node_type = ATTRIBUTE_NODE
       @document, @name, @text, @attrs = document, name, "", {}
     end
 
     def value=(value)
+      raise "uninitialized attribute" unless @document
       @text = value.to_s
-      parent.instance_variable_get(:@attrs)[@name] = @text if parent
-      @text
+      @boolean = value.nil?
+      if parent
+        parent.instance_variable_get(:@attrs)[@name] = @text
+        parent.refresh_markup
+      end
+      value
+    end
+
+    def native_write_to(io, encoding, indent, options)
+      html = (options & SaveOptions::AS_HTML) != 0
+      markup = Nokogiri::Native.attribute_xml(name, @text, html, @boolean)
+      io.write(encoding ? markup.encode(encoding) : markup)
+      io
     end
   end
 end
@@ -122,9 +139,11 @@ require_relative "nokogiri/xml/cdata"
 module Nokogiri::XML
   class CharacterData
     def initialize(document, content)
+      document, content = content, document if Text === self && !(CDATA === self) && Node === content
       raise ArgumentError, "expected a document or node" unless Node === document
       @document = Document === document ? document : document.document
       @name = Comment === self ? "comment" : "text"
+      @node_type = Comment === self ? COMMENT_NODE : CDATA === self ? CDATA_SECTION_NODE : TEXT_NODE
       @format, @attrs = "xml", {}
       self.native_content = content
       yield self if block_given?
@@ -159,7 +178,8 @@ require_relative "nokogiri/xml/xpath"
 require_relative "nokogiri/xml/parse_options"
 module Nokogiri::XML
   class Reader
-    def self.from_memory(source, url, encoding, options)
+    def self.from_memory(source, url = nil, encoding = nil, options = 0)
+      raise ArgumentError, "input cannot be nil" if source.nil?
       raise ArgumentError, "only UTF-8 supported" if encoding && Encoding.find(encoding) != Encoding::UTF_8
       raise ArgumentError, "unsupported XML reader options" unless options.zero?
       allocate.tap { |reader| reader.send(:initialize, source, url, encoding) }
@@ -173,11 +193,21 @@ module Nokogiri::XML
       @rows ||= Nokogiri::Native.reader_rows(@source.respond_to?(:read) ? @source.read : @source)
       @current = @rows.shift
       self if @current
+    rescue SyntaxError => error
+      raise TypeError, "expected an error array" unless Array === errors
+      errors << error
+      raise
     end
 
+    def attribute(name) = @current && @current[16].assoc(name)&.last
+    def attribute_at(index) = @current && index >= 0 && @current[16][index]&.last
+    def namespaces = (@current ? @current[16] : []).select { |k, _| k == "xmlns" || k.start_with?("xmlns:") }.to_h
+    def attribute_hash = (@current ? @current[16] : []).reject { |k, _| k == "xmlns" || k.start_with?("xmlns:") }.to_h
+
     %i[name local_name namespace_uri prefix node_type depth empty_element? value
-       value? lang attribute_count default? xml_version attributes?].each_with_index do |field, index|
-      define_method(field) { @current && @current[index] }
+       value? lang attribute_count default? xml_version attributes? state base_uri].each_with_index do |field, index|
+      initial = 0 if %i[node_type depth attribute_count state].include?(field)
+      define_method(field) { @current ? @current[index] : initial }
     end
   end
 
@@ -222,23 +252,360 @@ module Nokogiri
   end
   HTML4::NamedCharacters = HTML4::EntityLookup.new
 
-  XML::Node.include(ClassResolver)
-  class XML::Document
-    attr_reader :errors
+end
 
-    def write_to(io, encoding: "UTF-8")
-      raise ArgumentError, "XML document required" unless @format == "xml"
+# Use the gem's Ruby APIs for node operations, document parsing and sets.
+# The SDK implements the primitives normally registered on those classes.
+require_relative "nokogiri/xml/searchable"
+module Nokogiri::XML
+  Element = Node
+  class Node
+    remove_const(:SaveOptions)
+    alias snapshot_init initialize
+    alias snapshot_attributes attributes
+    alias node_name name
+    def element_children
+      @children ? NodeSet.new(document, children.select(&:element?)) : xpath("./*")
+    end
+    def node_type = @node_type || ELEMENT_NODE
+    def pointer_id = object_id
+    def next_sibling = path && at_xpath("following-sibling::node()[1]")
+    def previous_sibling = path && at_xpath("preceding-sibling::node()[1]")
+    def key?(key) = @attrs.key?(key.to_s)
+    def get(key) = @attrs[key]
+    def set(key, value)
+      @attributes = nil
+      @attrs[key] = value
+      refresh_markup
+      value
+    end
+
+    def unlink
+      owner = parent
+      return self unless owner
+      if Attr === self
+        owner.instance_variable_get(:@attrs).delete(name)
+        owner.instance_variable_set(:@attributes, nil)
+      else
+        owner.instance_variable_set(:@children, NodeSet.new(document, owner.children.reject { |n| n.equal?(self) }))
+      end
+      @parent = @tree = @context = nil
+      if element?
+        # Keep the detached subtree searchable without changing Node#document.
+        @path = "/*"
+        @tree = self
+        @nodes = {}
+      else
+        @path = nil
+      end
+      owner.refresh_markup
+      self
+    end
+
+    def node_name=(value)
+      @name = String(value)
+      refresh_markup
+    end
+
+    def add_namespace_definition(prefix, href)
+      ns = Namespace.new(document, prefix, href)
+      (@definitions ||= []) << ns
+      ns
+    end
+
+    def refresh_markup
+      if document? || fragment?
+        @markup = children.map(&:to_xml).join
+        @nodes = {}
+      elsif element?
+        tag = @namespace&.prefix ? "#{@namespace.prefix}:#{name}" : name
+        @markup = Nokogiri::Native.element_xml(tag, namespaces.merge(@attrs).to_a, children.map(&:to_xml).join)
+      end
+      @text = children.map(&:text).join
+      parent&.refresh_markup if respond_to?(:parent)
+    end
+
+    def set_namespace(ns)
+      @namespace = ns
+      refresh_markup
+    end
+
+    def initialize_copy_with_args(source, level, target = source.document)
+      @document = document? ? self : target
+      @parent = @path = @nodes = @attributes = @tree = @context = nil
+      @retained = false
+      @attrs = @attrs.dup
+      @definitions = @definitions&.dup
+      @children = nil
+      if level == 0
+        @children = NodeSet.new(@document)
+        refresh_markup if element? || document?
+      elsif !document?
+        @children = NodeSet.new(@document, source.children.map do |child|
+          child.dup(1, @document).tap { |copy| copy.instance_variable_set(:@parent, self) }
+        end)
+      end
+      self
+    end
+
+    # Resolve only explicit, local XIncludes inside the Wasm filesystem.
+    # Never hand a guest path to the native libxml loader. Parse the included
+    # document without XINCLUDE so a second file cannot request more reads.
+    def process_xincludes(options)
+      xpath(XINCLUDE_QUERY, XINCLUDE_NAMESPACES).each do |node|
+        node.safe_process_xinclude(options)
+      end
+    end
+
+    def safe_process_xinclude(options)
+      owner = parent or raise "XInclude node has no parent"
+      href = self["href"].to_s
+      base = document.url.to_s
+      local = %r{\Afile://(?=/)}
+      href = href.sub(local, "")
+      base = base.sub(local, "")
+      if href.empty? || href.match?(%r{\A(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)}) ||
+          (!href.start_with?("/") && base.match?(%r{\A(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)})) ||
+          self["xpointer"]
+        raise SyntaxError, "unsupported XInclude target"
+      end
+      path = File.expand_path(href, File.dirname(base))
+      raise SyntaxError, "expected guest file" unless File.file?(path)
+      bytes = File.binread(path, 65536)
+      raise SyntaxError, "oversized XInclude" if bytes.bytesize >= 65536
+      bytes.force_encoding(Encoding::UTF_8)
+      raise SyntaxError, "expected UTF-8" unless bytes.valid_encoding?
+      replacement = case self["parse"]
+      when "text" then document.create_text_node(bytes)
+      when nil, "xml"
+        included = Document.parse(bytes, path, nil, ParseOptions::STRICT | ParseOptions::NONET)
+        included.root.dup(1, document)
+      else raise SyntaxError, "invalid XInclude parse mode"
+      end
+      replace(replacement)
+    rescue SystemCallError => e
+      raise SyntaxError, e.message
+    end
+
+    def in_context(input, options)
+      wrapper = document.html? ? "div" : "root"
+      attrs = respond_to?(:namespace_definitions) ? namespaces : {}
+      xml = Nokogiri::Native.element_xml(wrapper, attrs.to_a, input)
+      parsed = document.class.parse(xml, nil, nil, options)
+      document.errors.concat(parsed.errors)
+      context = document.html? ? parsed.at_xpath("//div") : parsed.root
+      return NodeSet.new(document) unless context
+      NodeSet.new(document, context.children.map { |child| child.dup(1, document) })
+    end
+
+    def add_child_node(node)
+      raise ArgumentError, "invalid parent" unless element? || document? || fragment?
+      raise ArgumentError, "cycle" if equal?(node) || ancestors.include?(node)
+      if fragment? && node.parent && !node.parent.fragment?
+        # Upstream moves wrapper children one at a time. Read them before
+        # the first unlink changes the positions used by relative XPath.
+        node.parent.retain_children
+      elsif node.path && node.element?
+        node.retain_children
+      end
+      node.unlink
+      children << node
+      node.instance_variable_set(:@parent, self)
+      node.instance_variable_set(:@document, document)
+      node.instance_variable_set(:@tree, @tree)
+      refresh_markup
+      node
+    end
+
+    def add_next_sibling_node(node) = insert_relative(node, 1)
+    def add_previous_sibling_node(node) = insert_relative(node, 0)
+    def replace_node(node)
+      insert_relative(node, 0)
+      unlink
+    end
+
+    # Materialize a subtree before detaching it from the source snapshot.
+    def retain_children
+      return if @retained
+      children.each { |child| child.retain_children if child.element? }
+      @retained = true
+    end
+
+    def insert_relative(node, offset)
+      raise ArgumentError, "invalid sibling" if Attr === self || !parent || node.equal?(self)
+      raise ArgumentError, "cycle" if ancestors.include?(node)
+      node.retain_children if node.path && node.element?
+      node.unlink
+      siblings = parent.children
+      index = siblings.index(self)
+      raise ArgumentError, "detached sibling" unless index
+      siblings.insert(index + offset, node)
+      node.instance_variable_set(:@parent, parent)
+      node.instance_variable_set(:@document, document)
+      node.instance_variable_set(:@tree, @tree)
+      parent.refresh_markup
+      node
+    end
+  end
+
+  class NodeSet
+    def unlink
+      to_a.each(&:unlink)
+      self
+    end
+    def push(node)
+      raise ArgumentError, "expected node" unless Node === node || Namespace === node
+      super(node) unless include?(node)
+      self
+    end
+    %i[| & -].each do |op|
+      define_method(op) do |rhs|
+        raise ArgumentError, "expected NodeSet" unless NodeSet === rhs
+        NodeSet.new(document, to_a.public_send(op, rhs.to_a))
+      end
+    end
+  end
+end
+require_relative "nokogiri/xml/node"
+require_relative "nokogiri/xml/node_set"
+require_relative "nokogiri/xml/document"
+
+module Nokogiri
+  class XML::NodeSet
+    def xpath(...) = XML::NodeSet.new(document, flat_map { |node| node.xpath(...) })
+    def css(...) = XML::NodeSet.new(document, flat_map { |node| node.css(...) })
+    def search(...) = XML::NodeSet.new(document, flat_map { |node| node.search(...) })
+    def at(*args) = args.size == 1 && Integer === args.first ? self[args.first] : search(*args).first
+    def at_css(...) = css(...).first
+    def at_xpath(...) = xpath(...).first
+  end
+
+  class XML::Node
+    attr_reader :path
+    alias attributes snapshot_attributes
+
+    def initialize(data, format)
+      if Hash === data
+        snapshot_init(data, format)
+      else
+        raise ArgumentError, "expected a document" unless XML::Document === format
+        @node_type = ELEMENT_NODE
+        @document, @name, @text, @attrs = format, data.to_s, "", {}
+        @markup = Nokogiri::Native.element_xml(@name, [], "")
+        @format = format.instance_variable_get(:@format)
+        yield self if block_given?
+      end
+    end
+    def content=(value)
+      @children = XML::NodeSet.new(document)
+      add_child_node(XML::Text.new(document, value.to_s))
+    end
+    def native_write_to(io, encoding, indent, options)
+      io.write(encoding ? @markup.encode(encoding) : @markup)
+      io
+    end
+
+
+    def parent
+      return @parent if defined?(@parent)
+      return unless path && document
+      @parent = path.count("/") == 1 ? (@tree || document) : at_xpath("..")
+    end
+
+    def xpath(*paths)
+      vars = paths.pop if paths.size >= 3 && Hash === paths[-2] && Hash === paths.last
+      ns = Hash === paths.last ? paths.pop : {}
+      return XML::NodeSet.new(document) if paths.empty?
+      results = paths.map do |expression|
+        raise ArgumentError, "expected XPath string" unless String === expression
+        document.evaluate_xpath(expression, @context || path, ns, vars || {}, @tree || document)
+      end
+      results.size == 1 ? results.first : XML::NodeSet.new(document, results.flatten(1))
+    end
+
+    def css(*selectors)
+      ns = Hash === selectors.last ? selectors.pop : {}
+      paths = selectors.flat_map { |selector| CSS.xpath_for(selector.to_s, prefix: ".//", ns: ns) }
+      xpath(*paths, ns)
+    end
+    def search(*queries)
+      ns = Hash === queries.last ? queries.pop : {}
+      paths = queries.flat_map do |query|
+        query.to_s.start_with?("/", "./", "..") ? [query.to_s] : CSS.xpath_for(query.to_s, prefix: ".//", ns: ns)
+      end
+      xpath(*paths, ns)
+    end
+    def at(...) = search(...).first
+    def at_xpath(...) = xpath(...).first
+    def at_css(...) = css(...).first
+    def children
+      return @children if @children
+      @children = path && element? ? xpath("./node()") : XML::NodeSet.new(document)
+      @children.each { |child| child.instance_variable_set(:@parent, self) }
+    end
+    def first_element_child = element_children.first
+    def last_element_child = element_children.last
+    def child = children.first
+    def namespaces = namespace_definitions.to_h { |n| [n.prefix ? "xmlns:#{n.prefix}" : "xmlns", n.href] }
+  end
+
+  class XML::Document
+    attr_reader :url
+    attr_accessor :namespace_inheritance
+    def initialize(data = nil, format = "xml")
+      @document, @errors, @namespace_inheritance, @decorators = self, [], false, {}
+      @node_type = HTML4::Document === self ? HTML_DOCUMENT_NODE : DOCUMENT_NODE
+      format = "html" if HTML4::Document === self
+      snapshot_init(Hash === data ? data : {"Markup" => "", "Text" => "", "Attrs" => {}}, format)
+    end
+    def root = @children ? children.find(&:element?) : at_xpath("/*")
+    def root=(node)
+      root&.unlink
+      add_child_node(node) if node
+    end
+    def name = "document"
+    def ancestors = XML::NodeSet.new(self)
+    def errors = @errors ||= []
+    def children
+      return @children if @children
+      @children = xpath("/node()")
+      @children.each { |child| child.instance_variable_set(:@parent, self) }
+    end
+    def path = "/"
+
+
+    def native_write_to(io, encoding, indent, options)
+      return super unless @format == "xml" && encoding && !@markup.empty?
       data = Native.save_xml(@markup, encoding.to_s)
       io.write(data) if data
       io
     end
 
-    def xpath(path)
-      result = Native.xpath(@format == "html", @markup, path)
+    def evaluate_xpath(expression, context, namespaces, variables, tree)
+      source = tree.instance_variable_get(:@markup)
+      if tree.fragment?
+        source = @format == "html" ? "<html><body><div>#{source}</div></body></html>" : "<root>#{source}</root>"
+      end
+      return XML::NodeSet.new(self) if source.empty?
+      bindings = namespaces.map { |k, v| [k.to_s.delete_prefix("xmlns:"), v.to_s] }
+      params = variables.map { |k, v| [k.to_s, v.to_s] }
+      query = [expression, context == "/" ? nil : context, bindings, params]
+      begin
+        result = Native.xpath(@format == "html", source, query)
+      rescue XML::SyntaxError => e
+        raise XML::XPath::SyntaxError, e.message
+      end
       return result unless result.is_a?(Array)
-      nodes = XML::NodeSet.new(result.map do |name, text, markup, attrs, ns, definitions, line, type|
-        if type == 3 || type == 8
-          node = (type == 8 ? XML::Comment : XML::Text).new(self, text)
+      cache = tree.instance_variable_get(:@nodes) || tree.instance_variable_set(:@nodes, {})
+      detached = !tree.equal?(self)
+      nodes = result.map do |name, text, markup, attrs, ns, definitions, line, type, location, position|
+        wrapper = tree.fragment? ? (@format == "html" ? "/html/body/div" : "/root") : nil
+        next tree if wrapper && location == wrapper
+        next tree if detached && !wrapper && type == 1 && location && location.count("/") == 1
+        next cache[location] if location && cache.key?(location)
+        if type == 3 || type == 4 || type == 8
+          klass = {3 => XML::Text, 4 => XML::CDATA, 8 => XML::Comment}.fetch(type)
+          node = klass.new(self, text)
         elsif type == 2
           node = XML::Attr.new(self, name)
           node.value = text
@@ -247,20 +614,24 @@ module Nokogiri
           node = XML::Node.new({"Name"=>name, "Text"=>text, "Markup"=>markup, "Attrs"=>values}, @format)
           node.instance_variable_set(:@attribute_ns, attrs.to_h { |key, _, info| [key, info] })
         end
+        node.instance_variable_set(:@tree, tree) if detached
+        node.instance_variable_set(:@context, position)
+        node.instance_variable_set(:@path, location)
+        node.instance_variable_set(:@parent, tree) if wrapper && location&.rpartition("/")&.first == wrapper
+        node.instance_variable_set(:@node_type, type)
         node.instance_variable_set(:@line, line)
         node.instance_variable_set(:@namespace, XML::Namespace.new(self, *ns)) if ns
         node.instance_variable_set(:@definitions, definitions.map { |info| XML::Namespace.new(self, *info) })
         node.instance_variable_set(:@document, self)
         decorate(node)
+        cache[location] = node if location
         node
-      end)
-      decorate(nodes)
-      nodes
+      end
+      XML::NodeSet.new(self, nodes)
     end
 
-    def self.parse(source, url = nil, encoding = nil, options = nil)
-      source = source.read if source.respond_to?(:read)
-      read_memory(source.to_s, url, encoding, options)
+    def self.read_io(source, url, encoding, options)
+      read_memory(source.read, url, encoding, options)
     end
 
     def self.read_memory(source, url, encoding, options)
@@ -268,8 +639,58 @@ module Nokogiri
       html = self == HTML4::Document
       markup, text, errors = Native.read_memory(html, source, options.nil? || (Integer(options) & 1) != 0)
       doc = new({"Markup" => markup, "Text" => text, "Attrs" => {}}, html ? "html" : "xml")
+      doc.encoding = encoding
+      doc.instance_variable_set(:@url, url)
       doc.instance_variable_set(:@errors, errors.map { |message| XML::SyntaxError.new(message) })
       doc
+    end
+  end
+end
+
+
+module Nokogiri::XML
+  class DocumentFragment
+    def self.native_new(document)
+      fragment = allocate
+      fragment.instance_variable_set(:@document, document)
+      fragment.instance_variable_set(:@node_type, Node::DOCUMENT_FRAG_NODE)
+      fragment.instance_variable_set(:@attrs, {})
+      fragment.instance_variable_set(:@markup, "")
+      fragment.instance_variable_set(:@text, "")
+      fragment.instance_variable_set(:@children, NodeSet.new(document))
+      fragment
+    end
+  end
+end
+require_relative "nokogiri/xml/document_fragment"
+require_relative "nokogiri/html4/document_fragment"
+
+
+module Nokogiri::XML
+  class DocumentFragment
+    # A declaration belongs to a complete document and cannot appear inside
+    # the temporary root used by the gem to parse an XML fragment.
+    alias parse_fragment initialize
+    def initialize(document, input = nil, ...)
+      input = input.sub(/\A<\?xml\s[^?]*\?>/, "") if String === input
+      parse_fragment(document, input, ...)
+    end
+
+    def xpath(*args)
+      namespaces = Hash === args.last ? args.pop : {}
+      base = document.html? ? "/html/body/div" : "/root"
+      result = args.map { |expr| document.evaluate_xpath(expr, base, namespaces, {}, self) }
+      result.size == 1 ? result.first : NodeSet.new(document, result.flatten(1))
+    end
+
+    def css(*selectors)
+      namespaces = Hash === selectors.last ? selectors.pop : {}
+      paths = selectors.flat_map { |selector| Nokogiri::CSS.xpath_for(selector.to_s, prefix: ".//", ns: namespaces) }
+      xpath(*paths, namespaces)
+    end
+
+    def search(*args)
+      args.first.to_s.match?(Searchable::LOOKS_LIKE_XPATH) ? xpath(*args) : css(*args)
     end
   end
 end

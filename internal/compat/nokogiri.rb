@@ -1,8 +1,9 @@
 require "go_services"
 
 module Nokogiri
+  class SyntaxError < StandardError; end
   module XML
-    class SyntaxError < StandardError; end
+    class SyntaxError < Nokogiri::SyntaxError; end
     class NodeSet < Array
       def text = map(&:text).join
       alias inner_text text
@@ -118,4 +119,4 @@ module Nokogiri
   def self.parse(...) = XML.parse(...)
 end
 
-require "gruby_html"
+require "gruby_html" unless defined?(GRUBY_NATIVE_GEMS) && GRUBY_NATIVE_GEMS.key?("nokogiri")

@@ -2,6 +2,7 @@
 // allocations reachable until the next call or VM close if the SDK raises.
 #include <assert.h>
 #include <libxml/xpath.h>
+#include <libxml/xpathInternals.h>
 #include <libxml/xmlreader.h>
 typedef struct {
   xmlTextReaderPtr reader;
@@ -59,13 +60,33 @@ static VALUE g_xpath_namespace(xmlNsPtr ns) {
   return rb_ary_new_from_args(2, ns->prefix ? NOKOGIRI_STR_NEW2(ns->prefix) : Qnil,
                               NOKOGIRI_STR_NEW2(ns->href));
 }
+// xmlGetNodePath is intended for display. A prefix may be undeclared in
+// the query, or a default namespace may make the path ambiguous.
+static VALUE g_element_path(xmlNodePtr node) {
+  char path[4096], *p = path + sizeof(path);
+  *--p = 0;
+  for (; node && node->type == XML_ELEMENT_NODE; node = node->parent) {
+    unsigned index = 1;
+    for (xmlNodePtr prev = node->prev; prev; prev = prev->prev)
+      if (prev->type == XML_ELEMENT_NODE)
+        index++;
+    char step[24];
+    int n = snprintf(step, sizeof(step), "/*[%u]", index);
+    if (n <= 0 || n > p - path)
+      rb_raise(g_syntax, "element path too deep");
+    p -= n;
+    memcpy(p, step, n);
+  }
+  return NOKOGIRI_STR_NEW2(p);
+}
 static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
   VALUE list = rb_ary_new();
   g_xpath_state *s = g_xpath_data();
   for (int i = 0; nodes && i < nodes->nodeNr; i++) {
     xmlNodePtr node = nodes->nodeTab[i];
     if (node->type != XML_ELEMENT_NODE && node->type != XML_ATTRIBUTE_NODE &&
-        node->type != XML_TEXT_NODE && node->type != XML_COMMENT_NODE)
+        node->type != XML_TEXT_NODE && node->type != XML_CDATA_SECTION_NODE &&
+        node->type != XML_COMMENT_NODE)
       rb_raise(g_syntax, "unsupported XPath node type");
     VALUE attrs = rb_ary_new(), definitions = rb_ary_new();
     if (node->type == XML_ELEMENT_NODE) {
@@ -78,15 +99,23 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
           rb_ary_push(definitions, g_xpath_namespace(ns));
     }
     s->buffer = xmlBufferCreate();
-    if (!s->buffer || xmlNodeDump(s->buffer, doc, node, 0, 0) < 0)
+    if (!s->buffer ||
+        (doc->type == XML_HTML_DOCUMENT_NODE && node->type == XML_ELEMENT_NODE
+             ? g_html_dump(s->buffer, doc, node)
+             : xmlNodeDump(s->buffer, doc, node, 0, 0)) < 0)
       rb_raise(g_syntax, "cannot serialize XPath node");
     VALUE markup = NOKOGIRI_STR_NEW2(xmlBufferContent(s->buffer));
     xmlBufferFree(s->buffer);
     s->buffer = NULL;
+    s->text = xmlGetNodePath(node);
+    VALUE path = s->text ? NOKOGIRI_STR_NEW2(s->text) : Qnil;
+    xmlFree(s->text);
+    s->text = NULL;
     rb_ary_push(list, rb_ary_new_from_args(
-                          8, NOKOGIRI_STR_NEW2(node->name), g_xpath_text(node),
+                          10, node->name ? NOKOGIRI_STR_NEW2(node->name) : Qnil, g_xpath_text(node),
                           markup, attrs, g_xpath_namespace(node->ns), definitions,
-                          LONG2NUM(xmlGetLineNo(node)), INT2NUM(node->type)));
+                          LONG2NUM(xmlGetLineNo(node)), INT2NUM(node->type), path,
+                          node->type == XML_ELEMENT_NODE ? g_element_path(node) : Qnil));
   }
   return list;
 }
@@ -94,25 +123,77 @@ word gr_xml_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
   return (word)g_xpath_nodes(nodes, doc);
 }
 word gr_xml_convert(xmlXPathObjectPtr, xmlXPathContextPtr);
+int gr_xml_builtins(xmlXPathContextPtr);
+static void g_xpath_bind(xmlXPathContextPtr ctx, VALUE bindings, int variables) {
+  if (NIL_P(bindings))
+    return;
+  Check_Type(bindings, T_ARRAY);
+  for (long i = 0; i < RARRAY_LEN(bindings); i++) {
+    VALUE pair = rb_ary_entry(bindings, i);
+    Check_Type(pair, T_ARRAY);
+    VALUE k = rb_ary_entry(pair, 0), v = rb_ary_entry(pair, 1);
+    const xmlChar *name = BAD_CAST StringValueCStr(k);
+    const xmlChar *value = BAD_CAST StringValueCStr(v);
+    if (variables) {
+      xmlXPathObjectPtr obj = xmlXPathNewString(value);
+      if (!obj || xmlXPathRegisterVariable(ctx, name, obj)) {
+        xmlXPathFreeObject(obj);
+        rb_raise(g_syntax, "cannot bind XPath variable");
+      }
+    } else if (xmlXPathRegisterNs(ctx, name, value)) {
+      rb_raise(g_syntax, "cannot bind XPath namespace");
+    }
+  }
+}
+// Keep parser diagnostics local to this reparse. No SDK calls are allowed
+// between installing and restoring the thread's structured error handler.
+static xmlDocPtr g_reparse(const char *bytes, int n, int html) {
+  xmlStructuredErrorFunc previous = xmlStructuredError;
+  void *context = xmlStructuredErrorContext;
+  g_diagnostic[0] = 0;
+  xmlSetStructuredErrorFunc(NULL, g_xml_error);
+  int flags = XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING;
+  xmlDocPtr doc = html ? htmlReadMemory(bytes, n, NULL, "UTF-8", flags)
+                       : xmlReadMemory(bytes, n, NULL, "UTF-8", flags);
+  xmlSetStructuredErrorFunc(context, previous);
+  return doc;
+}
+
 static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {
   Check_Type(input, T_STRING);
+  VALUE context = Qnil, namespaces = Qnil, variables = Qnil;
+  if (RB_TYPE_P(path, T_ARRAY)) {
+    context = rb_ary_entry(path, 1);
+    namespaces = rb_ary_entry(path, 2);
+    variables = rb_ary_entry(path, 3);
+    path = rb_ary_entry(path, 0);
+  }
   const xmlChar *expression = BAD_CAST StringValueCStr(path);
   g_xpath_state *s = g_xpath_data();
   g_xpath_clear(s);
-  int flags = XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING;
-  s->doc = RTEST(html)
-               ? htmlReadMemory(RSTRING_PTR(input), (int)RSTRING_LEN(input),
-                                NULL, "UTF-8", flags)
-               : xmlReadMemory(RSTRING_PTR(input), (int)RSTRING_LEN(input),
-                               NULL, "UTF-8", flags);
+  s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), RTEST(html));
   if (!s->doc || (!RTEST(html) && s->doc->intSubset))
-    rb_raise(g_syntax, "invalid XPath input");
+    rb_raise(g_syntax, "%s", g_diagnostic[0] ? g_diagnostic : "invalid XPath input");
   s->ctx = xmlXPathNewContext(s->doc);
   if (!s->ctx)
     rb_raise(g_syntax, "XPath context creation failed");
   s->ctx->node = (xmlNodePtr)s->doc;
   s->ctx->error = g_xml_error;
   g_diagnostic[0] = 0;
+  if (gr_xml_builtins(s->ctx))
+    rb_raise(g_syntax, "cannot register Nokogiri XPath functions");
+  g_xpath_bind(s->ctx, namespaces, 0);
+  g_xpath_bind(s->ctx, variables, 1);
+  if (!NIL_P(context)) {
+    s->result = xmlXPathEvalExpression(BAD_CAST StringValueCStr(context), s->ctx);
+    if (!s->result || s->result->type != XPATH_NODESET ||
+        xmlXPathNodeSetGetLength(s->result->nodesetval) != 1 ||
+        s->result->nodesetval->nodeTab[0]->type == XML_NAMESPACE_DECL)
+      rb_raise(g_syntax, "invalid XPath context");
+    s->ctx->node = s->result->nodesetval->nodeTab[0];
+    xmlXPathFreeObject(s->result);
+    s->result = NULL;
+  }
   s->result = xmlXPathEvalExpression(expression, s->ctx);
   if (!s->result)
     rb_raise(g_syntax, "%s",

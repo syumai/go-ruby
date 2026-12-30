@@ -7,6 +7,7 @@
 #include <libxml/tree.h>
 #include <libxml/xmlerror.h>
 #include <libxml/xmlsave.h>
+#include <libxml/xmlwriter.h>
 #include <libxslt/xslt.h>
 #include <libxslt/xsltconfig.h>
 
@@ -42,14 +43,66 @@ static void g_handler(VALUE errors) {
   }
 }
 
+// The snapshot omits the DTD, so resolve references before serializing the
+// root. Only copy nodes already parsed by libxml. Never request DTD loading
+// or XML_PARSE_NOENT, which could open files outside the guest. Bound the
+// sum of replacements and reject nested references, including in attributes.
+static int g_inline_entities(xmlNodePtr first, size_t *remaining, int nested) {
+  for (xmlNodePtr node = first, next; node; node = next) {
+    next = node->next;
+    if (node->type == XML_ENTITY_REF_NODE) {
+      if (nested)
+        return 0;
+      xmlEntityPtr ent = xmlGetDocEntity(node->doc, node->name);
+      if (!ent || ent->etype != XML_INTERNAL_GENERAL_ENTITY || !ent->content ||
+          (!ent->children && ent->content[0]))
+        return 0;
+      size_t cost = (size_t)xmlStrlen(ent->content) + 1;
+      if (cost > *remaining || !g_inline_entities(ent->children, remaining, 1))
+        return 0;
+      *remaining -= cost;
+      for (xmlNodePtr part = ent->children; part; part = part->next) {
+        xmlNodePtr copy = xmlDocCopyNode(part, node->doc, 1);
+        if (!copy)
+          return 0;
+        if (!xmlAddPrevSibling(node, copy)) {
+          xmlFreeNode(copy);
+          return 0;
+        }
+      }
+      xmlUnlinkNode(node);
+      xmlFreeNode(node);
+    } else if (node->type == XML_ELEMENT_NODE) {
+      for (xmlAttrPtr a = node->properties; a; a = a->next)
+        if (!g_inline_entities(a->children, remaining, nested))
+          return 0;
+      if (!g_inline_entities(node->children, remaining, nested))
+        return 0;
+    }
+  }
+  return 1;
+}
+
+// htmlNodeDump enables indentation, which would add text nodes on
+// reparsing the snapshot and change the positions of fragment children.
+static int g_html_dump(xmlBufferPtr out, xmlDocPtr doc, xmlNodePtr node) {
+  xmlOutputBufferPtr writer = xmlOutputBufferCreateBuffer(out, NULL);
+  if (!writer)
+    return -1;
+  htmlNodeDumpFormatOutput(writer, doc, node, "UTF-8", 0);
+  return xmlOutputBufferClose(writer) < 0 ? -1 : (int)xmlBufferLength(out);
+}
+
 static VALUE g_snapshot(VALUE klass, xmlDocPtr doc) {
   (void)klass;
   xmlNodePtr root = xmlDocGetRootElement(doc);
   xmlBufferPtr output = xmlBufferCreate();
   int html = doc->type == XML_HTML_DOCUMENT_NODE;
   int n = -1;
-  if (root && output && (html || !doc->intSubset))
-    n = html ? htmlNodeDump(output, doc, root)
+  size_t remaining = sizeof(gruby_sdk_state.strings);
+  if (root && output && (html || !doc->intSubset ||
+                         (!doc->extSubset && g_inline_entities(root, &remaining, 0))))
+    n = html ? g_html_dump(output, doc, root)
              : xmlNodeDump(output, doc, root, 0, 0);
   xmlChar *text = n >= 0 ? xmlNodeGetContent(root) : NULL;
   xmlFreeDoc(doc);
@@ -155,8 +208,7 @@ static VALUE g_xml_save(VALUE owner, VALUE input, VALUE encoding) {
     rb_raise(g_syntax, "invalid encoding");
   g_xpath_state *s = g_xpath_data();
   g_xpath_clear(s);
-  s->doc = xmlReadMemory(RSTRING_PTR(input), (int)RSTRING_LEN(input), NULL, "UTF-8",
-                         XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+  s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 0);
   if (!s->doc || s->doc->intSubset || !(s->buffer = xmlBufferCreate()))
     rb_raise(g_syntax, "invalid XML input");
   xmlSaveCtxtPtr save = xmlSaveToBuffer(s->buffer, name, 0);
@@ -169,6 +221,71 @@ static VALUE g_xml_save(VALUE owner, VALUE input, VALUE encoding) {
   if (written < 0 || status < 0)
     rb_raise(g_syntax, "failed to serialize XML");
   VALUE data = rb_str_new((const char *)xmlBufferContent(s->buffer), xmlBufferLength(s->buffer));
+  g_xpath_clear(s);
+  return data;
+}
+
+static VALUE g_attribute_xml(VALUE self, VALUE name, VALUE value, VALUE html, VALUE empty) {
+  const xmlChar *key = BAD_CAST StringValueCStr(name);
+  const xmlChar *text = BAD_CAST StringValueCStr(value);
+  if (xmlValidateQName(key, 0))
+    rb_raise(rb_eArgError, "invalid XML attribute name");
+  if (RTEST(html) && (RTEST(empty) || htmlIsBooleanAttr(key)))
+    return name;
+  g_xpath_state *s = g_xpath_data();
+  g_xpath_clear(s);
+  s->buffer = xmlBufferCreate();
+  if (!s->buffer)
+    rb_raise(g_syntax, "cannot allocate attribute buffer");
+  xmlBufferCat(s->buffer, key);
+  xmlBufferCat(s->buffer, BAD_CAST "=\"");
+  xmlAttrSerializeTxtContent(s->buffer, NULL, NULL, text);
+  xmlBufferCat(s->buffer, BAD_CAST "\"");
+  VALUE data = NOKOGIRI_STR_NEW2(xmlBufferContent(s->buffer));
+  g_xpath_clear(s);
+  return data;
+}
+
+// Rebuild a changed element using libxml's attribute escaping. Validate SDK
+// values before opening the writer since the Ruby bridge may longjmp.
+static VALUE g_element_xml(VALUE self, VALUE name, VALUE attrs, VALUE children) {
+  const xmlChar *tag = BAD_CAST StringValueCStr(name);
+  const xmlChar *content = BAD_CAST StringValueCStr(children);
+  if (xmlValidateQName(tag, 0))
+    rb_raise(rb_eArgError, "invalid XML element name");
+  Check_Type(attrs, T_ARRAY);
+  long count = RARRAY_LEN(attrs);
+  for (long i = 0; i < count; i++) {
+    VALUE pair = rb_ary_entry(attrs, i);
+    Check_Type(pair, T_ARRAY);
+    VALUE key = rb_ary_entry(pair, 0), value = rb_ary_entry(pair, 1);
+    if (xmlValidateQName(BAD_CAST StringValueCStr(key), 0))
+      rb_raise(rb_eArgError, "invalid XML attribute name");
+    (void)StringValueCStr(value);
+  }
+  g_xpath_state *s = g_xpath_data();
+  g_xpath_clear(s);
+  s->buffer = xmlBufferCreate();
+  xmlTextWriterPtr writer = s->buffer ? xmlNewTextWriterMemory(s->buffer, 0) : NULL;
+  if (!writer)
+    rb_raise(g_syntax, "cannot create XML writer");
+  int status = xmlTextWriterStartElement(writer, tag);
+  for (long i = 0; i < count && status >= 0; i++) {
+    VALUE pair = rb_ary_entry(attrs, i);
+    VALUE key = rb_ary_entry(pair, 0), value = rb_ary_entry(pair, 1);
+    status = xmlTextWriterWriteAttribute(writer, BAD_CAST RSTRING_PTR(key),
+                                         BAD_CAST RSTRING_PTR(value));
+  }
+  if (status >= 0 && *content)
+    status = xmlTextWriterWriteRaw(writer, content);
+  if (status >= 0)
+    status = xmlTextWriterEndElement(writer);
+  if (status >= 0)
+    status = xmlTextWriterFlush(writer);
+  xmlFreeTextWriter(writer);
+  if (status < 0)
+    rb_raise(g_syntax, "cannot serialize XML element");
+  VALUE data = NOKOGIRI_STR_NEW2(xmlBufferContent(s->buffer));
   g_xpath_clear(s);
   return data;
 }
@@ -229,6 +346,9 @@ static VALUE g_reader_rows(VALUE owner, VALUE input) {
   memcpy(s->source, source, n + 1);
   s->reader = xmlReaderForMemory(s->source, (int)n, NULL, "UTF-8",
                                 XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+  g_diagnostic[0] = 0;
+  if (s->reader)
+    xmlTextReaderSetStructuredErrorHandler(s->reader, g_xml_error, NULL);
   VALUE rows = rb_ary_new();
   int status = -1;
   unsigned count = 0;
@@ -237,11 +357,25 @@ static VALUE g_reader_rows(VALUE owner, VALUE input) {
       break;
     VALUE row = rb_ary_new();
     gr_xml_fields(s->reader, gr_xml_push, (word)row);
+    const xmlChar *base = xmlTextReaderConstBaseUri(s->reader);
+    rb_ary_push(row, base ? NOKOGIRI_STR_NEW2(base) : Qnil);
+    VALUE attrs = rb_ary_new();
+    if (xmlTextReaderMoveToFirstAttribute(s->reader) == 1) {
+      do {
+        const xmlChar *key = xmlTextReaderConstName(s->reader);
+        const xmlChar *val = xmlTextReaderConstValue(s->reader);
+        if (key && val)
+          rb_ary_push(attrs, rb_ary_new_from_args(2, NOKOGIRI_STR_NEW2(key),
+                                                   NOKOGIRI_STR_NEW2(val)));
+      } while (xmlTextReaderMoveToNextAttribute(s->reader) == 1);
+      xmlTextReaderMoveToElement(s->reader);
+    }
+    rb_ary_push(row, attrs);
     rb_ary_push(rows, row);
   }
   g_xpath_clear(s);
   if (status)
-    rb_raise(g_syntax, "invalid or oversized XML reader input");
+    rb_raise(g_syntax, "%s", g_diagnostic[0] ? g_diagnostic : "invalid or oversized XML reader input");
   return rows;
 }
 
@@ -255,6 +389,10 @@ void Init_gruby_nokogiri(void) {
   rb_define_method(rb_define_class_under(html, "EntityLookup", rb_cObject),
                    "get", g_entity, 1);
   VALUE xml = rb_define_module_under(noko, "XML");
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "attribute_xml",
+                             g_attribute_xml, 4);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "element_xml",
+                             g_element_xml, 3);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "xpath",
                              g_xpath, 3);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "reader_rows",

@@ -206,16 +206,26 @@ VALUE gr_encoding_lookup(VALUE key) {
 static VALUE name(VALUE), local_name(VALUE), namespace_uri(VALUE), prefix(VALUE),
     node_type(VALUE), depth(VALUE), empty_element_p(VALUE), value(VALUE),
     value_eh(VALUE), lang(VALUE), attribute_count(VALUE), default_eh(VALUE),
-    xml_version(VALUE), attributes_eh(VALUE);
+    xml_version(VALUE), attributes_eh(VALUE), state(VALUE);
 void gr_xml_fields(xmlTextReaderPtr reader, void (*append)(VALUE, VALUE), VALUE row) {
   static VALUE (*const fields[])(VALUE) = {
       name, local_name, namespace_uri, prefix, node_type, depth, empty_element_p,
-      value, value_eh, lang, attribute_count, default_eh, xml_version, attributes_eh};
+      value, value_eh, lang, attribute_count, default_eh, xml_version, attributes_eh, state};
   for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i)
     append(row, fields[i]((VALUE)(uintptr_t)reader));
 }
 #endif
 #ifdef GR_NOKO_XPATH
+static const xmlChar *NOKOGIRI_BUILTIN_PREFIX, *NOKOGIRI_BUILTIN_URI;
+static void noko_xml_xpath_context_xpath_func_css_class(xmlXPathParserContextPtr, int);
+static void noko_xml_xpath_context_xpath_func_local_name_is(xmlXPathParserContextPtr, int);
+int gr_xml_builtins(xmlXPathContextPtr ctx) {
+  return xmlXPathRegisterNs(ctx, NOKOGIRI_BUILTIN_PREFIX, NOKOGIRI_BUILTIN_URI) ||
+         xmlXPathRegisterFuncNS(ctx, BAD_CAST "css-class", NOKOGIRI_BUILTIN_URI,
+                                noko_xml_xpath_context_xpath_func_css_class) ||
+         xmlXPathRegisterFuncNS(ctx, BAD_CAST "local-name-is", NOKOGIRI_BUILTIN_URI,
+                                noko_xml_xpath_context_xpath_func_local_name_is);
+}
 #undef DOC_RUBY_OBJECT_TEST
 #undef DOC_RUBY_OBJECT
 #define DOC_RUBY_OBJECT_TEST(d) ((d) != NULL)
