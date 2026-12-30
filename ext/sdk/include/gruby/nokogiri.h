@@ -213,7 +213,7 @@ static VALUE g_snapshot(xmlDocPtr doc, int *discarded) {
   xmlFreeDoc(doc);
   size_t len = text ? (size_t)xmlStrlen(text) : 0;
   size_t total = (n < 0 ? 0 : (size_t)n) + len;
-  if (!text || n > 1048576 || len > 1048576 || gruby_sdk_state.count > 4080 ||
+  if (!text || n > 2097152 || len > 1048576 || gruby_sdk_state.count > 4080 ||
       gruby_sdk_state.used > 4080) {
     if (output)
       xmlBufferFree(output);

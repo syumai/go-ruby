@@ -914,7 +914,12 @@ module Nokogiri::XML
       document.errors.concat(parsed.errors)
       context = document.html? ? parsed.at_xpath("//div") : parsed.root
       return NodeSet.new(document) unless context
-      NodeSet.new(document, context.children.map { |child| child.dup(1, document) })
+      copies = context.children.map do |child|
+        copy = child.dup(1, document)
+        copy.detach_from_tree if copy.element?
+        copy
+      end
+      NodeSet.new(document, copies)
     end
 
     def add_child_node(node)
@@ -1449,6 +1454,10 @@ module Nokogiri
         node.instance_variable_set(:@path, location)
         node.instance_variable_set(:@parent, tree) if wrapper && location&.rpartition("/")&.first == wrapper
         node.instance_variable_set(:@node_type, type)
+        if line && line > 0 && tree.equal?(self) && !html?
+          line += @prolog_lines || 0
+          line = 65535 if @short_lines && line > 65535
+        end
         node.instance_variable_set(:@line, line)
         declarations = definitions.map { |info| XML::Namespace.new(self, *info) }
         node.instance_variable_set(:@definitions, declarations)
@@ -1521,6 +1530,13 @@ module Nokogiri
         buffer = "\0".b * (markup + text)
       end
       doc = new({"Markup" => markup, "Text" => text, "Attrs" => {}}, html ? "html" : "xml")
+      unless html
+        # libxml omits the XML declaration and leading whitespace from
+        # the snapshot reparsed for XPath. Account for those input lines.
+        prolog = source.b[/\A(?:\xEF\xBB\xBF)?(?:<\?xml\s[^?]*\?>)?[ \t\r\n]*/n]
+        doc.instance_variable_set(:@prolog_lines, prolog.count("\n"))
+        doc.instance_variable_set(:@short_lines, (flags & XML::ParseOptions::BIG_LINES).zero?)
+      end
       doc.encoding = encoding || (detected unless html)
       doc.instance_variable_set(:@version, version)
       if html || source.include?("<!DOCTYPE")

@@ -270,7 +270,7 @@ static xmlDocPtr g_parse_memory(const char *bytes, int n, int html, int recover)
   if (recover)
     flags |= XML_PARSE_RECOVER;
   xmlDocPtr doc = html ? htmlReadMemory(bytes, n, NULL, "UTF-8", flags)
-                       : xmlReadMemory(bytes, n, NULL, "UTF-8", flags);
+                       : xmlReadMemory(bytes, n, NULL, "UTF-8", flags | XML_PARSE_BIG_LINES);
   xmlSetStructuredErrorFunc(context, previous);
   return doc;
 }

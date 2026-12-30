@@ -156,7 +156,8 @@ discards references from the partial tree if libxml2 reports an entity
 loop or the SDK cannot safely perform a requested expansion. Check
 `Document#errors` for diagnostics. Strict parsing raises an exception.
 For results larger than the SDK string buffer, the parser writes markup
-and text directly into a mutable guest buffer, up to 1 MiB each. If
+and text directly into a mutable guest buffer, up to 2 MiB for markup
+and 1 MiB for text. If
 necessary, the guest retries using the reported lengths. Other operations such as XPath still have their own
 result limits.
 
@@ -220,6 +221,10 @@ argument lists in batches. Each argument still has to fit in one SDK
 frame. Calls accept up to 512 arguments and 512 returned node references.
 
 Node objects keep their line numbers, attributes and namespace data in Ruby.
+XML queries account for leading newlines omitted with the XML declaration.
+The adapter enables libxml2's large line numbers and caps them at 65535
+if the document was read with `nobig_lines`. Rebuilding a snapshot can
+change line numbers after edits.
 The SDK resolves both paths in one snapshot for the upstream `xml_node.c`
 comparison. The same source provides `encode_special_chars` on attached
 and detached nodes. `Nokogiri::Slop` uses the gem's Ruby decorator.
