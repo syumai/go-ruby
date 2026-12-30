@@ -63,18 +63,12 @@ func (s snapshot) locked(ctx context.Context, base string) error {
 		return e
 	}
 	lock := strings.ReplaceAll(string(data), "\r\n", "\n")
-	if !strings.Contains(lock, "\nCHECKSUMS\n") {
-		return fmt.Errorf("Gemfile.lock needs CHECKSUMS or a separate gems.txt")
-	}
 	lock, err = s.localSources(ctx, root, lock)
 	if err != nil {
 		return err
 	}
 	sum := os.Getenv("GRUBY_BUNDLER_SHA256")
-	if sum == "" {
-		return fmt.Errorf("set GRUBY_BUNDLER_SHA256 for the BUNDLED WITH version")
-	}
-	pins, _, err := mod.Parse(lock, "ruby", "", sum)
+	pins, _, err := mod.ProjectPins(lock, "ruby", "", sum)
 	if err != nil {
 		return err
 	}

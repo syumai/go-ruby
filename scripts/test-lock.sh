@@ -32,6 +32,14 @@ done
 "$gruby" test -isolate >results
 test "$(cat results)" = "$(printf 'a\nb')"
 cmp Gemfile.lock original
+sed '/^CHECKSUMS$/,/^$/d' original >Gemfile.lock
+cp Gemfile.lock legacy
+export GRUBY_LOCK_PINS="$work/candidates.txt"
+"$gruby" mod download
+"$gruby" run main.rb
+cmp Gemfile.lock legacy
+unset GRUBY_LOCK_PINS
+cp original Gemfile.lock
 mkdir -p vendor/path/local/lib
 cat >vendor/path/local/local.gemspec <<'RUBY'
 Gem::Specification.new do |s|

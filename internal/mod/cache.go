@@ -22,6 +22,14 @@ var lockLine = regexp.MustCompile(`^  ([A-Za-z0-9_][A-Za-z0-9_.-]*) \(([0-9][A-Z
 // Pin identifies one archive selected by Parse.
 type Pin struct{ Key, digest string }
 
+func excluded(name, skip string) bool {
+	return strings.Contains(","+skip+",", ","+name+",")
+}
+
+func matchesPlatform(v, platform string) bool {
+	return !strings.Contains(v, "-") || strings.HasSuffix(v, "-"+platform)
+}
+
 // Parse selects the requested platform from a pin list or checksummed lockfile.
 func Parse(data, platform, skip, bundler string) ([]Pin, bool, error) {
 	locked := strings.Contains(data, "\nCHECKSUMS\n")
@@ -33,10 +41,6 @@ func Parse(data, platform, skip, bundler string) ([]Pin, bool, error) {
 			return nil, true, errors.New("need BUNDLED WITH and -bundler-sha256 for a checksummed lockfile")
 		}
 		data = section + "\n  bundler (" + strings.TrimSpace(version) + ") sha256=" + bundler
-	}
-	ignored := map[string]bool{}
-	for _, s := range strings.Split(skip, ",") {
-		ignored[s] = true
 	}
 	var pins []Pin
 	seen := map[string]bool{}
@@ -52,7 +56,7 @@ func Parse(data, platform, skip, bundler string) ([]Pin, bool, error) {
 			return nil, locked, fmt.Errorf("invalid or missing checksum for %q", line)
 		}
 		name, v := m[1], m[2]
-		if ignored[name] || locked && strings.Contains(v, "-") && !strings.HasSuffix(v, "-"+platform) {
+		if excluded(name, skip) || locked && !matchesPlatform(v, platform) {
 			continue
 		}
 		key := name + "-" + v

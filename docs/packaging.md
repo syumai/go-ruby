@@ -146,6 +146,15 @@ and a Gemfile.lock with CHECKSUMS activate guest Bundler. Set
 Both files are copied byte for byte. RubyGems metadata and
 `bundler/setup` run inside the guest. The original project stays unchanged.
 
+For older locks without CHECKSUMS, set `GRUBY_LOCK_PINS` to a separate
+trusted file with one `name version sha256` line per RubyGems.org archive,
+including the exact Bundler version. You can also provide the Bundler
+digest through `GRUBY_BUNDLER_SHA256`. Keep the file outside the project
+or give it a name other than `gems.txt`. Extra versions are ignored.
+Missing or conflicting pins stop the build. Locks with CHECKSUMS always
+use their embedded gem hashes. The guest sees the original lock bytes
+in both cases. See [the offline test](../scripts/test-lock.sh).
+
 ```sh
 gruby mod download
 gruby run main.rb

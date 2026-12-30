@@ -72,7 +72,7 @@ func gemCommand(ctx context.Context, args []string, out, diag io.Writer, downloa
 	if err != nil {
 		return fail(err)
 	}
-	pins, locked, err := mod.Parse(strings.ReplaceAll(string(data), "\r\n", "\n"), *platform, *skip, *bundler)
+	pins, locked, err := mod.ProjectPins(strings.ReplaceAll(string(data), "\r\n", "\n"), *platform, *skip, *bundler)
 	if err != nil {
 		return fail(err)
 	}
