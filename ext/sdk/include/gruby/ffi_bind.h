@@ -1,25 +1,53 @@
 // Fixed library symbols, argument types and writable bounds come exclusively
 // from the trusted build. Never interpret a guest integer as an address.
 #include <errno.h>
+#include <float.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+// Never expose ABI-specific long double padding to the guest. The wire
+// format has room for round-tripping binary128 decimal significands.
+static VALUE gr_ffi_ld_encode(long double value) {
+  char text[64] = {0};
+  int n = snprintf(text, sizeof(text), "%.*Lg", DECIMAL_DIG, value);
+  if (n < 1 || n >= (int)sizeof(text)) gr_ffi_error();
+  return rb_str_new(text, sizeof(text));
+}
+
+static long double gr_ffi_ld_decode(const char *text, size_t size) {
+  if (size != 64 || text[63]) gr_ffi_error();
+  char *end;
+  long double result = strtold(text, &end);
+  if (end == text || *end) gr_ffi_error();
+  return result;
+}
+
 typedef struct {
   void *function;
   unsigned count, output, bools;
   ffi_type *result, *args[4];
   unsigned refs[5]; // width of a copied result followed by up to four inputs
   unsigned strings, buffers, has_length, string_result;
+  unsigned extended;
+  void *callback;
+  unsigned callback_index, callback_field;
 } gr_ffi_binding;
+// Each resumable call has its own worker, including reentrant calls.
+static _Thread_local VALUE g_ffi_receiver;
 #include "ffi_bindings.h"
 int gr_ffi_invoke(unsigned, ffi_type **, ffi_type *, void *, void **, void *);
 
-static VALUE g_ffi_bound(VALUE self, VALUE id, VALUE data) {
+static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
   if (!RB_INTEGER_TYPE_P(id) ||
       NUM2ULL(id) >= sizeof(gr_ffi_bindings) / sizeof(gr_ffi_bindings[0]))
     rb_raise(rb_eArgError, "invalid binding");
   Check_Type(data, T_STRING);
   gr_ffi_binding binding = gr_ffi_bindings[NUM2ULL(id)];
-  union cell { ffi_arg word; uint64_t bits; double real; void *ptr; uint64_t record[8]; };
+  if (!!binding.callback != !!receiver)
+    rb_raise(rb_eArgError, "wrong FFI invocation method");
+  union cell { long double extended; ffi_arg word; uint64_t bits; double real; void *ptr; uint64_t record[8]; };
   union cell args[4] = {0}, result = {0};
-  void *values[4];
+  void *values[4], *table[8] = {0};
   uint64_t records[4][8] = {0};
   int64_t out[512] = {0};
   char strings[4][4096];
@@ -28,7 +56,18 @@ static VALUE g_ffi_bound(VALUE self, VALUE id, VALUE data) {
   for (unsigned i = 0; i < binding.count; ++i) {
     ffi_type *type = binding.args[i];
     values[i] = &args[i];
-    if ((binding.strings | binding.buffers) & (1u << i)) {
+    if (binding.extended & (2u << i)) {
+      if (length - offset < 64) gr_ffi_error();
+      args[i].extended = gr_ffi_ld_decode(RSTRING_PTR(data) + offset, 64);
+      offset += 64;
+    } else if (binding.callback && i == binding.callback_index) {
+      if (binding.callback_field) {
+        table[binding.callback_field - 1] = binding.callback;
+        args[i].ptr = table;
+      } else {
+        args[i].ptr = binding.callback;
+      }
+    } else if ((binding.strings | binding.buffers) & (1u << i)) {
       uint16_t len;
       if (length - offset < sizeof(len))
         rb_raise(rb_eArgError, "missing FFI buffer size");
@@ -74,8 +113,10 @@ static VALUE g_ffi_bound(VALUE self, VALUE id, VALUE data) {
     rb_raise(rb_eArgError, "length exceeds FFI input");
   int saved = errno;
   errno = 0;
+  g_ffi_receiver = receiver;
   int ok = gr_ffi_invoke(binding.count, binding.args, binding.result,
                          binding.function, values, &result);
+  g_ffi_receiver = NULL;
   int error = errno;
   errno = saved;
   if (!ok)
@@ -96,7 +137,9 @@ static VALUE g_ffi_bound(VALUE self, VALUE id, VALUE data) {
   }
   VALUE reply = rb_ary_new();
   VALUE bytes = Qnil;
-  if (binding.string_result) {
+  if (binding.extended & 1) {
+    bytes = gr_ffi_ld_encode(result.extended);
+  } else if (binding.string_result) {
     if (result.ptr) bytes = rb_str_new((char *)out, binding.output);
   } else if (binding.result == &ffi_type_pointer && !binding.refs[0]) {
     // An explicit echo binding can only confirm the guest's own opaque
@@ -111,4 +154,14 @@ static VALUE g_ffi_bound(VALUE self, VALUE id, VALUE data) {
   rb_ary_push(reply, bytes);
   rb_ary_push(reply, INT2NUM(error));
   return reply;
+}
+
+static VALUE g_ffi_bound(VALUE self, VALUE id, VALUE data) {
+  return g_ffi_apply(id, data, NULL);
+}
+
+static VALUE g_ffi_callback(VALUE self, VALUE id, VALUE data, VALUE receiver) {
+  if (!gruby_sdk_state.callback || NIL_P(receiver))
+    rb_raise(rb_eArgError, "missing FFI callback");
+  return g_ffi_apply(id, data, receiver);
 }

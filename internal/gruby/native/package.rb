@@ -342,6 +342,7 @@ def ffi_bindings(lib, notices)
     "long" => ["long", "slong"], "ulong" => ["unsigned long", "ulong"],
     "long_long" => ["int64_t", "sint64"], "ulong_long" => ["uint64_t", "uint64"],
     "bool" => ["_Bool", "uint8"], "float" => ["float", "float"],
+    "longdouble" => ["long double", "longdouble"],
     "double" => ["double", "double"], "void" => ["void", "void"],
     "bytes" => ["const void *", "pointer"], "cstring" => ["const char *", "pointer"],
     "length" => ["size_t", "ulong"],
@@ -367,13 +368,62 @@ def ffi_bindings(lib, notices)
     types["ref:#{name}"] = ["#{kind} *", "pointer"]
     widths[name] = widths["ref:#{name}"] = count * width
   end
+  # Static, typed thunks avoid executable guest memory and ffi_closure_alloc.
+  # A bound function may borrow a single callback for the current call.
+  callbacks = {}
+  spec.fetch("callbacks", {}).each_with_index do |(key, (params, result)), i|
+    scalar = %w[char uchar short ushort int uint long ulong long_long ulong_long float double longdouble bool]
+    abort "invalid callback" unless /\A[A-Za-z_]\w*\z/.match?(key) && !types.key?(key) &&
+      Array === params && params.size <= 4 && (params - scalar).empty? &&
+      (result == "void" || scalar.include?(result))
+    name = "gr_ffi_cb_#{i}"
+    ret = types.fetch(result).first
+    args = params.each_with_index.map { |arg, j| "#{types.fetch(arg).first} v#{j}" }
+    decl = args.empty? ? "void" : args.join(", ")
+    declarations << "typedef #{ret} (*#{name}_t)(#{decl});"
+    declarations << "static #{ret} #{name}(#{decl}) {"
+    declarations << "  VALUE values = rb_ary_new();"
+    params.each_index do |j|
+      arg = params[j] == "longdouble" ? "gr_ffi_ld_encode(v#{j})" : "rb_str_new((char *)&v#{j}, sizeof(v#{j}))"
+      declarations << "  rb_ary_push(values, #{arg});"
+    end
+    declarations << '  VALUE reply = rb_funcall(g_ffi_receiver, "__ffi_dispatch", 1, values);'
+    if result == "void"
+      declarations << "  (void)reply;"
+    elsif result == "longdouble"
+      declarations << "  Check_Type(reply, T_STRING);"
+      declarations << "  return gr_ffi_ld_decode(RSTRING_PTR(reply), RSTRING_LEN(reply));"
+    else
+      declarations << "  #{ret} value;"
+      declarations << "  Check_Type(reply, T_STRING);"
+      declarations << "  if (RSTRING_LEN(reply) != sizeof(value)) gr_ffi_error();"
+      declarations << "  memcpy(&value, RSTRING_PTR(reply), sizeof(value));"
+      declarations << "  if ((unsigned char)*RSTRING_PTR(reply) > 1) gr_ffi_error();" if result == "bool"
+      declarations << "  return value;"
+    end
+    declarations << "}"
+    types[key] = ["#{name}_t", "pointer"]
+    callbacks[key] = [name, [:callback, params.map(&:to_sym), result.to_sym], 0]
+  end
+  # A callback table is native scratch storage. Only the selected slot is
+  # populated, never a pointer-sized word copied from guest memory.
+  spec.fetch("callback_tables", {}).each do |key, (signature, slot)|
+    thunk, desc, nested = callbacks.fetch(signature)
+    abort "invalid callback table" unless /\A[A-Za-z_]\w*\z/.match?(key) &&
+      !types.key?(key) && nested.zero? && Integer === slot && slot.between?(0, 7)
+    types[key] = ["#{thunk}_t *", "pointer"]
+    callbacks[key] = [thunk, desc + [slot], slot + 1]
+  end
   descriptor = lambda do |t|
+    next callbacks[t][1] if callbacks.key?(t)
     widths.key?(t) ? [t.start_with?("ref:") ? :pointer : :struct, widths.fetch(t)] : t.to_sym
   end
   spec.fetch("functions").each do |name, signature|
     args, ret, bytes = signature
     abort "invalid FFI symbol" unless /\A[A-Za-z_]\w*\z/.match?(name)
     abort "invalid FFI arguments" unless args.is_a?(Array) && args.length <= 4 && !args.include?("void")
+    slots = args.each_index.select { |i| callbacks.key?(args[i]) }
+    abort "invalid callback signature" if slots.size > 1 || callbacks.key?(ret)
     abort "invalid FFI buffer signature" if %w[bytes length].include?(ret) ||
       (args.include?("bytes") && args.last != "length") ||
       (args.include?("length") && (args.last != "length" || args.count("length") != 1 ||
@@ -397,6 +447,11 @@ def ffi_bindings(lib, notices)
     strings = args.each_index.sum { |i| args[i] == "cstring" ? 1 << i : 0 }
     buffers = args.each_index.sum { |i| args[i] == "bytes" ? 1 << i : 0 }
     flags = [strings, buffers, args.last == "length" ? 1 : 0, ret == "cstring" ? 1 : 0]
+    flags << [ret, *args].each_with_index.sum { |t, i| t == "longdouble" ? 1 << i : 0 }
+    unless slots.empty?
+      thunk, _, field = callbacks.fetch(args[slots.first])
+      flags += ["(void *)#{thunk}", slots.first, field]
+    end
     entries << "{(void *)#{name}, #{args.length}, #{bytes}, #{bools}, &ffi_type_#{types.fetch(ret).last}, {#{params.join(', ')}}, {#{refs.join(', ')}}, #{flags.join(', ')}}"
   end
   # A byte-offset accessor runs on one local cell. Offset arithmetic and

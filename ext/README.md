@@ -379,7 +379,9 @@ Object hashes are recorded alongside those notices.
 
 Each entry gives up to four argument types and the result type. Supported
 scalars are char, uchar, short, ushort, int, uint, long, ulong, long_long,
-ulong_long, bool, float and double. Functions may also return void. A
+ulong_long, bool, float, double and longdouble. The longdouble bridge
+uses decimal text so native padding stays private. Values wider than
+64 bits require guest bigdecimal for decoding. Functions may also return void. A
 single final buffer_out parameter is supported for a void function writing
 to an int64_t pointer. Specify its fixed byte count (1–4096) as a third
 field, for example `[["int", "buffer_out"], "void", 16]`. The native
@@ -424,10 +426,35 @@ struct reference to round-trip as an opaque token. The special signature
 `[["ulong_long"], "echo"]` accepts a cast to a pointer only if the
 returned bits match the input. Neither permits host dereferencing.
 
+A synchronous native function may borrow one callback on its calling
+thread. For a C function declared as
+`int apply(int value, int (*fn)(int))`, add these entries to the manifest.
+
+```json
+{
+  "callbacks": {"unary": [["int"], "int"]},
+  "functions": {"apply": [["int", "unary"], "int"]}
+}
+```
+
+The guest can use `callback :unary, [:int], :int` and
+`attach_function :apply, [:int, :unary], :int` with a block or callable.
+Callbacks accept up to four scalars and return a scalar or void. The
+compiler generates a typed C function per declared signature. The SDK
+suspends the native call while the VM invokes the Ruby callable. The
+native function must finish using the callback before returning.
+
+For an argument pointing to a table of function pointers, declare
+`"callback_tables": {"ops": ["unary", 1]}` and use `ops` as the argument
+type. This selects slot 1 (zero-based) in the guest table. The SDK
+populates only that slot in an eight-slot temporary native table.
+No function pointer bytes cross the VM boundary.
+
 Bindings must match the real ABI, respect the declared bounds and never
 retain scratch pointers. Native code and the manifest are trusted. Native
 globals can be shared across sessions. Arbitrary dynamic libraries,
-callbacks, variable arguments and general pointer arguments are unsupported.
+asynchronous callbacks, variable arguments and general pointer arguments
+are unsupported.
 
 Run `sh scripts/test-ffi.sh` to verify both modes with and without bindings.
 

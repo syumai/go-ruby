@@ -19,6 +19,9 @@ cat >"$tmp/probe.c" <<'C'
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+int32_t probe_twice(int32_t x, int32_t (*fn)(int32_t)) {
+  return fn(fn(x));
+}
 int32_t probe_equal(const void *a, const char *b, size_t n) { return !memcmp(a, b, n); }
 int32_t probe_read(void *ptr, int offset) {
   int32_t out;
@@ -41,10 +44,12 @@ if [ "$(uname)" = Darwin ]; then set -- "$@" -flto; fi
 "${CC:-cc}" "$@" -c "$tmp/probe.c" -o "$tmp/probe.o"
 cat >"$tmp/bindings.json" <<JSON
 {"library":"probe","objects":["$tmp/probe.o"],"license":"$PWD/LICENSE","records":{"vec":["double",2]},
+  "callbacks":{"unary":[["int"],"int"]},
   "accessors":{"probe_read":["read","int"]},"functions":{
   "probe_flip":[["bool"],"bool"], "probe_pair":[["int","buffer_out"],"void",16],
   "probe_swap":[["vec"],"vec"], "probe_sum":[["ref:vec"],"double"],
-  "probe_equal":[["bytes","cstring","length"],"int"]}}
+  "probe_equal":[["bytes","cstring","length"],"int"],
+  "probe_twice":[["int","unary"],"int"]}}
 JSON
 GRUBY_FFI_BINDINGS="$tmp/bindings.json" "$gruby" ext build -o "$tmp/probe.grubyext" ffi@1.17.4
 mkdir "$tmp/app"
@@ -56,6 +61,8 @@ module Probe
   class Vector < FFI::Struct
     layout :x, :double, :y, :double
   end
+  callback :unary, [:int], :int
+  attach_function :probe_twice, [:int, :unary], :int
   attach_function :probe_swap, [Vector.by_value], Vector.by_value
   attach_function :probe_sum, [:pointer], :double
   attach_function :probe_read, [:pointer, :int], :int
@@ -63,6 +70,14 @@ module Probe
   attach_function :probe_flip, [:bool], :bool
   attach_function :probe_pair, [:int, :buffer_out], :void
 end
+raise unless Probe.probe_twice(1) { |x| Probe.probe_twice(x) { |y| y + 1 } } == 5
+begin
+  Probe.probe_twice(0) { raise RangeError, "callback aborted" }
+  raise "callback exception lost"
+rescue RangeError => error
+  raise unless error.message == "callback aborted"
+end
+raise unless Probe.probe_twice(3, ->(x) { x * 2 }) == 12
 vec = Probe::Vector.new
 vec[:x], vec[:y] = 2.5, -1.0
 swapped = Probe.probe_swap(vec)
@@ -78,7 +93,8 @@ begin
   raise "out of bounds read"
 rescue IndexError
 end
-[-> { Probe.probe_equal("a", "abc", 2) }, -> { Probe.probe_equal("abc", "a", 3) },
+[-> { FFI.__bound_call(5, [1].pack("l")) },
+ -> { Probe.probe_equal("a", "abc", 2) }, -> { Probe.probe_equal("abc", "a", 3) },
  -> { Probe.probe_equal("", "a\0b", 0) }, -> { FFI.__bound_call(4, "\xff\xff") },
  -> { FFI.__bound_call(-1, "") }, -> { FFI.__bound_call(0, "\x02") },
  -> { FFI.__bound_call(2, "x" * 15) }, -> { FFI.__bound_call(3, "x" * 15) },

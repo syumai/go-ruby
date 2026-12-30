@@ -75,6 +75,9 @@ module FFI
   require_relative "gruby_ffi_guest"
 
   class DynamicLibrary
+    RTLD_LAZY = 1
+    RTLD_GLOBAL = 0x100
+    def self.open(name, flags = RTLD_LAZY) = load_library(name, flags)
     @libraries = {}
     def self.register(name, functions, variables)
       @libraries[name] = new(name, functions, variables)
@@ -122,12 +125,67 @@ module FFI
         self
       end
     end
+    class Symbol < Pointer
+      attr_reader :library, :name, :binding
+      def initialize(library, name, binding)
+        allocate_bytes(1, 0)
+        @library, @name, @binding = library, name, binding
+      end
+    end
+    def find_symbol(name)
+      binding = find_function(name)
+      Symbol.new(self, name, binding) if binding
+    end
     def find_function(name)
       return @functions[name] if @functions
       name if Function::SIGNATURES.key?(name)
     end
   end
-  class Function
+  class Function < Pointer
+    # Only this object is sent as a reference to the resumable SDK call.
+    # Arguments and results are copies of scalar values, never code pointers.
+    def self.extended_bytes(value)
+      raise TypeError unless Numeric === value
+      text = value.to_s
+      raise RangeError if text.bytesize >= 64 || text.include?("\0")
+      [text].pack("Z64")
+    end
+    def self.extended_value(bytes)
+      text = bytes.unpack1("Z64")
+      return text.to_f if Platform::LONG_DOUBLE_SIZE <= 64
+      require "bigdecimal"
+      BigDecimal(text)
+    end
+    class Invocation
+      def initialize(callback, type)
+        raise TypeError unless callback.respond_to?(:call)
+        @callback, @type = callback, type
+      end
+      def __ffi_dispatch(values)
+        args = @type.param_types.zip(values).map do |type, bytes|
+          next Function.extended_value(bytes) if type.name == :longdouble
+          value = bytes.unpack1(FORMATS.fetch(type.name))
+          value = !value.zero? if type.name == :bool
+          Type::Mapped === type ? type.from_native(value, nil) : value
+        end
+        result = @callback.call(*args)
+        type = @type.return_type
+        return if type == Type::VOID
+        result = type.to_native(result, nil) if Type::Mapped === type
+        result = result ? 1 : 0 if type.name == :bool
+        return Function.extended_bytes(result) if type.name == :longdouble
+        [result].pack(FORMATS.fetch(type.name))
+      end
+    end
+
+    attr_writer :autorelease
+    def autorelease? = @autorelease != false
+    def free
+      raise RuntimeError, "not an allocated callback" unless @callable
+      @callable = nil
+      @released = true
+      nil
+    end
     SIGNATURES = {
       "getpid" => [:getpid, [], :uint],
       "gettimeofday" => [:gettimeofday, [:pointer, :pointer], :int],
@@ -148,8 +206,18 @@ module FFI
       "strcspn" => [5, [:string, :string], :size_t],
       "strncmp" => [6, [:string, :string, :size_t], :int]
     }.freeze
-    def initialize(result, args, name, options)
+    def initialize(result, args, name = nil, options = {}, &block)
+      raise TypeError unless Array === args
+      allocate_bytes(1, 0)
+      options = {convention: :default}.merge(options)
       @type = FunctionType.new(result, args, options)
+      result, args = @type.return_type, @type.param_types
+      name = name.binding if DynamicLibrary::Symbol === name
+      if block || name.respond_to?(:call)
+        @callable = block || name
+        return
+      end
+      raise TypeError unless Array === name || String === name
       @bound = Array === name
       @op, expected, returns, @output, identity, @accessor = @bound ? name : SIGNATURES.fetch(name)
       @args, @result = expected, returns
@@ -158,7 +226,14 @@ module FFI
         FFI.type_size(returns) == Type::POINTER.size && result == Type::POINTER &&
         args.size == 1 && Type::Mapped === args.first && StructByReference === args.first.converter
       return if @word_identity
+      @callback_index = expected.index { |sig| Array === sig && sig.first == :callback }
       matches = lambda do |type, signature|
+        if Array === signature && signature.first == :callback
+          next type.name == :pointer || type.name == :buffer_in if signature[3]
+          next true if type == Type::POINTER
+          next FunctionType === type && type.param_types.map(&:name) == signature[1] &&
+            type.return_type.name == signature[2]
+        end
         if (@accessor&.first == :read || @op == :fwrite) && signature == :pointer && type == Type::STRING
           true
         elsif returns == :echo && signature == :ulong_long && type == Type::ULONG
@@ -183,7 +258,13 @@ module FFI
         raise ArgumentError, "unsupported FFI signature"
       end
     end
-    def call(*args)
+    def call(*args, &block)
+      raise RuntimeError, "released callback" if @released
+      if @callable
+        raise ArgumentError unless args.size == param_types.size
+        return @callable.call(*args)
+      end
+      args.insert(@callback_index, block) if block && @callback_index && args.size + 1 == @args.size
       raise ArgumentError unless args.size == @args.size
       if Symbol === @op
         value = GuestLibC.call(@op, *args)
@@ -198,10 +279,25 @@ module FFI
         raise ArgumentError, "unexpected pointer identity" unless data == token
         return ptr
       end
+      invocation = nil
       packed = +"".b
       @args.each_with_index do |kind, i|
         value = args[i]
         type = @param_types[i]
+        if i == @callback_index
+          if kind[3]
+            value = value.to_ptr if value.respond_to?(:to_ptr)
+            raise TypeError unless AbstractMemory === value
+            value = value.get_pointer(kind[3] * Type::POINTER.size)
+          end
+          if kind[3] || type == Type::POINTER
+            raise TypeError unless Function === value
+            type = value.send(:type)
+            raise ArgumentError unless type.param_types.map(&:name) == kind[1] && type.return_type.name == kind[2]
+          end
+          invocation = Invocation.new(value, type)
+          next
+        end
         if Type::Mapped === type
           value = type.converter.to_native(value, nil)
         elsif Symbol === value && @enums
@@ -238,6 +334,10 @@ module FFI
           raise TypeError unless true.equal?(value) || false.equal?(value)
           value = value ? 1 : 0
         end
+        if kind == :longdouble
+          packed << Function.extended_bytes(value)
+          next
+        end
         format = FORMATS.fetch(kind)
         bytes = [value].pack(format)
         unless [:float, :double].include?(kind)
@@ -245,10 +345,15 @@ module FFI
         end
         packed << bytes
       end
-      data, LastError.error = FFI.__bound_call(@op, packed)
+      data, LastError.error = if invocation
+        FFI.__callback_call(@op, packed, invocation)
+      else
+        FFI.__bound_call(@op, packed)
+      end
       args.last.put_bytes(0, data) if @output > 0
       return if @result == :void
       return data if @result == :cstring
+      return Function.extended_value(data) if @result == :longdouble
       if @result == :echo
         ptr = Pointer.new(data.unpack1("Q"))
         return Type::Mapped === @return_type ? @return_type.from_native(ptr, nil) : ptr
@@ -306,8 +411,8 @@ module FFI
     private attr_reader :type
     def attach(mod, name)
       fn = self
-      mod.define_method(name) { |*args| fn.call(*args) }
-      mod.send(:module_function, name)
+      mod.define_method(name) { |*args, &block| fn.call(*args, &block) }
+      mod.send(:module_function, name) unless mod.singleton_class?
     end
   end
 end

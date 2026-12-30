@@ -74,7 +74,21 @@ module FFI
         ptr.put_pointer(offset, value && MemoryPointer.from_string(value))
       end
     end
-    class Function < Pointer; end
+    class Function < Pointer
+      def get(ptr)
+        fn = ptr.get_pointer(offset)
+        return if fn.null?
+        raise ArgumentError unless FFI::Function === fn
+        fn
+      end
+      def put(ptr, value)
+        if value && !(FFI::Function === value)
+          raise TypeError unless value.respond_to?(:call)
+          value = FFI::Function.new(type.return_type, type.param_types, value)
+        end
+        ptr.put_pointer(offset, value)
+      end
+    end
     class Array < Field
       def get(ptr)
         FFI::Struct::InlineArray.new(ptr.slice(offset, size), type)
