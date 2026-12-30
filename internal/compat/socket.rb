@@ -69,7 +69,22 @@ class BasicSocket < IO
   end
 end
 
-class IPSocket < BasicSocket; end
+class IPSocket < BasicSocket
+  def addr(reverse_lookup = nil)
+    a = local_address
+    ["AF_INET", a.ip_port, a.ip_address, a.ip_address]
+  end
+
+  def peeraddr(reverse_lookup = nil)
+    a = remote_address
+    ["AF_INET", a.ip_port, a.ip_address, a.ip_address]
+  end
+
+  def remote_address
+    check_open
+    @remote || @peer&.local_address || raise(Errno::ENOTCONN)
+  end
+end
 
 module GuestStreamSocket
   attr_accessor :timeout
@@ -250,7 +265,8 @@ class TCPSocket < IPSocket
   # Guest streams always deliver writes immediately, without a Nagle queue.
   def setsockopt(level, option, value)
     check_open
-    raise Errno::ENOPROTOOPT unless level == :TCP && option == :NODELAY && [true, 1].include?(value)
+    raise Errno::ENOPROTOOPT unless [:TCP, Socket::IPPROTO_TCP].include?(level) &&
+      [:NODELAY, Socket::TCP_NODELAY].include?(option) && [true, 1].include?(value)
     0
   end
   include GuestStreamSocket
@@ -353,6 +369,8 @@ class Socket < BasicSocket
   AF_INET = 2
   AF_INET6 = 10
   SOCK_STREAM = 1
+  IPPROTO_TCP = 6
+  TCP_NODELAY = 1
   SOL_SOCKET = 1
   SO_ERROR = 4
   def initialize(family, type, protocol = 0)

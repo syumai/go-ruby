@@ -218,6 +218,8 @@ ensure
 end
 
 tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE) do |client, server, transport|
+  raise unless client.addr == server.peeraddr && client.peeraddr == server.addr
+  raise unless client.cipher == server.cipher && client.cipher[2] > 0
   raise unless client.ssl_version.start_with?("TLS") && client.ssl_version == server.ssl_version
   raise unless server.read_nonblock(1, exception: false) == :wait_readable
   message = "private message\0".b * 256

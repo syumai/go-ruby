@@ -50,6 +50,30 @@ module OpenSSL::SSL
       return value if value.nil? || Integer === value
       VERSIONS.fetch(value.to_sym) { raise ArgumentError, "unknown SSL version" }
     end
+    SETTINGS = {
+      ciphers: [24, "SSL_CTX_set_cipher_list"],
+      ciphersuites: [25, "SSL_CTX_set_ciphersuites"],
+      groups: [26, "SSL_CTX_set1_groups_list"],
+      sigalgs: [27, "SSL_CTX_set1_sigalgs_list"],
+      client_sigalgs: [28, "SSL_CTX_set1_client_sigalgs_list"]
+    }.freeze
+    SETTINGS.each do |name, (op, function)|
+      define_method("#{name}=") do |value|
+        raise FrozenError, "frozen SSLContext" if frozen?
+        next if value.nil? && (name == :ciphers || name == :ciphersuites)
+        text = if Array === value
+          value.map { |v| Array === v ? v.first : v }.join(":")
+        else
+          String.try_convert(value) || raise(TypeError, "expected a string")
+        end
+        error = OpenSSL.__tls_check(op, text)
+        raise SSLError, "#{function}: #{error}" if error
+        @settings = (@settings || {}).merge(op => text.dup.freeze).freeze
+        value
+      end
+    end
+    def each_setting(&block) = @settings&.each(&block)
+
     def options = @options || OP_ALL
     def options=(mask)
       @options = mask || OP_ALL
@@ -93,6 +117,10 @@ module OpenSSL::SSL
     end
     def peer_cert_chain = native(10)&.map { |der| OpenSSL::X509::Certificate.new(der) }
     def verify_result = native(18)
+    def cipher = native(20)
+    def sigalg = native(21)
+    def peer_sigalg = native(22)
+    def group = native(23)
     def hostname=(value)
       raise SSLError, "SSL session already started" if @id
       @hostname = value
@@ -100,8 +128,7 @@ module OpenSSL::SSL
 
     def ssl_shutdown
       return unless @id
-      result = drive(6)
-      result == 0 ? :wait_readable : result
+      drive(6)
     end
 
     private
@@ -129,6 +156,7 @@ module OpenSSL::SSL
       @id = OpenSSL.__tls_open(server, ctx.cert&.to_der, ctx.key&.private_to_der, ctx.verify_mode)
       TRANSPORTS[@id] = @io
       native(17, ctx.options)
+      ctx.each_setting { |op, value| native(op, value) }
       native(15, ctx.min_version) if ctx.min_version
       native(16, ctx.max_version) if ctx.max_version
       native(13, @hostname) if @hostname && !server

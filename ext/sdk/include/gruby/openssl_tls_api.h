@@ -12,3 +12,31 @@ static VALUE ossl_ssl_get_version(VALUE);
 static VALUE ossl_ssl_pending(VALUE);
 VALUE gr_tls_version(SSL *ssl) { return ossl_ssl_get_version((VALUE)ssl); }
 VALUE gr_tls_pending(SSL *ssl) { return ossl_ssl_pending((VALUE)ssl); }
+
+VALUE gr_ssl_array(void);
+VALUE gr_ssl_push(VALUE, VALUE);
+#undef rb_ary_new2
+#undef rb_ary_push
+#define rb_ary_new2(n) gr_ssl_array()
+#define rb_ary_push gr_ssl_push
+static VALUE ossl_ssl_get_cipher(VALUE);
+#ifdef HAVE_SSL_GET0_PEER_SIGNATURE_NAME
+static VALUE ossl_ssl_get_sigalg(VALUE);
+static VALUE ossl_ssl_get_peer_sigalg(VALUE);
+#endif
+#ifdef HAVE_SSL_GET0_GROUP_NAME
+static VALUE ossl_ssl_get_group(VALUE);
+#endif
+VALUE gr_tls_info(SSL *ssl, int field) {
+  switch (field) {
+  case 20: return ossl_ssl_get_cipher((VALUE)ssl);
+#ifdef HAVE_SSL_GET0_PEER_SIGNATURE_NAME
+  case 21: return ossl_ssl_get_sigalg((VALUE)ssl);
+  case 22: return ossl_ssl_get_peer_sigalg((VALUE)ssl);
+#endif
+#ifdef HAVE_SSL_GET0_GROUP_NAME
+  case 23: return ossl_ssl_get_group((VALUE)ssl);
+#endif
+  default: gr_ssl_fail(0);
+  }
+}

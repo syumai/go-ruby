@@ -492,6 +492,7 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(mOSSL, "__tls", g_tls, 3);
   rb_define_singleton_method(mOSSL, "__tls_open", g_tls_open, 4);
   rb_define_singleton_method(mOSSL, "__tls_options", g_tls_options, 0);
+  rb_define_singleton_method(mOSSL, "__tls_check", g_tls_check, 2);
   rb_define_singleton_method(mOSSL, "__bn", g_bn_call, 4);
   g_init_x509_name();
   g_init_asn1();

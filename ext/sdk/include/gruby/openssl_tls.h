@@ -3,6 +3,36 @@ word gr_tls_version(SSL *);
 word gr_tls_pending(SSL *);
 word gr_tls_number(int n) { return (word)INT2NUM(n); }
 
+word gr_tls_info(SSL *, int);
+// Validate a context setting before storing it in Ruby. No native context
+// survives a setter call. Apply the same settings to each new connection.
+static int g_tls_set(SSL *ssl, int op, const char *value) {
+  switch (op) {
+  case 24: return SSL_set_cipher_list(ssl, value);
+  case 25: return SSL_set_ciphersuites(ssl, value);
+  case 26: return SSL_set1_groups_list(ssl, value);
+  case 27: return SSL_set1_sigalgs_list(ssl, value);
+  case 28: return SSL_set1_client_sigalgs_list(ssl, value);
+  default: return 0;
+  }
+}
+static VALUE g_tls_check(VALUE self, VALUE operation, VALUE value) {
+  int op = NUM2INT(operation);
+  const char *text = g_cert_text(value);
+  ERR_clear_error();
+  SSL_CTX *ctx = SSL_CTX_new(TLS_method());
+  SSL *ssl = ctx ? SSL_new(ctx) : NULL;
+  SSL_CTX_free(ctx);
+  if (!ssl) gr_ssl_fail(0);
+  int ok = g_tls_set(ssl, op, text);
+  unsigned long error = ERR_peek_last_error();
+  SSL_free(ssl);
+  ERR_clear_error();
+  if (ok) return Qnil;
+  const char *reason = ERR_reason_error_string(error);
+  return rb_str_new_cstr(reason ? reason : "invalid setting");
+}
+
 static VALUE g_tls_open(VALUE self, VALUE server, VALUE cert, VALUE key, VALUE verify) {
   int mode = NUM2INT(verify);
   if (mode != SSL_VERIFY_NONE && mode != SSL_VERIFY_PEER &&
@@ -160,6 +190,11 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   // A single transport read can contain both Finished and application data.
   // SSL_pending counts only already-decrypted bytes.
   case 19: return SSL_pending(ssl) || BIO_ctrl_pending(in) ? Qtrue : Qfalse;
+  case 20: case 21: case 22: case 23:
+    return (VALUE)gr_tls_info(ssl, op);
+  case 24: case 25: case 26: case 27: case 28:
+    if (!g_tls_set(ssl, op, g_cert_text(arg))) gr_ssl_fail(0);
+    return Qnil;
   default: rb_raise(rb_eArgError, "unknown TLS operation");
   }
   if (n > 0) return INT2NUM(n);
