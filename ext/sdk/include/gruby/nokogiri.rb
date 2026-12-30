@@ -91,19 +91,40 @@ module Nokogiri::XML
     def namespace_definitions = @definitions || []
     def values = @attrs.values
     def keys = @attrs.keys
-    def attribute_nodes = attributes.values
-    def attribute(key) = attributes[key.to_s]
-    def attributes
-      @attributes ||= @attrs.to_h do |name, value|
-        [name, Attr.new(@document, name).tap do |attr|
+    # libxml supplies each attribute's local name and namespace. Index
+    # by qualified name internally to retain e.g. both id and ns:id.
+    def attribute_nodes
+      @attributes ||= {}
+      @attrs.map do |key, value|
+        @attributes[key] ||= begin
+          ns = @attribute_ns && @attribute_ns[key]
+          prefix, sep, local = key.partition(":")
+          if !ns && !sep.empty?
+            href = if prefix == "xml"
+              "http://www.w3.org/XML/1998/namespace"
+            else
+              owner = self
+              owner = owner.parent while owner && !owner.namespaces.key?("xmlns:#{prefix}")
+              owner&.namespaces&.fetch("xmlns:#{prefix}")
+            end
+            ns = [prefix, href] if href
+          end
+          attr = Attr.new(@document, ns ? local : key)
           attr.value = value
+          attr.instance_variable_set(:@qualified_name, key)
           attr.instance_variable_set(:@parent, self)
           attr.instance_variable_set(:@line, line)
-          ns = @attribute_ns && @attribute_ns[name]
           attr.instance_variable_set(:@namespace, Namespace.new(@document, *ns)) if ns
-        end]
+          attr
+        end
       end
     end
+    def attribute(key) = attributes[key.to_s]
+    def attributes = attribute_nodes.to_h { |attr| [attr.name, attr] }
+    def attribute_with_ns(name, href)
+      attribute_nodes.find { |attr| attr.name == name && attr.namespace&.href == href }
+    end
+    def namespaced_key?(name, href) = !!attribute_with_ns(name, href)
   end
 
   class Attr < Node
@@ -113,12 +134,27 @@ module Nokogiri::XML
       @document, @name, @text, @attrs = document, name, "", {}
     end
 
+    def children
+      @children ||= NodeSet.new(document, [Text.new(document, @text).tap do |child|
+        child.instance_variable_set(:@parent, self)
+      end])
+    end
+
+    def add_child_node(node)
+      raise ArgumentError, "expected text" unless Text === node
+      node.unlink
+      self.value = @text + node.text
+      node
+    end
+
     def value=(value)
       raise "uninitialized attribute" unless @document
+      @children&.each { |child| child.instance_variable_set(:@parent, nil) }
+      @children = nil
       @text = value.to_s
       @boolean = value.nil?
       if parent
-        parent.instance_variable_get(:@attrs)[@name] = @text
+        parent.instance_variable_get(:@attrs)[@qualified_name || @name] = @text
         parent.refresh_markup
       end
       value
@@ -466,12 +502,29 @@ module Nokogiri::XML
     def node_type = @node_type || ELEMENT_NODE
     def blank? = (text? || cdata?) && @text.match?(/\A[ \t\r\n]*\z/)
     def pointer_id = object_id
+    def next_element = adjacent_element(1)
+    def previous_element = adjacent_element(-1)
+    def adjacent_element(step)
+      if path && !@parent
+        return at_xpath(step > 0 ? "following-sibling::*[1]" : "preceding-sibling::*[1]")
+      end
+      siblings = parent&.children
+      index = siblings&.index(self)
+      return unless index
+      while (index += step).between?(0, siblings.size - 1)
+        return siblings[index] if siblings[index].element?
+      end
+      nil
+    end
+    private :adjacent_element
     def next_sibling = path && at_xpath("following-sibling::node()[1]")
     def previous_sibling = path && at_xpath("preceding-sibling::node()[1]")
     def key?(key) = @attrs.key?(key.to_s)
     def get(key) = @attrs[key]
     def set(key, value)
-      @attributes = nil
+      if @attributes && (existing = @attributes[key])
+        return existing.value = value
+      end
       @attrs[key] = value
       refresh_markup
       value
@@ -481,8 +534,8 @@ module Nokogiri::XML
       owner = parent
       return self unless owner
       if Attr === self
-        owner.instance_variable_get(:@attrs).delete(name)
-        owner.instance_variable_set(:@attributes, nil)
+        owner.instance_variable_get(:@attrs).delete(@qualified_name || name)
+        owner.instance_variable_get(:@attributes)&.delete(@qualified_name || name)
       else
         owner.instance_variable_set(:@children, NodeSet.new(document, owner.children.reject { |n| n.equal?(self) }))
       end
@@ -823,6 +876,7 @@ module Nokogiri
           node = XML::Attr.new(self, name)
           node.value = text
         else
+          attrs.each { |attr| attr[0] = "#{attr[2][0]}:#{attr[0]}" if attr[2]&.first }
           values = attrs.to_h { |key, value, _| [key, value] }
           node = XML::Node.new({"Name"=>name, "Text"=>text, "Markup"=>markup, "Attrs"=>values}, @format)
           node.instance_variable_set(:@attribute_ns, attrs.to_h { |key, _, info| [key, info] })
