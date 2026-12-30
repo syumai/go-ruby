@@ -2,12 +2,15 @@ package ruby_test
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	ruby "github.com/syumai/go-ruby"
+	"github.com/syumai/go-ruby/ext"
 )
 
 func TestTemplate(t *testing.T) {
@@ -112,8 +115,58 @@ func TestRackPreloadBoundaries(t *testing.T) {
 	check(cfg, "overrides")
 	cfg.Env = nil
 	cfg.DataDir = t.TempDir()
-	check(cfg, "data mounts")
+	check(cfg, "Bundler setup")
 	cfg.DataDir = ""
 	cfg.LoadPaths = nil
 	check(cfg, "requires")
+}
+
+type templateProbe struct{ closed bool }
+
+func (p *templateProbe) Invoke(i int32, in, out []byte) int32 {
+	if i == -1 {
+		return int32(copy(out, "TemplateProbe.ping/0\x00"))
+	}
+	return -1
+}
+func (p *templateProbe) Close() { p.closed = true }
+
+func TestTemplateNativeBoundary(t *testing.T) {
+	// Factories are registered for the lifetime of a generated program.
+	// Keep this registration out of other tests in the same executable.
+	if os.Getenv("GRUBY_TEMPLATE_PROBE") != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestTemplateNativeBoundary$")
+		cmd.Env = append(os.Environ(), "GRUBY_TEMPLATE_PROBE=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return
+	}
+	var modules []*templateProbe
+	ext.Register("template_probe", func() ext.Module {
+		p := new(templateProbe)
+		modules = append(modules, p)
+		return p
+	})
+	tpl, err := ruby.NewTemplate(t.Context(), ruby.Config{})
+	if err != nil || len(modules) != 0 {
+		t.Fatal("boot opened a module", err, len(modules))
+	}
+	first, err := tpl.NewSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := tpl.NewSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(modules) != 2 || modules[0] == modules[1] {
+		t.Fatal("expected two separate modules")
+	}
+	if _, err := first.Close(t.Context()); err != nil || !modules[0].closed || modules[1].closed {
+		t.Fatal("first close", err)
+	}
+	if _, err := second.Close(t.Context()); err != nil || !modules[1].closed {
+		t.Fatal("second close", err)
+	}
 }

@@ -63,6 +63,10 @@ func loadLibrary() (map[string][]byte, error) {
 }
 
 func (r *Reactor) Mount(source fs.FS) error {
+	return r.mount(source, true)
+}
+
+func (r *Reactor) mount(source fs.FS, application bool) error {
 	libs, err := library()
 	if err != nil {
 		return err
@@ -80,6 +84,11 @@ func (r *Reactor) Mount(source fs.FS) error {
 		if err := mem.ShareFile(name, data, 0644); err != nil {
 			return err
 		}
+	}
+	// Opening an extension can run host constructors and allocate VM
+	// state. Neither modules nor application files belong in a boot image.
+	if !application {
+		return nil
 	}
 	wrappers, err := guest.linked.Open()
 	if err != nil {

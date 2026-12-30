@@ -14,12 +14,13 @@ root = Path(__file__).resolve().parents[1]
 gruby = root / "bin/gruby"
 
 
-def exercise(server, data, workers, concurrent=False, native=False):
+def exercise(server, data, workers, concurrent=False, native=False, snapshot=0):
     ready = data / "waiting"
     ready.unlink(missing_ok=True)
     log = data / "server.log"
     proc = subprocess.Popen(
-        [server, "-addr", "127.0.0.1:0", "-data-dir", data, "-workers", str(workers)],
+        [server, "-addr", "127.0.0.1:0", "-data-dir", data, "-workers", str(workers),
+         "-snapshot", str(snapshot)],
         stderr=log.open("w"),
         stdout=subprocess.PIPE, text=True,
     )
@@ -118,4 +119,9 @@ run lambda { |env|
         exercise(server, data, 2)
         exercise(server, data, 2, concurrent=True)
         exercise(server, data, 1, native=True)
+        for snapshot in [1, 2]:
+            exercise(server, data, 2, snapshot=snapshot)
+            exercise(server, data, 2, concurrent=True, snapshot=snapshot)
+            exercise(server, data, 1, native=True, snapshot=snapshot)
+            print("ok", mode, "snapshot", snapshot, flush=True)
         print("ok", mode, flush=True)

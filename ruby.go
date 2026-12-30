@@ -62,9 +62,6 @@ func NewRackTemplate(ctx context.Context, cfg Config) (*Template, error) {
 			return nil, errors.New("Rack preload excludes RubyGems and Bundler environment overrides")
 		}
 	}
-	if len(cfg.Databases) > 0 || cfg.DataDir != "" {
-		return nil, errors.New("Rack preload excludes databases and data mounts")
-	}
 	return newTemplate(ctx, cfg, cfg.FS)
 }
 

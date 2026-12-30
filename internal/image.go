@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/syumai/go-ruby/ext"
 	"github.com/syumai/rubywasm2go"
 	"github.com/syumai/rubywasm2go/base"
 )
@@ -26,12 +25,9 @@ func BootImage(ctx context.Context, env []string, limit uint64, rack fs.FS) (*Im
 			return nil, errors.New("snapshot excludes Ruby startup overrides")
 		}
 	}
-	if ext.Registered() {
-		return nil, errors.New("snapshot excludes native extension modules")
-	}
 	var src Reactor
 	defer src.Release()
-	if err := src.Mount(nil); err != nil {
+	if err := src.mount(nil, false); err != nil {
 		return nil, err
 	}
 	if err := src.Open(ctx, Config{Env: env}, limit); err != nil {

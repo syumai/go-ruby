@@ -130,14 +130,15 @@ of the initialized heap including the configured environment. Use it
 within one trust domain. Each restore creates a new WASI context, seeds
 the default Ruby PRNG and runs the application separately. Data directory
 and database capabilities remain shared when configured. Templates require
-memory mapping support and exclude native modules, custom stdin, RUBYLIB
-and RUBYOPT.
+memory mapping support and exclude custom stdin, RUBYLIB and RUBYOPT.
+The boot image excludes native extensions. Each session opens its own
+extension set. Use `load` for modules with mutable C globals or
+`gruby_vm_data` for per-session native state.
 
 Use `-snapshot 2` or `rack.Options{PreloadRack: true}` to preload
 [verified Rack 3.2.9 sources](docs/packaging.md#rack-preloading).
 Each worker still executes its own config.ru. This mode supports
-the gems.txt layout and excludes native modules, database grants,
-data mounts and Bundler setup.
+the gems.txt layout and excludes Bundler setup.
 
 The default handler keeps one persistent VM. Use
 [rack.NewPool](rack/pool.go) or `gruby rack run -workers 2 config.ru` to

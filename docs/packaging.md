@@ -291,7 +291,11 @@ exit hooks created by config.ru belong to that worker.
 
 This mode requires `/vendor/rack-3.2.9/lib` in the guest load path.
 It rejects mismatched Rack sources, Bundler setup, RUBY*, GEM_* and
-BUNDLE_* environment overrides, database grants, data mounts, native
-extensions and custom stdin. Keep dependencies immutable for the lifetime
+BUNDLE_* environment overrides and custom stdin. The boot VM has no
+extension modules, data mounts or database grants. Each session opens
+its own extensions and receives any configured grants and data mount.
+The backing host directory, database pools and ordinary linked C globals
+can still be shared. Use `load` for separate module globals.
+Keep dependencies immutable for the lifetime
 of the pool. Choose `-snapshot 1` for ordinary CRuby templates or
 `-snapshot 0` to boot each interpreter independently.
