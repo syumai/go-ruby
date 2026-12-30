@@ -181,6 +181,20 @@ unavailable. Serialized output must fit the SDK frame.
 Run `sh scripts/test-prism.sh` for ASTs, tokens, comments, syntax errors
 and serialization in both modes.
 
+### RBS parser
+
+Build RBS alongside Prism with
+`gruby ext build -o types.grubyext rbs@4.4.1 prism@2.3.0`. The application
+also needs the logger and tsort gems. The package compiles RBS's parser,
+lexer and serialization sources together with its C wrapper for WebAssembly.
+The wrapper runs natively and stores its result per VM. The gem's JRuby
+deserializer and location implementation run in the guest. The MRI
+extension and Java runtime are not loaded. Results must fit the SDK frame.
+The package includes the gem's core and standard library type definitions.
+
+Run `sh scripts/test-rbs.sh` to exercise signatures, types, method types,
+tokens, locations, parser errors and bundled type definitions in both modes.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),

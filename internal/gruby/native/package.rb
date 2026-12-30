@@ -15,11 +15,13 @@ SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
+RBS_SOURCE_SHA = "8a2a1d5c601d2e20561d3a9925a9eb8cdca6480fde5b6ed022e4c325cf3c539a"
 PRISM_SOURCE_SHA = "1a12f07cfc8627ae13036759d3b02347752badaadd596a2e98b88d12f38d3ad3"
 NIO_SOURCE_SHA = "7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad465709"
 OPENSSL_SOURCE_SHA = "b5e2d34361ff57a5d8d66ca998da106c07810af57c95b840a470edd65bf2f207"
 NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
 SUBSETS = {
+  "rbs" => ["4.4.1", RBS_SOURCE_SHA],
   "prism" => ["2.3.0", PRISM_SOURCE_SHA],
   "nio4r" => ["2.8.1", NIO_SOURCE_SHA],
   "openssl" => ["4.1.0", OPENSSL_SOURCE_SHA],
@@ -219,6 +221,32 @@ def nokogiri_readers(root, lib, archive)
   ["gruby/extconf.rb"]
 end
 
+def rbs_parser(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == RBS_SOURCE_SHA
+    abort "native RBS parser requires the 4.4.1 source gem"
+  end
+  warn "RBS native subset: C parser and upstream JRuby deserializer"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  FileUtils.cp(Dir.glob("#{root}/src/{,util/}*.c"), dir)
+  wrapper = File.read("#{root}/wasm/rbs_wasm.c")
+  wrapper.gsub!(/__attribute__\(\(export_name\("\w+"\)\)\)/, "")
+  wrapper.sub!("static char *result_buffer = NULL;", "") or abort "missing RBS buffer"
+  wrapper.sub!("static int32_t result_length = 0;", "") or abort "missing RBS length"
+  File.write("#{dir}/rbs_wasm.h", wrapper)
+  File.write("#{dir}/bridge.c", "#include <gruby/rbs.h>\n")
+  File.write("#{dir}/extconf.rb", <<~'RUBY')
+    require "mkmf"
+    $CPPFLAGS << " -I../include"
+    create_makefile("gruby_rbs")
+  RUBY
+  loader = File.read("#{lib}/rbs.rb")
+  loader.sub!(/^if RUBY_ENGINE == "jruby".*?^end$/m, "require 'rbs/wasm/location'\nrequire 'rbs/wasm/parser'") or abort "missing RBS loader"
+  File.write("#{lib}/rbs.rb", loader)
+  FileUtils.cp("#{SDK}/include/gruby/rbs.rb", "#{lib}/rbs/wasm/runtime.rb")
+  ["gruby/extconf.rb"]
+end
+
 def prism_parser(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == PRISM_SOURCE_SHA
     abort "native Prism parser requires the 2.3.0 source gem"
@@ -373,6 +401,7 @@ inputs(sources).each do |archive|
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     extensions = case name
     when "nokogiri" then nokogiri_readers(root, lib, archive)
+    when "rbs" then rbs_parser(root, lib, archive)
     when "prism" then prism_parser(root, lib, archive)
     when "nio4r" then nio_buffer(root, lib, archive)
     when "openssl" then openssl_subset(root, lib, archive)

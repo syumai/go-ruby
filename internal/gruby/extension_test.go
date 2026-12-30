@@ -106,7 +106,7 @@ func TestGemPackageCLI(t *testing.T) {
 	t.Setenv("GRUBYNATIVE", "")
 	t.Setenv("GRUBY_SDK", t.TempDir())
 	for _, args := range [][]string{
-		{"ext", "build", "-o", dest, "-lock", "Gemfile.lock", "msgpack"},
+		{"ext", "build", "-prelink", "-o", dest, "-lock", "Gemfile.lock", "msgpack"},
 		{"ext", "build", "-o", dest, "-I", "include", "bcrypt"},
 		{"ext", "build", "-o", dest, "-prelink", "demo.c"},
 		{"ext", "build", "-o", dest, "-plan", "-lock", "Gemfile.lock"},

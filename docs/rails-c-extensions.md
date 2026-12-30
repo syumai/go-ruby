@@ -17,7 +17,7 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 ## ネイティブ SDK の検証状況
 
 標準同梱の Wasm 版とは別に、明示的に `-ext` を指定した場合を集計する。
-両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 4 件、未対応 9 件。
+両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 5 件、未対応 8 件。
 各チェックは対象 API を実行し、`wasm32-wasi`、実行モード、Gem バージョン、
 SDK が生成したメソッドの定義元を確認する。Gem 全体の互換性は別途検証する。
 
@@ -40,7 +40,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | bootsnap | 未 | 未 | ファイルパスとシステム例外の API |
 | ffi | 未 | 未 | ffi.h と libffi |
 | prism 2.3.0 | 部分 | 部分 | 上流 libprism で構文木、トークン、コメント、エラーを生成。Gem の Ruby デシリアライザーを使用。MRI 用バインディングと詳細オプションは対象外 |
-| rbs | 未 | 未 | rbs/defines.h の探索 |
+| rbs 4.4.1 | 部分 | 部分 | 上流 C パーサーと JRuby 向け Ruby デシリアライザー。型、メソッド、クラス、位置、エラー、標準型定義を確認。MRI 用バインディングは対象外 |
 | io-console | 未 | 未 | ruby/io.h と端末操作 |
 
 追加依存の bcrypt 3.1.22 も両モードで確認済み。
@@ -54,6 +54,7 @@ sh scripts/test-nokogiri.sh
 sh scripts/test-openssl.sh
 sh scripts/test-nio4r.sh
 sh scripts/test-prism.sh
+sh scripts/test-rbs.sh
 sh scripts/test-locked-subsets.sh
 # 新規 Rails アプリの Gemfile と Gemfile.lock を一時ディレクトリにコピーして検証
 GRUBY_GEM_PLATFORM=arm64-darwin \
@@ -137,7 +138,7 @@ sh scripts/test-rails-extensions.sh /path/to/rails-app
 [ruby-wasm のレシピ](https://github.com/syumai/ruby-wasm/blob/main/bundle.py)と
 [gruby のネイティブ SDK](../ext/README.md) を区別する。SDK の link / load はホスト権限で動作するため、Wasm 内の実行と区別して記録する。
 
-| 対象 | ruby-wasm のレシピ | gruby SDK の lockfile 選択 |
+| 対象 | ruby-wasm のレシピ | gruby SDK の lockfile 自動選択 |
 | --- | --- | --- |
 | erb、websocket-driver | あり | あり |
 | bcrypt_pbkdf、ed25519 | なし | あり |
@@ -146,6 +147,8 @@ sh scripts/test-rails-extensions.sh /path/to/rails-app
 | puma | あり、SSL 除外 | 8.2.1 の HTTP パーサー |
 | nokogiri、openssl、nio4r、pg、mysql2 | なし | 対象外 |
 
+部分対応の 5 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs` で指定する。
+ロックファイルから指定した Gem のみをビルドし、対象外バージョンやハッシュの不一致で停止する。
 Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers) で検証。ビルド時と実行時にシステムの libxml2 が必要。
 
 - [ ] **P0** Nokogiri と依存ライブラリを組み込み、上流 Loofah、rails-html-sanitizer、Action Text の試験後に[独自サニタイザー](../internal/compat/rails-html-sanitizer.rb)への依存を解消する。
@@ -170,5 +173,6 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 | 2026-12-30 | nokogiri 1.20.0 | 2a9a5c8 link / load | XML、HTML4 の読み込みとライセンス確認 | DOM は互換層 |
 | 2026-12-30 | openssl 4.1.0 | a1db5c3 link / load | 8 拡張を同時に読み込み Active Support の署名と暗号化を確認 | libcrypto が必要 |
 | 2026-12-30 | nio4r 2.8.1 | 1e18ea9 link / load | ByteBuffer と GC、境界条件を確認 | 最大 16 KiB、libev なし |
+| 2026-12-30 | prism 2.3.0 | 50ccb92 link / load | 10 拡張の統合試験、ロックの指定不備・不一致を拒否 | パーサーの詳細オプションなし |
 
 関連資料は [Rails 全体の互換性](rails-coverage.md) と [ランタイムの制約](runtime.md) を参照。
