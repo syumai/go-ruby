@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from gem_report import checklist, compare_cases, format_row, regressions, verbose_cases
+from gem_report import checklist, compare_cases, format_row, rbs_problems, regressions, verbose_cases
 
 from gem_suites import RELEASES, loaded_all, rbs_batches, run, run_rbs, summary
 
@@ -28,6 +28,20 @@ class UpstreamReports(unittest.TestCase):
             self.assertEqual([r["mode"] for r in rows], ["link", "load"])
             self.assertTrue(all("error" in r and not r["passed"] for r in rows))
             diagnose.assert_not_called()
+
+    def test_rbs_problems(self):
+        log = ("Error: test_file(DirTest): Errno::EBADF: 4\n"
+               "Failure: test_case(RBS::Unit):\n"
+               "Omission: skipped [test_missing(RBS::Unit)]\n")
+        row = dict(tests=10, errors=1, failures=1, skipped=1)
+        problems = rbs_problems(log, row)
+        self.assertEqual(problems, {"test_file(DirTest)": "Error",
+                                    "test_case(RBS::Unit)": "Failure",
+                                    "test_missing(RBS::Unit)": "Omission"})
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            rbs_problems(log + log, row)
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            rbs_problems(log, dict(row, pending=1))
 
     def test_verbose_cases(self):
         log = "OpenSSL::TestCipher: \n  test_1: .: (0.1)\n  test_2: O\n"

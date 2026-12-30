@@ -162,7 +162,11 @@ and run `python3 -B compat/gem_report.py --compare --compare-cases PREVIOUS`
 with that directory. This also checks for missing names, duplicate results,
 new failures or skips of previously passing cases, and mismatches between
 link and load. The parsed results must agree with each framework's totals.
-Both directories must contain verbose logs for both gems.
+Both directories must contain verbose logs for both gems. If either
+directory includes RBS, both must include its reports and logs. RBS logs
+name only failures, errors, omissions and pending cases. The comparison
+checks for newly affected names and differences between the two modes.
+It cannot detect a missing successful case from those logs alone.
 
 To reproduce Minitest ordering in both modes, use the seed printed in the
 log, for example `python3 -B compat/gem_suites.py --seed 60866 sqlite3`.

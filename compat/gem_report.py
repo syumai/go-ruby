@@ -130,6 +130,25 @@ def compare_cases(before, after):
             yield f"previously passed {name} -> {after[name]}"
 
 
+def rbs_problems(text, row):
+    """Test::Unit prints names for non-passing RBS cases only."""
+    cases = {}
+    for line in text.splitlines():
+        case = re.match(r"^(Error|Failure): (.+?\([\w:]+\)):", line)
+        if not case:
+            case = re.match(r"^(Omission|Pending): .*\[([^\[]+\([\w:]+\))\]$", line)
+        if not case:
+            continue
+        if case[2] in cases:
+            raise ValueError(f"duplicate example {case[2]}")
+        cases[case[2]] = case[1]
+    names = dict(failures="Failure", errors="Error", skipped="Omission", pending="Pending")
+    counts = {k: list(cases.values()).count(v) for k, v in names.items()}
+    if not row.get("tests") or any(row.get(k, 0) != v for k, v in counts.items()):
+        raise ValueError(f"RBS results disagree with summary {counts}")
+    return cases
+
+
 def case_regressions(directory, previous):
     def read(root, gem, mode):
         modes = next(m for g, _, m in read_reports(root) if g == gem)
@@ -137,9 +156,14 @@ def case_regressions(directory, previous):
         if not row or not row.get("native") or not row.get("loaded_all") or abnormal_exit(row):
             raise ValueError(f"incomplete native result in {root}")
         log = (root / f"{gem}.{mode}.log").read_text(errors="replace")
+        if gem == "rbs":
+            return rbs_problems(log, row)
         return verbose_cases(gem, log, row)
 
-    for gem in ("bootsnap", "openssl"):
+    gems = ["bootsnap", "openssl"]
+    if any((root / "rbs.json").exists() for root in (directory, previous)):
+        gems.append("rbs")
+    for gem in gems:
         current = {}
         for mode in ("link", "load"):
             try:
@@ -147,6 +171,10 @@ def case_regressions(directory, previous):
                 before = read(previous, gem, mode)
             except (OSError, ValueError) as error:
                 yield f"{gem} {mode}: {error}"
+                continue
+            if gem == "rbs":
+                for name in sorted(current[mode].keys() - before.keys()):
+                    yield f"{gem} {mode}: new {current[mode][name]} for {name}"
                 continue
             for problem in compare_cases(before, current[mode]):
                 yield f"{gem} {mode}: {problem}"
@@ -161,7 +189,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path, nargs="?", default=REPORT)
     parser.add_argument("--compare", action="store_true", help="check for regressions against the published table")
     parser.add_argument("--compare-cases", type=Path, metavar="PREVIOUS",
-                        help="compare verbose OpenSSL and Bootsnap test names and outcomes")
+                        help="compare OpenSSL and Bootsnap outcomes and named RBS problems")
     args = parser.parse_args()
     print("\n".join(checklist(args.directory)))
     problems = []
