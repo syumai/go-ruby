@@ -35,10 +35,11 @@ module OpenSSL::X509
     include StoreSettings
     undef_method :initialize_copy
     attr_reader :chain, :error, :error_string
+    attr_accessor :verify_callback
 
     def initialize(*args)
       warn "OpenSSL::X509::Store.new does not take any arguments" unless args.empty?
-      @certificates = []
+      @certificates, @crls = [], []
       @flags = 0
     end
     def add_cert(cert)
@@ -47,6 +48,13 @@ module OpenSSL::X509
       @certificates << der unless @certificates.include?(der)
       self
     end
+    def add_crl(crl)
+      raise TypeError, "expected CRL" unless CRL === crl
+      der = crl.to_der.freeze
+      @crls << der unless @crls.include?(der)
+      self
+    end
+    def each_crl(&block) = @crls.each(&block)
     def add_file(path)
       certs = File.binread(path).scan(/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/m)
       raise StoreError, "no certificates" if certs.empty?
@@ -77,7 +85,17 @@ module OpenSSL::X509
   class StoreContext
     include StoreSettings
     undef_method :initialize_copy
-    attr_reader :chain, :error, :error_string, :error_depth, :current_cert, :current_crl
+    %i[chain error error_string error_depth current_cert current_crl].each do |field|
+      define_method(field) do
+        raise RuntimeError, "StoreContext is out of scope" if @detached
+        instance_variable_get(:"@#{field}")
+      end
+    end
+
+    def error=(value)
+      raise RuntimeError, "StoreContext is out of scope" if @detached
+      @error = Integer.try_convert(value) || raise(TypeError)
+    end
 
     def initialize(store, cert = nil, intermediates = nil)
       raise TypeError, "expected certificate store" unless Store === store
@@ -89,16 +107,46 @@ module OpenSSL::X509
         issuer.to_der
       end
     end
-    def verify
-      raise StoreError, "verification callback unavailable" if block_given?
+    def verify(&block)
+      raise RuntimeError, "StoreContext is out of scope" if @detached
       raise StoreError, "missing certificate" unless @cert
-      result, @error, @error_string, @error_depth, ders, current =
-        OpenSSL.__store_verify(@store.each_der.to_a, @cert.to_der, @intermediates, verification_parameters)
-      @chain = ders.map { |der| Certificate.new(der) }
-      @current_cert = Certificate.new(current) if current
-      result
+      callback = block || @store.verify_callback
+      answers = [] if callback
+      # Store callbacks can themselves modify the store or verify a new chain.
+      # Pin all inputs for this verification, including the libcrypto clock.
+      trusted = [@store.each_der.to_a.dup, @store.each_crl.to_a.dup, answers]
+      settings = verification_parameters
+      settings[3] ||= Time.now.to_i if callback
+      leaf = @cert.to_der
+      loop do
+        result, @error, @error_string, @error_depth, ders, current, pending =
+          verify_pass(trusted, leaf, settings)
+        @chain = ders.map { |der| Certificate.new(der) }
+        @current_cert = current && Certificate.new(current)
+        return result if pending.zero?
+        raise StoreError, "too many verification callbacks" if answers.size >= 128
+        decision = callback_decision(callback, pending.positive?)
+        answers << [pending.positive? ? 1 : 0, @error, @error_depth, decision]
+      end
+    end
+
+    private
+
+    def verify_pass(trusted, leaf, settings)
+      OpenSSL.__store_verify(trusted, leaf, @intermediates, settings)
     rescue ArgumentError => error
       raise StoreError, error.message
+    end
+
+    def callback_decision(callback, ok)
+      view = StoreContext.allocate
+      %i[chain error error_string error_depth current_cert current_crl].each do |field|
+        view.instance_variable_set(:"@#{field}", public_send(field))
+      end
+      return V_OK if true.equal?(callback.call(ok, view))
+      view.error == V_OK ? V_ERR_CERT_REJECTED : view.error
+    ensure
+      view.instance_variable_set(:@detached, true)
     end
   end
 end
@@ -277,7 +325,9 @@ module OpenSSL::SSL
         raise SSLError, "hostname and peer verification required" unless @hostname && ctx.verify_mode & VERIFY_PEER != 0
         native(14, @hostname)
       end
+      raise SSLError, "TLS store callbacks unavailable" if ctx.cert_store&.verify_callback
       native(31, ctx.cert_store.verification_parameters) if ctx.cert_store
+      ctx.cert_store&.each_crl { |der| native(39, der) }
       ctx.cert_store&.each_der { |der| native(11, der) }
       ctx.extra_chain_cert&.each { |cert| native(12, cert.to_der) }
     end

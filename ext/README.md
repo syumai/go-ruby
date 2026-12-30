@@ -334,10 +334,25 @@ files in the guest directory when called.
 and untrusted intermediates separately to libcrypto. Each call builds a
 fresh store, verifies the chain and copies DER results back into the VM.
 The upstream `ossl_x509store.c` getters supply the error code, message and
-depth. The verifier accepts up to 256 anchors and 64 intermediates within
-the SDK frame limit. Purpose, trust, verification time and flags are
-applied to both standalone and TLS verification. There is no CRL import
-API or custom verification callback support yet.
+depth. The standalone verifier accepts up to 256 anchors, 256 CRLs and
+64 intermediates within the SDK frame limit. Purpose, trust, verification
+time and flags apply to both standalone and TLS verification.
+
+`X509::CRL` and `X509::Revoked` use the upstream `ossl_x509crl.c` and
+`ossl_x509revoked.c` for DER output, extension insertion, signing,
+verification and serial lookup. `Store#add_crl` copies the signed list into
+the guest store. Enable `V_FLAG_CRL_CHECK` to check the leaf or combine
+it with `V_FLAG_CRL_CHECK_ALL` to check the chain. The SDK does not
+download distribution points.
+
+Standalone verification supports `Store#verify_callback=` and a block
+passed to `Store#verify`. Each callback runs in the guest after libcrypto
+returns. The SDK verifies the same inputs at a fixed time and replays
+earlier decisions, checking the preverification result, error and depth.
+This costs one extra verification pass per callback, up to 128 callbacks.
+A callback's context expires on return. TLS rejects stores with a custom
+verification callback because it cannot run that callback during the
+handshake.
 
 When a server requests a client certificate, libssl can suspend the
 handshake. The guest `client_cert_cb` receives the socket, can inspect
@@ -347,7 +362,8 @@ C getters expose both Finished messages and session reuse status. Session
 resumption and server name callbacks remain incomplete.
 
 The tests cover explicit trust, an untrusted peer, hostname mismatch,
-certificate expiry, a required but missing CRL and a client certificate
+certificate expiry, missing and signed CRLs, revoked peers, callback
+rejection and a client certificate
 callback that runs only when the server requests credentials.
 
 After `make gruby`, run `sh scripts/test-openssl.sh` for both modes.

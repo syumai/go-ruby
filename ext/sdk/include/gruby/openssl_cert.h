@@ -91,6 +91,7 @@ static VALUE g_public_der(X509_PUBKEY *pub) {
   return key;
 }
 #include <gruby/openssl_request.h>
+#include <gruby/openssl_crl.h>
 
 static VALUE g_cert_snapshot(X509 *cert) {
   VALUE extensions = rb_ary_new();
@@ -200,7 +201,9 @@ static VALUE g_cert_extension(VALUE mod, VALUE input, VALUE subject, VALUE issue
     X509 *sub = NIL_P(subject) ? NULL : g_cert_build(subject, 0);
     X509 *ca = NIL_P(issuer) ? NULL : g_cert_build(issuer, 1);
     X509V3_CTX ctx = {0};
-    X509V3_set_ctx(&ctx, ca, sub, NULL, NULL, 0);
+    VALUE fields = rb_ary_entry(input, 3);
+    X509_CRL *crl = NIL_P(fields) ? NULL : g_crl_build(fields);
+    X509V3_set_ctx(&ctx, ca, sub, NULL, crl, 0);
     if (config)
       X509V3_set_nconf(&ctx, config);
     else
@@ -221,6 +224,8 @@ static VALUE g_cert_extension(VALUE mod, VALUE input, VALUE subject, VALUE issue
 static void g_init_cert(void) {
   VALUE x509 = rb_define_module_under(mOSSL, "X509");
   rb_define_singleton_method(mOSSL, "__config", g_config_parse, 1);
+  rb_define_singleton_method(x509, "__crl", g_crl_call, 4);
+  rb_define_singleton_method(x509, "__revoked", g_revoked_call, 1);
   rb_define_singleton_method(x509, "__request", g_request, 4);
   rb_define_singleton_method(x509, "__attribute", g_attribute_der, 1);
   rb_define_singleton_method(x509, "__certificate", g_cert_call, 4);

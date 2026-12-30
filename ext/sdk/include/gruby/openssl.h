@@ -61,6 +61,8 @@ typedef struct {
   BIGNUM *param;
   X509_NAME *names[2];
   X509 *certs[2];
+  X509_CRL *crl;
+  X509_REVOKED *revoked;
   X509_STORE *store;
   X509_STORE_CTX *verify;
   STACK_OF(X509) *untrusted;
@@ -81,6 +83,8 @@ static void g_crypto_free(void *storage) {
   EVP_PKEY_free(state->key);
   EVP_PKEY_free(state->peer);
   BN_clear_free(state->param);
+  X509_CRL_free(state->crl);
+  X509_REVOKED_free(state->revoked);
   X509_STORE_CTX_free(state->verify);
   sk_X509_pop_free(state->untrusted, X509_free);
   X509_STORE_free(state->store);

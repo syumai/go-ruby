@@ -164,6 +164,9 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
       rb_ary_push(result, (VALUE)gr_cert_op(sk_X509_value(chain, j), 0, NULL, 0));
     return result;
   }
+  case 39:
+    g_store_add_crl(SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl)), arg);
+    return Qnil;
   case 11:
   case 12: {
     const unsigned char *p = g_cert_bytes(arg);

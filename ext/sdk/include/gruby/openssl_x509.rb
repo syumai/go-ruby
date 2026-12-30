@@ -119,8 +119,8 @@ module OpenSSL::X509
     end
 
     def create_ext(oid, value, critical = false)
-      raise ExtensionError, "unsupported extension context" if @subject_request || @crl
-      args = [oid, critical ? "critical,#{value}" : value, @config&.instance_variable_get(:@source)]
+      raise ExtensionError, "unsupported extension context" if @subject_request
+      args = [oid, critical ? "critical,#{value}" : value, @config&.instance_variable_get(:@source), @crl&.send(:fields)]
       fields = OpenSSL::X509.__extension(args, @subject_certificate&.send(:snapshot),
                                         @issuer_certificate&.send(:snapshot))
       unless fields.first
@@ -358,6 +358,143 @@ module OpenSSL::X509
       der, version, subject, key, attrs, algorithm = operation(bytes, 0)
       @der, @version, @subject, @public_key = der.freeze, version, subject.freeze, key.freeze
       @attributes, @algorithm = attrs.each(&:freeze).freeze, algorithm&.freeze
+    end
+  end
+end
+
+module OpenSSL::X509
+  class CRLError < OpenSSL::OpenSSLError; end
+  class RevokedError < OpenSSL::OpenSSLError; end
+
+  module RevocationExtensions
+    def extensions = @extensions.map { |der| Extension.new(der) }
+    def extensions=(list)
+      @extensions = list.map { |ext| extension_bytes(ext) }.freeze
+    end
+    def add_extension(ext)
+      @extensions = (@extensions + [extension_bytes(ext)]).freeze
+      ext
+    end
+
+    private
+
+    def extension_bytes(ext)
+      raise TypeError, "expected X509 extension" unless Extension === ext
+      ext.to_der.freeze
+    end
+  end
+
+  class Revoked
+    include RevocationExtensions
+    attr_reader :serial, :time
+
+    def initialize(bytes = nil)
+      @extensions = [].freeze
+      return unless bytes
+      serial, time, list = OpenSSL::X509.__revoked(String.try_convert(bytes) || raise(TypeError))
+      @serial = serial[0].unpack1("H*").to_i(16) * (serial[1] ? -1 : 1)
+      @time = Time.utc(*time).freeze
+      @extensions = list.each(&:freeze).freeze
+    rescue ArgumentError => error
+      raise RevokedError, error.message
+    end
+
+    def serial=(num)
+      @serial = Integer.try_convert(num) || raise(TypeError)
+    end
+    def time=(value)
+      @time = Time.at(value.to_i).utc.freeze
+    end
+    def to_der
+      raise RevokedError, "missing serial or date" unless @serial && @time
+      OpenSSL::X509.__revoked([OpenSSL::ASN1.Integer(@serial).to_der, @time.to_i, @extensions])
+    rescue ArgumentError => error
+      raise RevokedError, error.message
+    end
+  end
+
+  class CRL
+    include RevocationExtensions
+    attr_reader :version, :last_update, :next_update, :signature_algorithm
+
+    def initialize(source = nil)
+      @version = 0
+      @issuer = Name.new.to_der.freeze
+      @revoked = @extensions = [].freeze
+      return unless source
+      source = source.read if source.respond_to?(:read)
+      source = source.to_der if source.respond_to?(:to_der)
+      bytes = source.b
+      if bytes.start_with?("-----BEGIN X509 CRL-----")
+        bytes = bytes.lines[1...-1].join.unpack1("m")
+      end
+      read_der(bytes)
+    end
+
+    def issuer = Name.new(@issuer)
+    def issuer=(name)
+      raise TypeError, "expected X509 name" unless Name === name
+      @issuer = name.to_der.freeze
+    end
+    def version=(value)
+      @version = Integer.try_convert(value) || raise(TypeError)
+    end
+    def last_update=(value)
+      @last_update = Time.at(value.to_i).utc.freeze
+    end
+    def next_update=(value)
+      @next_update = Time.at(value.to_i).utc.freeze
+    end
+
+    def revoked = @revoked.map { |der| Revoked.new(der) }
+    def revoked=(list)
+      @revoked = list.map { |rev| revoked_bytes(rev) }.freeze
+    end
+    def add_revoked(rev)
+      @revoked = (@revoked + [revoked_bytes(rev)]).freeze
+      rev
+    end
+
+    def by_serial(value)
+      num = Integer.try_convert(value) || raise(TypeError)
+      return revoked.find { |rev| rev.serial == num } unless @der
+      bytes = operation(to_der, 5, OpenSSL::ASN1.Integer(num).to_der)
+      Revoked.new(bytes) if bytes
+    end
+
+    def sign(key, digest)
+      digest = OpenSSL.__gruby_digest_name(digest) unless digest.nil?
+      read_der(operation(fields, 1, key.private_to_der, digest))
+      self
+    end
+    def verify(key) = operation(to_der, 2, key.public_to_der)
+    def to_text = operation(to_der, 4)
+    def to_der
+      raise CRLError, "CRL requires signing" unless @der
+      fields == @signed_fields ? @der.dup : operation(fields + [@der], 3)
+    end
+    def to_pem = "-----BEGIN X509 CRL-----\n" + [to_der].pack("m48") + "-----END X509 CRL-----\n"
+    alias to_s to_pem
+
+    private
+
+    def revoked_bytes(rev)
+      raise TypeError, "expected revoked certificate" unless Revoked === rev
+      rev.to_der.freeze
+    end
+    def fields = [@version, @issuer, @last_update&.to_i, @next_update&.to_i, @revoked, @extensions]
+    def operation(input, op, key = nil, digest = nil)
+      OpenSSL::X509.__crl(input, op, key, digest)
+    rescue ArgumentError => error
+      raise CRLError, error.message
+    end
+    def read_der(bytes)
+      @version, issuer, start, finish, revoked, extensions, @signature_algorithm = operation(bytes, 0)
+      @der, @issuer = bytes.freeze, issuer.freeze
+      @last_update = Time.utc(*start).freeze
+      @next_update = Time.utc(*finish).freeze if finish
+      @revoked, @extensions = revoked.each(&:freeze).freeze, extensions.each(&:freeze).freeze
+      @signed_fields = fields.freeze
     end
   end
 end

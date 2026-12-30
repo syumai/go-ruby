@@ -218,11 +218,28 @@ raise unless anchors.verify(leaf)
 anchors.flags = OpenSSL::X509::V_FLAG_CRL_CHECK
 raise if anchors.verify(leaf)
 raise unless anchors.error == OpenSSL::X509::V_ERR_UNABLE_TO_GET_CRL
+crl = OpenSSL::X509::CRL.new
+crl.version, crl.issuer = 1, ca.subject
+crl.last_update, crl.next_update = Time.now - 60, Time.now + 600
+revoked = OpenSSL::X509::Revoked.new
+revoked.serial, revoked.time = leaf.serial, Time.now - 60
+crl.add_revoked(revoked)
+crl.sign(other, "SHA256")
+crl = OpenSSL::X509::CRL.new(crl.to_pem)
+raise unless crl.verify(other) && crl.by_serial(leaf.serial) == revoked
+anchors.add_crl(crl)
+raise if anchors.verify(leaf)
+raise unless anchors.error == OpenSSL::X509::V_ERR_CERT_REVOKED
+seen = []
+raise if anchors.verify(leaf) { |ok, ctx| seen << [ok, ctx.error]; ok }
+raise unless seen.include?([false, OpenSSL::X509::V_ERR_CERT_REVOKED])
 anchors.clear_flags(nil)
+raise if anchors.verify(leaf) { |ok, ctx| ok && ctx.current_cert != leaf }
+raise unless anchors.error == OpenSSL::X509::V_ERR_CERT_REJECTED
 raise unless anchors.verify(leaf)
 
 require "socket"
-def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil)
+def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil, store: nil)
   listener = TCPServer.new("127.0.0.1", 0)
   listener.setsockopt(:TCP, :NODELAY, 1)
   local = TCPSocket.new("127.0.0.1", listener.connect_address.ip_port)
@@ -236,6 +253,7 @@ def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil)
     server_ctx.cert_store.purpose = OpenSSL::X509::PURPOSE_SSL_CLIENT
     server_ctx.verify_mode = OpenSSL::SSL::VERIFY_PEER | OpenSSL::SSL::VERIFY_FAIL_IF_NO_PEER_CERT
   end
+  client_ctx.cert_store = store if store
   client_ctx.client_cert_cb = choose_cert
   client_ctx.verify_mode = verify
   if host
@@ -255,6 +273,24 @@ ensure
   local&.close
   remote&.close
   listener&.close
+end
+
+# An empty signed CRL permits the chain. The same issuer revoking the
+# leaf must stop the handshake with CRL checking enabled.
+empty_crl = OpenSSL::X509::CRL.new(crl.to_der)
+empty_crl.revoked = []
+empty_crl.sign(other, "SHA256")
+clean = OpenSSL::X509::Store.new.add_cert(ca).add_crl(empty_crl)
+clean.flags = anchors.flags = OpenSSL::X509::V_FLAG_CRL_CHECK
+tls_pair(leaf, key, OpenSSL::SSL::VERIFY_PEER, store: clean) do |client, server|
+  raise unless client.verify_result == OpenSSL::X509::V_OK
+  client.close
+  server.close
+end
+begin
+  tls_pair(leaf, key, OpenSSL::SSL::VERIFY_PEER, store: anchors) { raise "accepted revoked peer" }
+  raise "expected revoked peer error"
+rescue OpenSSL::SSL::SSLError
 end
 
 requests = []

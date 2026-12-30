@@ -14,11 +14,69 @@ static void g_store_settings(X509_VERIFY_PARAM *param, VALUE settings) {
   if (!NIL_P(time)) X509_VERIFY_PARAM_set_time(param, NUM2LONG(time));
 }
 
+// Never enter the VM from a libcrypto stack frame. Stop at the first
+// unanswered callback. On the next pass verify each earlier event against
+// the guest's saved decision, using the same inputs and verification time.
+typedef struct {
+  int preverify, error, depth, decision;
+} g_store_event;
+typedef struct {
+  g_store_event events[128];
+  int count, cursor, mismatch, pending;
+  int error, depth;
+  X509 *current;
+} g_store_callbacks;
+
+static int g_store_callback(int ok, X509_STORE_CTX *ctx) {
+  g_store_callbacks *cb = X509_STORE_CTX_get_app_data(ctx);
+  if (!cb || cb->mismatch || cb->pending) return 0;
+  if (cb->cursor == cb->count) {
+    cb->pending = ok ? 1 : -1;
+    cb->error = X509_STORE_CTX_get_error(ctx);
+    cb->depth = X509_STORE_CTX_get_error_depth(ctx);
+    cb->current = X509_STORE_CTX_get_current_cert(ctx);
+    return 0;
+  }
+  g_store_event *event = &cb->events[cb->cursor++];
+  if (event->preverify != !!ok || event->error != X509_STORE_CTX_get_error(ctx) ||
+      event->depth != X509_STORE_CTX_get_error_depth(ctx)) {
+    cb->mismatch = 1;
+    return 0;
+  }
+  X509_STORE_CTX_set_error(ctx, event->decision);
+  return event->decision == X509_V_OK;
+}
+
+static void g_store_prepare(X509_STORE_CTX *ctx, g_store_callbacks *cb, VALUE answers) {
+  Check_Type(answers, T_ARRAY);
+  if (RARRAY_LEN(answers) > 128) gr_ssl_fail(0);
+  cb->count = RARRAY_LEN(answers);
+  for (int i = 0; i < cb->count; i++) {
+    VALUE row = rb_ary_entry(answers, i);
+    Check_Type(row, T_ARRAY);
+    cb->events[i] = (g_store_event){
+        NUM2INT(rb_ary_entry(row, 0)), NUM2INT(rb_ary_entry(row, 1)),
+        NUM2INT(rb_ary_entry(row, 2)), NUM2INT(rb_ary_entry(row, 3))};
+  }
+  if (!X509_STORE_CTX_set_app_data(ctx, cb)) gr_ssl_fail(0);
+  X509_STORE_CTX_set_verify_cb(ctx, g_store_callback);
+}
+
 // No host lookup methods or paths. Only the explicitly supplied anchors
 // are trusted. Untrusted intermediates are kept alive until context cleanup.
-static VALUE g_store_verify(VALUE self, VALUE anchors, VALUE leaf, VALUE intermediates, VALUE settings) {
+static void g_store_add_crl(X509_STORE *store, VALUE der) {
+  if (!store || !X509_STORE_add_crl(store, g_crl_read(der))) gr_ssl_fail(0);
+  X509_CRL_free(g_crypto_state()->crl);
+  g_crypto_state()->crl = NULL;
+}
+
+static VALUE g_store_verify(VALUE self, VALUE trusted_data, VALUE leaf, VALUE intermediates, VALUE settings) {
   gr_ssl_reset();
   ERR_clear_error();
+  Check_Type(trusted_data, T_ARRAY);
+  VALUE anchors = rb_ary_entry(trusted_data, 0), crls = rb_ary_entry(trusted_data, 1);
+  Check_Type(crls, T_ARRAY);
+  if (RARRAY_LEN(crls) > 256) gr_ssl_fail(0);
   Check_Type(anchors, T_ARRAY);
   Check_Type(intermediates, T_ARRAY);
   Check_Type(leaf, T_STRING);
@@ -45,22 +103,33 @@ static VALUE g_store_verify(VALUE self, VALUE anchors, VALUE leaf, VALUE interme
     }
   }
   X509 *target = g_cert_build(leaf, 0);
+  for (long i = 0; i < RARRAY_LEN(crls); i++)
+    g_store_add_crl(s->store, rb_ary_entry(crls, i));
   if (X509_STORE_CTX_init(s->verify, s->store, target, s->untrusted) != 1) gr_ssl_fail(0);
   g_store_settings(X509_STORE_CTX_get0_param(s->verify), settings);
+  VALUE answers = rb_ary_entry(trusted_data, 2);
+  g_store_callbacks cb = {0};
+  if (!NIL_P(answers)) g_store_prepare(s->verify, &cb, answers);
   int ok = X509_verify_cert(s->verify);
-  if (ok < 0) gr_ssl_fail(0);
+  if (ok < 0 || cb.mismatch || cb.cursor != cb.count) gr_ssl_fail(0);
+  // Returning zero from a successful precheck can change V_OK to
+  // V_ERR_UNSPECIFIED. Expose the values observed at callback entry.
+  if (cb.pending) {
+    X509_STORE_CTX_set_error(s->verify, cb.error);
+    X509_STORE_CTX_set_error_depth(s->verify, cb.depth);
+  }
   word result[3];
   gr_store_result(s->verify, result);
   STACK_OF(X509) *chain = X509_STORE_CTX_get0_chain(s->verify);
   VALUE ders = rb_ary_new();
   for (int i = 0; i < sk_X509_num(chain); ++i)
     rb_ary_push(ders, (VALUE)gr_cert_op(sk_X509_value(chain, i), 0, NULL, 0));
-  X509 *current = X509_STORE_CTX_get_current_cert(s->verify);
+  X509 *current = cb.pending ? cb.current : X509_STORE_CTX_get_current_cert(s->verify);
   VALUE current_der = current ? (VALUE)gr_cert_op(current, 0, NULL, 0) : Qnil;
   gr_ssl_reset();
   ERR_clear_error();
-  return rb_ary_new_from_args(6, ok == 1 ? Qtrue : Qfalse,
-      (VALUE)result[0], (VALUE)result[1], (VALUE)result[2], ders, current_der);
+  return rb_ary_new_from_args(7, ok == 1 ? Qtrue : Qfalse,
+      (VALUE)result[0], (VALUE)result[1], (VALUE)result[2], ders, current_der, LONG2NUM(cb.pending));
 }
 
 #define G_STORE_CONST(prefix, name) rb_ary_push(values, rb_ary_new_from_args(2, \
@@ -68,6 +137,8 @@ static VALUE g_store_verify(VALUE self, VALUE anchors, VALUE leaf, VALUE interme
 static VALUE g_store_constants(VALUE self) {
   VALUE values = rb_ary_new();
   G_STORE_CONST(X509_, V_OK);
+  G_STORE_CONST(X509_, V_ERR_CERT_REJECTED);
+  G_STORE_CONST(X509_, V_ERR_CERT_SIGNATURE_FAILURE);
   G_STORE_CONST(X509_, V_ERR_CERT_HAS_EXPIRED);
   G_STORE_CONST(X509_, V_ERR_CERT_NOT_YET_VALID);
   G_STORE_CONST(X509_, V_ERR_SELF_SIGNED_CERT_IN_CHAIN);
