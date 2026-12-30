@@ -1,5 +1,7 @@
 # Rails executable compatibility
 
+See [Rails compatibility gaps](../../docs/rails-coverage.md) for missing features and proposed tests.
+
 Run `make compat-rails` from the go-ruby root with Go, Python 3.12+ and
 Make. The first build fetches [51 pinned gems](gems.txt). The runner copies
 [the application](app/) to a temporary project, builds with

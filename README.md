@@ -58,6 +58,7 @@ runs the [RubyGems and Bundler unit suites](compat/README.md#rubygems-and-bundle
 with `make compat-tools`. These selected upstream files exercise the embedded
 tools, including Gemfile evaluation, dependency resolution and lockfiles.
 
+Review [Rails coverage and open gaps](docs/rails-coverage.md).
 Run [the Rails integration test](compat/rails) with `make compat-rails`.
 It builds an eager-loaded Rails application, removes its sources and drives
 the executable through a form, database transaction, delayed job, outgoing
