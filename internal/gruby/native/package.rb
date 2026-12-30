@@ -323,8 +323,10 @@ def nokogiri_readers(root, lib, archive)
     abort "native Nokogiri readers require the 1.20.0 source gem"
   end
   warn "Nokogiri native subset: XML/HTML4 memory readers, document XPath, XML reader, HTML4 entities and XSLT (system libxml2, libxslt and libexslt)"
-  FileUtils.cp("#{SDK}/include/gruby/nokogiri.rb", "#{lib}/nokogiri.rb")
-  File.write("#{lib}/nokogiri/extension.rb", "require \"gruby_nokogiri\"\n")
+  # Keep the gem's entry point and let it load the SDK in place of MRI's
+  # extension loader. Its own Ruby API supplies parse, make, Slop and HTML.
+  FileUtils.cp("#{SDK}/include/gruby/nokogiri.rb", "#{lib}/gruby_nokogiri_sdk.rb")
+  File.write("#{lib}/nokogiri/extension.rb", "require_relative '../gruby_nokogiri_sdk'\n")
   ["ext/nokogiri/extconf.rb"]
 end
 

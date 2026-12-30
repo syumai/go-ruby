@@ -18,7 +18,7 @@ static VALUE g_syntax;
 // libxml can invoke this callback while it owns buffers. Never longjmp
 // out of its error handler. Collect the first diagnostic in bounded storage.
 static _Thread_local char g_diagnostic[512];
-static _Thread_local int g_entity_loop;
+static _Thread_local int g_entity_loop, g_error_line, g_error_column, g_error_level;
 #if LIBXML_VERSION >= 21200
 static void g_xml_error(void *context, const xmlError *error) {
 #else
@@ -34,8 +34,12 @@ static void g_xml_error(void *context, xmlError *error) {
              error->level == XML_ERR_WARNING ? "WARNING" : "ERROR", error->message);
     g_diagnostic[strcspn(g_diagnostic, "\n")] = 0;
   }
-  if (!g_diagnostic[0] && error && error->message)
+  if (!g_diagnostic[0] && error && error->message) {
+    g_error_line = error->line;
+    g_error_column = error->int2;
+    g_error_level = error->level;
     snprintf(g_diagnostic, sizeof(g_diagnostic), "%s", error->message);
+  }
 }
 static _Thread_local xmlStructuredErrorFunc g_previous;
 static _Thread_local void *g_context;
@@ -43,6 +47,7 @@ static _Thread_local VALUE g_errors;
 static void g_handler(VALUE errors) {
   if (errors) {
     g_diagnostic[0] = g_entity_loop = 0;
+    g_error_line = g_error_column = g_error_level = 0;
     g_errors = errors;
     g_previous = xmlStructuredError;
     g_context = xmlStructuredErrorContext;
@@ -60,7 +65,7 @@ static void g_handler(VALUE errors) {
 // already parsed by libxml. Never request DTD loading
 // or XML_PARSE_NOENT, which could open files outside the guest. Bound the
 // sum of replacements and reject nested references, including in attributes.
-static _Thread_local int g_keep_references, g_can_recover;
+static _Thread_local int g_keep_references, g_can_recover, g_default_attrs;
 static _Thread_local size_t g_replacement_limit;
 
 // Bound both the absolute output and amplification from short inputs.
@@ -146,6 +151,28 @@ static void g_discard_entity_refs(xmlNodePtr first) {
   }
 }
 
+// Apply plain defaults from declarations libxml has already parsed.
+// XML_PARSE_DTDATTR would also enable loading external subsets. Keep
+// those loaders disabled and charge every copy to the expansion budget.
+static int g_apply_defaults(xmlNodePtr node, xmlDtdPtr dtd, size_t *budget) {
+  for (; node; node = node->next) {
+    if (node->type != XML_ELEMENT_NODE) continue;
+    xmlElementPtr decl = node->ns && node->ns->prefix ? NULL : xmlGetDtdElementDesc(dtd, node->name);
+    for (xmlAttributePtr a = decl ? decl->attributes : NULL; a; a = a->nexth) {
+      if (!a->defaultValue || a->prefix || xmlStrEqual(a->name, BAD_CAST "xmlns")) continue;
+      xmlAttrPtr prop = node->properties;
+      while (prop && (prop->ns || !xmlStrEqual(prop->name, a->name))) prop = prop->next;
+      if (prop) continue;
+      size_t cost = (size_t)xmlStrlen(a->name) + xmlStrlen(a->defaultValue) + 4;
+      if (cost > *budget || xmlStrchr(a->defaultValue, '&')) return 0;
+      *budget -= cost;
+      if (!xmlNewProp(node, a->name, a->defaultValue)) return 0;
+    }
+    if (!g_apply_defaults(node->children, dtd, budget)) return 0;
+  }
+  return 1;
+}
+
 static VALUE g_snapshot(xmlDocPtr doc, int *discarded) {
   xmlNodePtr root = xmlDocGetRootElement(doc);
   if (!root && (doc->intSubset || doc->type == XML_DOCUMENT_NODE)) {
@@ -227,6 +254,15 @@ static VALUE g_node_encode(VALUE mod, VALUE text) {
   Check_Type(text, T_STRING);
   return (VALUE)gr_node_encode((word)rb_str_new(RSTRING_PTR(text), RSTRING_LEN(text)));
 }
+word gr_xml_concat(word first, word second) {
+  VALUE a = (VALUE)first, b = (VALUE)second;
+  long n = RSTRING_LEN(a), m = RSTRING_LEN(b);
+  if (n > LONG_MAX - m) g_fail();
+  VALUE joined = rb_str_new(NULL, n + m);
+  memcpy(RSTRING_PTR(joined), RSTRING_PTR(a), n);
+  memcpy(RSTRING_PTR(joined) + n, RSTRING_PTR(b), m);
+  return (word)joined;
+}
 word gr_xml_num(unsigned n) { return (word)UINT2NUM(n); }
 word gr_xml_double(double d) { return (word)rb_float_new(d); }
 word gr_xml_bool(int b) { return (word)(b ? Qtrue : Qfalse); }
@@ -256,12 +292,25 @@ word gr_xml_snapshot(xmlDocPtr doc, word errors) {
     memcpy(version, doc->version, xmlStrlen(doc->version));
   if (doc->encoding && xmlStrlen(doc->encoding) < (int)sizeof(encoding))
     memcpy(encoding, doc->encoding, xmlStrlen(doc->encoding));
+  if (g_default_attrs && doc->intSubset && doc->type == XML_DOCUMENT_NODE) {
+    size_t budget = g_replacement_limit;
+    if (!g_apply_defaults(xmlDocGetRootElement(doc), doc->intSubset, &budget)) {
+      if (!g_can_recover) {
+        xmlFreeDoc(doc);
+        rb_raise(g_syntax, "unsupported or excessive default attributes");
+      }
+      discarded = 1;
+    }
+  }
   VALUE out = g_snapshot(doc, &discarded);
   if (discarded && !RARRAY_LEN((VALUE)errors))
     rb_ary_push((VALUE)errors, rb_utf8_str_new_cstr("Unsupported or excessive XML entity expansion"));
   rb_ary_push(out, (VALUE)errors);
   rb_ary_push(out, *version ? rb_utf8_str_new_cstr(version) : Qnil);
   rb_ary_push(out, *encoding ? rb_utf8_str_new_cstr(encoding) : Qnil);
+  if (g_error_level && RARRAY_LEN((VALUE)errors))
+    rb_ary_push(out, rb_ary_new_from_args(3, INT2NUM(g_error_line),
+                                        INT2NUM(g_error_column), INT2NUM(g_error_level)));
   return (word)out;
 }
 word gr_xml_description(word *args) {
@@ -347,15 +396,46 @@ static VALUE g_strip_namespaces(VALUE owner, VALUE input) {
   return g_snapshot(doc, &discarded);
 }
 
-static VALUE g_format_xml(VALUE owner, VALUE input, VALUE indentation, VALUE options) {
-  (void)owner;
+static VALUE g_output_string(g_xpath_state *s, VALUE buffer) {
+  size_t length = xmlBufferLength(s->buffer);
+  VALUE data;
+  if (length > 1048576)
+    rb_raise(g_syntax, "formatted document exceeds 1 MiB");
+  if (length + gruby_sdk_state.offset + 2048 >= sizeof(gruby_sdk_state.strings)) {
+    if (!NIL_P(buffer) && length <= buffer->len)
+      memcpy(buffer->ptr, xmlBufferContent(s->buffer), length);
+    data = LONG2NUM((long)length);
+  } else {
+    data = rb_utf8_str_new((const char *)xmlBufferContent(s->buffer), length);
+  }
+  g_xpath_clear(s);
+  return data;
+}
+
+static VALUE g_format_tree(VALUE input, VALUE indentation, VALUE options, int html, int whole, VALUE buffer) {
   Check_Type(input, T_STRING);
   const char *indent = StringValueCStr(indentation);
   int flags = NUM2INT(options) & (XML_SAVE_FORMAT | XML_SAVE_NO_DECL | XML_SAVE_NO_EMPTY);
   g_xpath_state *s = g_xpath_data();
   g_xpath_clear(s);
-  s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 0);
-  if (!s->doc || s->doc->intSubset || s->doc->extSubset || strlen(indent) > 128) {
+  xmlNodePtr node = NULL;
+  if (html) {
+    flags |= (NUM2INT(options) & XML_SAVE_XHTML) ? XML_SAVE_XHTML : XML_SAVE_AS_XML;
+    // Do not insert implicit html/body elements around a single element.
+    int parse = HTML_PARSE_NONET | HTML_PARSE_NODEFDTD | HTML_PARSE_NOERROR | HTML_PARSE_NOWARNING;
+    if (!whole) parse |= HTML_PARSE_NOIMPLIED;
+    const char *bytes = RSTRING_PTR(input);
+    int length = (int)RSTRING_LEN(input);
+    xmlStructuredErrorFunc previous_error = xmlStructuredError;
+    void *previous_context = xmlStructuredErrorContext;
+    xmlSetStructuredErrorFunc(NULL, g_xml_error);
+    s->doc = htmlReadMemory(bytes, length, NULL, "UTF-8", parse);
+    xmlSetStructuredErrorFunc(previous_context, previous_error);
+    if (s->doc) node = xmlDocGetRootElement(s->doc);
+  } else {
+    s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 0);
+  }
+  if (!s->doc || (!whole && !node) || s->doc->intSubset || s->doc->extSubset || strlen(indent) > 128) {
     g_xpath_clear(s);
     return Qnil;
   }
@@ -372,19 +452,31 @@ static VALUE g_format_xml(VALUE owner, VALUE input, VALUE indentation, VALUE opt
   xmlTreeIndentString = indent;
   xmlIndentTreeOutput = *indent != 0;
   xmlSaveCtxtPtr save = xmlSaveToBuffer(s->buffer, NULL, flags);
-  long written = save ? xmlSaveDoc(save, s->doc) : -1;
+  long written = !save ? -1 : whole ? xmlSaveDoc(save, s->doc) : xmlSaveTree(save, node);
   int status = save ? xmlSaveClose(save) : -1;
   s->doc->encoding = encoding;
   xmlTreeIndentString = previous;
   xmlIndentTreeOutput = enabled;
   if (written < 0 || status < 0)
     rb_raise(g_syntax, "failed to format XML");
-  VALUE data = rb_utf8_str_new((const char *)xmlBufferContent(s->buffer), xmlBufferLength(s->buffer));
-  g_xpath_clear(s);
-  return data;
+  return g_output_string(s, buffer);
 }
 
-static VALUE g_xml_save(VALUE owner, VALUE input, VALUE encoding) {
+static VALUE g_format_xml(VALUE owner, VALUE input, VALUE indentation, VALUE options) {
+  return g_format_tree(input, indentation, options, 0, 1, Qnil);
+}
+static VALUE g_format_html(VALUE owner, VALUE input, VALUE indentation, VALUE options, VALUE target) {
+  VALUE buffer = rb_ary_entry(target, 1);
+  if (!NIL_P(buffer)) {
+    rb_str_modify(buffer);
+    if (!buffer->borrowed || buffer == input || buffer == indentation)
+      rb_raise(rb_eArgError, "expected a separate guest output buffer");
+  }
+  return g_format_tree(input, indentation, options, 1, RTEST(rb_ary_entry(target, 0)), buffer);
+}
+
+static VALUE g_xml_save_options(VALUE owner, VALUE input, VALUE encoding, VALUE options) {
+  int flags = NUM2INT(options) & (XML_SAVE_FORMAT | XML_SAVE_NO_DECL | XML_SAVE_NO_EMPTY);
   (void)owner;
   Check_Type(input, T_STRING);
   const char *name = StringValueCStr(encoding);
@@ -400,7 +492,7 @@ static VALUE g_xml_save(VALUE owner, VALUE input, VALUE encoding) {
                    !g_inline_entities(xmlDocGetRootElement(s->doc), &remaining, 0, 1))) ||
       !(s->buffer = xmlBufferCreate()))
     rb_raise(g_syntax, "invalid XML input");
-  xmlSaveCtxtPtr save = xmlSaveToBuffer(s->buffer, name, 0);
+  xmlSaveCtxtPtr save = xmlSaveToBuffer(s->buffer, name, flags);
   if (!save) {
     g_xpath_clear(s);
     return Qnil;
@@ -412,6 +504,10 @@ static VALUE g_xml_save(VALUE owner, VALUE input, VALUE encoding) {
   VALUE data = rb_str_new((const char *)xmlBufferContent(s->buffer), xmlBufferLength(s->buffer));
   g_xpath_clear(s);
   return data;
+}
+
+static VALUE g_xml_save(VALUE owner, VALUE input, VALUE encoding) {
+  return g_xml_save_options(owner, input, encoding, INT2NUM(0));
 }
 
 static VALUE g_attribute_xml(VALUE self, VALUE name, VALUE value, VALUE html, VALUE empty) {
@@ -437,7 +533,12 @@ static VALUE g_attribute_xml(VALUE self, VALUE name, VALUE value, VALUE html, VA
 
 // Rebuild a changed element using libxml's attribute escaping. Validate SDK
 // values before opening the writer since the Ruby bridge may longjmp.
-static VALUE g_element_xml(VALUE self, VALUE name, VALUE attrs, VALUE children) {
+static VALUE g_element_xml_into(VALUE self, VALUE name, VALUE attrs, VALUE children, VALUE buffer) {
+  if (!NIL_P(buffer)) {
+    rb_str_modify(buffer);
+    if (!buffer->borrowed || buffer == children || buffer == name)
+      rb_raise(rb_eArgError, "expected a separate guest output buffer");
+  }
   const xmlChar *tag = BAD_CAST StringValueCStr(name);
   const xmlChar *content = BAD_CAST StringValueCStr(children);
   if (xmlValidateQName(tag, 0))
@@ -474,9 +575,11 @@ static VALUE g_element_xml(VALUE self, VALUE name, VALUE attrs, VALUE children) 
   xmlFreeTextWriter(writer);
   if (status < 0)
     rb_raise(g_syntax, "cannot serialize XML element");
-  VALUE data = NOKOGIRI_STR_NEW2(xmlBufferContent(s->buffer));
-  g_xpath_clear(s);
-  return data;
+  return g_output_string(s, buffer);
+}
+
+static VALUE g_element_xml(VALUE self, VALUE name, VALUE attrs, VALUE children) {
+  return g_element_xml_into(self, name, attrs, children, Qnil);
 }
 
 static const char *g_input_encoding(VALUE value) {
@@ -511,6 +614,7 @@ static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover, VALUE o
   g_replacement_limit = g_entity_limit(RSTRING_LEN(input));
   g_can_recover = RTEST(recover);
   g_keep_references = RTEST(rb_ary_entry(options, 2));
+  g_default_attrs = RTEST(rb_ary_entry(options, 3));
   g_snapshot_buffer = buffer;
   VALUE result = (VALUE)read_doc[!!RTEST(html)]((word)owner, (word)input, 0, (word)encoding,
                                         (word)flags);
@@ -725,15 +829,22 @@ void Init_gruby_nokogiri(void) {
                              g_watch, 1);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "strip_namespaces",
                              g_strip_namespaces, 1);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "format_html",
+                             g_format_html, 4);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "format_xml",
                              g_format_xml, 3);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "element_html",
                              g_element_html, 1);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "save_xml",
                              g_xml_save, 2);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "save_xml_options",
+                             g_xml_save_options, 3);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "html_element",
                              g_html_element, 1);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "stylesheet", g_stylesheet, 4);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "element_xml_into", g_element_xml_into, 4);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "stage_input", g_stage_input, 1);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "xpath_next", g_xpath_next, 2);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "stage_xpath", g_stage_xpath, 1);
   gruby_define_callback_method(rb_define_module_under(noko, "Native"), "xpath_functions", g_xpath, 3);
   gruby_define_callback_method(rb_define_module_under(noko, "Native"), "stylesheet_functions", g_stylesheet, 4);

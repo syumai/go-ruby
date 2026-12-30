@@ -153,7 +153,10 @@ void gr_xml_reader(int, VALUE (*)(VALUE, VALUE, VALUE, VALUE, VALUE));
 #undef rb_funcall
 #define rb_funcall(v, id, n, ...)                                              \
   ((n) ? gr_xml_first(((VALUE[]){0, ##__VA_ARGS__})[1]) : (v))
-#define rb_str_concat(a, b) (b)
+VALUE gr_xml_concat(VALUE, VALUE);
+#undef rb_str_new2
+#define rb_str_new2(text) gr_xml_text(text)
+#define rb_str_concat(a, b) gr_xml_concat(a, b)
 #define rb_class_new_instance(n, a, c) (*(VALUE *)(a))
 #undef RB_TEST
 #define RB_TEST(v) ((v) != Qnil)

@@ -138,11 +138,16 @@ GRUBYNATIVE=link gruby build -ext readers.grubyext -o linked main.rb
 GRUBYNATIVE=load gruby build -ext readers.grubyext -o shared main.rb
 ```
 
-The adapter calls Nokogiri's XML and HTML4 memory readers and HTML4 entity
+The package loads the gem's original `nokogiri.rb` and connects its
+extension loader to the SDK. The adapter calls Nokogiri's XML and HTML4 memory readers and HTML4 entity
 lookup. It copies markup, text and the first diagnostic into the guest,
 including XML comments and processing instructions outside the root.
-Document readers default to UTF-8 and accept an explicit libxml2 input
-encoding. Output is UTF-8. Native parsing always uses NONET.
+The XML reader lets libxml2 detect the encoding from the input bytes
+unless the caller supplies one. HTML4 defaults to UTF-8. The guest
+snapshot uses UTF-8. Native parsing always uses NONET.
+With `DTDATTR`, the adapter copies simple unprefixed defaults from the
+internal subset within the expansion budget. It preserves explicit values
+and leaves external DTD loading disabled in the native parser.
 The SDK keeps entity references in the DOM by default. With NOENT it
 copies simple internal replacements already parsed by libxml2. Nested
 references are unsupported. The replacement budget is twice the input
@@ -178,7 +183,10 @@ unsupported. DOM validation uses the supplied in-memory DTD.
 
 Explicit XInclude processing reads local XML or text through the guest
 filesystem. No guest path is passed to libxml2 for loading. Each included
-file must be valid UTF-8 and smaller than 64 KiB. Applications enabling
+file must be valid UTF-8 and smaller than 64 KiB. When a local file is
+missing, the adapter can insert the children of a matching fallback
+element. Detached XML subtrees retain inherited namespace bindings for
+XPath queries. Applications enabling
 XInclude should only expose files they are willing to include in the
 result. Network targets, recursive loading and XPointer are unsupported.
 
@@ -189,6 +197,11 @@ and namespace bindings are scoped to one query. XML searches default to
 the root namespace declarations. Passing an explicit hash replaces those
 bindings. XPath document results reuse the guest document and namespace
 results copy the prefix and URI before libxml2 frees the result.
+Large node sets cross the bridge in pages of at most 48 entries.
+A one-use token identifies the next page in the same VM. Starting a new
+query discards any unfinished result. Each page must fit the SDK frame.
+The gem handles mixed CSS and XPath searches on fragments. The adapter
+maps positions inside a private wrapper back to guest nodes.
 
 `XML::XPathContext` retains the context node, namespace bindings and
 variables in the guest. Registering a nil binding removes it. An XPath or
@@ -201,8 +214,8 @@ before the guest exception propagates.
 
 Resumable calls normally pass containers as opaque Ruby objects. The
 adapter uses `GrubyExtension::CallbackArray.snapshot` for arrays that
-must be read by native code. Long callback queries are copied into a
-single-use slot in the current VM (up to 1 MiB). The adapter sends large
+must be read by native code. Long callback queries and large input documents are
+copied into separate single-use slots in the current VM (up to 1 MiB each). The adapter sends large
 argument lists in batches. Each argument still has to fit in one SDK
 frame. Calls accept up to 512 arguments and 512 returned node references.
 
@@ -237,7 +250,9 @@ without a DTD or numeric references. Other output options remain partial.
 
 HTML4 uses the gem's Document and EncodingReader classes for metadata and
 encoding detection. The SDK buffers IO input in the guest before passing
-the bytes to the native memory reader.
+the bytes to the native memory reader. HTML4 snapshots can be serialized
+as XML or XHTML through libxml2. Large output uses a separate mutable
+guest buffer with a 1 MiB limit.
 
 XML canonicalization uses libxml2 C14N 1.0, exclusive 1.0 or 1.1 on
 the in-memory XML snapshot. Exclusive mode accepts up to 256 inclusive

@@ -31,7 +31,10 @@ static xmlXPathObjectPtr g_xml_function_dispatch(g_xml_functions *f, xmlXPathCon
     else if (arg->type == XPATH_NODESET) item = g_xpath_nodes(arg->nodesetval, ctx->doc);
     else rb_raise(rb_eArgError, "unsupported XML function argument");
     rb_ary_push(list, item);
-    if (frame->offset - start >= 16384 || frame->count - slots >= 512 ||
+    // Predicates may send a subtree for every match in a single evaluation.
+    // Flush node arguments so each call can reuse the same scratch space.
+    if (arg->type == XPATH_NODESET || frame->offset - start >= 16384 ||
+        frame->count - slots >= 512 ||
         (batching && i + 1 == count)) {
       batching = 1;
       if (!NIL_P(rb_funcall(f->receiver, "__xml_args", 1, list))) g_fail();
@@ -83,6 +86,7 @@ static xmlXPathObjectPtr g_xml_protected(g_xml_functions *f, xmlXPathContextPtr 
   g_xpath_state *s = g_xpath_data();
   g_xpath_state saved = *s;
   memset(s, 0, sizeof(*s));
+  s->xpath_input = saved.staged_input;
   jmp_buf guard;
   jmp_buf *previous = gruby_sdk_state.guard;
   gruby_sdk_state.guard = &guard;

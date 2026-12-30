@@ -7,7 +7,10 @@
 #include <libxml/xmlreader.h>
 #include <libxslt/xsltInternals.h>
 typedef struct {
-  VALUE xpath_input;
+  const char *xpath_input;
+  char *staged_input;
+  unsigned page;
+  int next_node;
   xsltStylesheetPtr sheet;
   xmlDocPtr transformed;
   xmlTextReaderPtr reader;
@@ -26,6 +29,7 @@ static void g_xpath_clear(void *data) {
   if (s->reader)
     xmlFreeTextReader(s->reader);
   free(s->source);
+  free(s->staged_input);
   if (s->text)
     xmlFree(s->text);
   if (s->buffer)
@@ -59,7 +63,8 @@ typedef struct {
   unsigned next_stream;
   g_xpath_state xpath;
   char *pending_expression;
-  unsigned expression_id;
+  unsigned expression_id, input_id, page_id;
+  char *pending_input;
   gr_sax_queue *sax;
   int watch;
   unsigned errors;
@@ -70,6 +75,7 @@ static void g_xml_cleanup(void *data) {
     g_sax_release(&s->streams[i]);
   free(s->sax);
   free(s->pending_expression);
+  free(s->pending_input);
   g_xpath_clear(&((g_xml_session *)data)->xpath);
 }
 static g_xml_session *g_xml_data(void) {
@@ -82,9 +88,9 @@ static VALUE g_xpath_text(xmlNodePtr node) {
   g_xpath_state *s = g_xpath_data();
   s->text = xmlNodeGetContent(node);
   VALUE value = Qnil;
-  if (s->text && s->xpath_input && node->type == XML_ELEMENT_NODE &&
+  if (s->text && s->xpath_input && s->doc && node->type == XML_ELEMENT_NODE &&
       node == xmlDocGetRootElement(s->doc) && xmlStrlen(s->text) >= 16384) {
-    const char *input = StringValueCStr(s->xpath_input);
+    const char *input = s->xpath_input;
     const char *match = strstr(input, (const char *)s->text);
     if (match)
       value = rb_ary_new_from_args(2, LONG2NUM(match - input), INT2NUM(xmlStrlen(s->text)));
@@ -139,7 +145,19 @@ static VALUE g_attribute_parts(xmlAttrPtr attr) {
 static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
   VALUE list = rb_ary_new();
   g_xpath_state *s = g_xpath_data();
-  for (int i = 0; nodes && i < nodes->nodeNr; i++) {
+  int start = s->next_node;
+  s->page = 0;
+  for (int i = start; nodes && i < nodes->nodeNr; i++) {
+    // Only the final XPath result may outlive the call. Function
+    // arguments belong to libxml's evaluation stack and cannot be paged.
+    if (s->result && i > start && (i - start >= 48 || gruby_sdk_state.offset > 24000 ||
+                                   gruby_sdk_state.count > 2600 || gruby_sdk_state.used > 2600)) {
+      g_xml_session *vm = g_xml_data();
+      if (++vm->page_id == 0) ++vm->page_id;
+      s->page = vm->page_id;
+      s->next_node = i;
+      return rb_ary_new_from_args(2, UINT2NUM(s->page), list);
+    }
     xmlNodePtr node = nodes->nodeTab[i];
     // Namespace entries are xmlNs, not xmlNode. Copy their values before
     // releasing the XPath result. Document entries reuse the guest wrapper.
@@ -176,14 +194,14 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
              ? g_html_dump(s->buffer, doc, node)
              : xmlNodeDump(s->buffer, doc, node, 0, 0)) < 0)
       rb_raise(g_syntax, "cannot serialize XPath node");
-    // A large root can contain the same bytes twice (markup plus text,
+    // Large subtrees can contain the same bytes twice (markup plus text,
     // attributes or namespace declarations). Reuse the guest input when
     // its bytes exactly match, keeping the response within the ABI limit.
     VALUE markup = Qnil;
     const xmlChar *bytes = xmlBufferContent(s->buffer);
     int length = xmlBufferLength(s->buffer);
-    if (length >= 16384 && node == xmlDocGetRootElement(doc) && s->xpath_input) {
-      const char *input = StringValueCStr(s->xpath_input);
+    if (length >= 2048 && s->xpath_input) {
+      const char *input = s->xpath_input;
       const char *match = strstr(input, (const char *)bytes);
       if (match)
         markup = rb_ary_new_from_args(2, LONG2NUM(match - input), INT2NUM(length));
@@ -231,6 +249,16 @@ static void g_xpath_bind(xmlXPathContextPtr ctx, VALUE bindings, int variables) 
     }
   }
 }
+// Older libxml versions report unresolved functions through the generic
+// thread-local handler instead of the structured XPath error callback.
+static void g_xpath_diagnostic(void *ctx, const char *format, ...) {
+  size_t n = strlen(g_diagnostic);
+  va_list args;
+  va_start(args, format);
+  vsnprintf(g_diagnostic + n, sizeof(g_diagnostic) - n, format, args);
+  va_end(args);
+}
+
 // Keep parser diagnostics local to this reparse. No SDK calls are allowed
 // between installing and restoring the thread's structured error handler.
 static xmlDocPtr g_parse_memory(const char *bytes, int n, int html, int recover) {
@@ -254,24 +282,30 @@ static xmlDocPtr g_reparse(const char *bytes, int n, int html) {
 // The callback protocol copies strings because guest memory may move
 // during a callback. Stage long expressions with an ordinary borrowed
 // argument, then consume the owned copy once in this VM.
-static VALUE g_stage_xpath(VALUE owner, VALUE value) {
+static VALUE g_stage_string(VALUE value, char **slot, unsigned *id) {
   Check_Type(value, T_STRING);
   size_t len = RSTRING_LEN(value);
-  if (len > 1048576) rb_raise(rb_eArgError, "XPath expression exceeds 1 MiB");
+  if (len > 1048576) rb_raise(rb_eArgError, "XPath argument exceeds 1 MiB");
   const char *expr = StringValueCStr(value);
-  g_xml_session *vm = g_xml_data();
   char *copy = malloc(len + 1);
   if (!copy) g_fail();
   memcpy(copy, expr, len);
   copy[len] = 0;
-  free(vm->pending_expression);
-  vm->pending_expression = copy;
-  return UINT2NUM(++vm->expression_id);
+  free(*slot);
+  *slot = copy;
+  return UINT2NUM(++*id);
+}
+static VALUE g_stage_xpath(VALUE owner, VALUE value) {
+  g_xml_session *vm = g_xml_data();
+  return g_stage_string(value, &vm->pending_expression, &vm->expression_id);
+}
+static VALUE g_stage_input(VALUE owner, VALUE value) {
+  g_xml_session *vm = g_xml_data();
+  return g_stage_string(value, &vm->pending_input, &vm->input_id);
 }
 
 extern word gr_node_compare(xmlNodePtr, xmlNodePtr);
 static VALUE g_xpath_query(VALUE html, VALUE input, VALUE path, int compare) {
-  Check_Type(input, T_STRING);
   g_xml_functions functions = {0};
   VALUE context = Qnil, namespaces = Qnil, variables = Qnil;
   if (RB_TYPE_P(path, T_ARRAY)) {
@@ -294,8 +328,23 @@ static VALUE g_xpath_query(VALUE html, VALUE input, VALUE path, int compare) {
   } else {
     expression = BAD_CAST StringValueCStr(path);
   }
-  s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), RTEST(html));
-  size_t remaining = g_entity_limit(RSTRING_LEN(input));
+  const char *bytes;
+  size_t size;
+  if (functions.receiver && RB_INTEGER_TYPE_P(input)) {
+    g_xml_session *vm = g_xml_data();
+    if (!vm->pending_input || NUM2ULONG(input) != vm->input_id)
+      rb_raise(rb_eArgError, "expired XPath input");
+    bytes = s->staged_input = vm->pending_input;
+    vm->pending_input = NULL;
+    size = strlen(bytes);
+    s->xpath_input = bytes;
+  } else {
+    Check_Type(input, T_STRING);
+    bytes = StringValueCStr(input);
+    size = RSTRING_LEN(input);
+  }
+  s->doc = g_reparse(bytes, (int)size, RTEST(html));
+  size_t remaining = g_entity_limit(size);
   if (!s->doc || (!RTEST(html) && s->doc->intSubset &&
                   (s->doc->extSubset ||
                    !g_inline_entities(xmlDocGetRootElement(s->doc), &remaining, 0, 1))))
@@ -332,9 +381,17 @@ static VALUE g_xpath_query(VALUE html, VALUE input, VALUE path, int compare) {
     for (xmlNodePtr child = s->ctx->node->children; child; child = child->next)
       if (!s->result || xmlXPathNodeSetAddUnique(s->result->nodesetval, child) < 0)
         rb_raise(g_syntax, "cannot collect child nodes");
-  } else {
+  } else if (functions.receiver) {
     s->result = xmlXPathEvalExpression(expression, s->ctx);
+  } else {
+    xmlGenericErrorFunc previous = xmlGenericError;
+    void *data = xmlGenericErrorContext;
+    xmlSetGenericErrorFunc(NULL, g_xpath_diagnostic);
+    s->result = xmlXPathEvalExpression(expression, s->ctx);
+    xmlSetGenericErrorFunc(data, previous);
   }
+  // Function lookup data belongs to this stack frame, even for paged results.
+  if (functions.receiver) xmlXPathRegisterFuncLookup(s->ctx, functions.lookup, functions.data);
   if (functions.failed) {
     g_xpath_clear(s);
     g_fail();
@@ -351,12 +408,28 @@ static VALUE g_xpath_query(VALUE html, VALUE input, VALUE path, int compare) {
     g_xpath_clear(s);
     return order;
   }
-  s->xpath_input = input;
+  s->xpath_input = functions.receiver ? s->staged_input : bytes;
   VALUE result = (VALUE)gr_xml_convert(s->result, s->ctx);
   // Upstream takes ownership of stringval only on successful conversion.
   if (s->result->type == XPATH_STRING)
     s->result->stringval = NULL;
-  g_xpath_clear(s);
+  s->xpath_input = NULL;
+  if (!s->page) g_xpath_clear(s);
+  return result;
+}
+
+// Keep the parsed tree and ordered result in this VM only. Reacquire the
+// source for each call so that no pointer into guest memory is retained.
+static VALUE g_xpath_next(VALUE owner, VALUE id, VALUE input) {
+  g_xpath_state *s = g_xpath_data();
+  if (!s->page || NUM2ULONG(id) != s->page || !s->result ||
+      s->result->type != XPATH_NODESET)
+    rb_raise(rb_eArgError, "expired XPath result");
+  s->page = 0;
+  s->xpath_input = StringValueCStr(input);
+  VALUE result = (VALUE)gr_xml_convert(s->result, s->ctx);
+  s->xpath_input = NULL;
+  if (!s->page) g_xpath_clear(s);
   return result;
 }
 

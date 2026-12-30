@@ -371,6 +371,50 @@ raise unless canonical.canonicalize == '<r xmlns:p="urn:p"><p:a a="1" z="2"></p:
 raise unless canonical.canonicalize(nil, nil, true).include?("<!--x-->")
 raise unless canonical.at_xpath("//p:a").canonicalize == '<p:a xmlns:p="urn:p" a="1" z="2"></p:a>'
 raise unless canonical.canonicalize { false }.empty?
+raise unless Nokogiri.method(:HTML) == Nokogiri.method(:HTML4)
+raise unless Nokogiri.method(:make).source_location.first.end_with?("/nokogiri.rb")
+frag = Nokogiri::XML.fragment('<a/><p class="article">one</p><p>two</p>')
+raise unless frag.at_css("p").equal?(frag.children[1])
+copy = frag.dup
+copy.at_css("p").unlink
+raise unless frag.search(".//a", "p.article").length == 2 && copy.css("p").map(&:content) == ["two"]
+
+defaults = Nokogiri.XML('<!DOCTYPE r [<!ATTLIST i a CDATA "x">]><r><i a="owned"/><i/></r>', &:dtdattr)
+raise unless defaults.xpath("//i").map { |node| node["a"] } == ["owned", "x"]
+
+scoped = Nokogiri.XML('<r xmlns:q="urn:q"><branch><q:leaf/></branch></r>')
+branch = scoped.at_xpath("//branch").unlink
+raise unless branch.at_xpath("./q:leaf", "q" => "urn:q").namespace.href == "urn:q"
+fallback = Nokogiri.XML(<<~XML)
+  <r xmlns:xi="http://www.w3.org/2001/XInclude" xmlns:q="urn:q">
+    <xi:include href="absent.xml"><xi:fallback><q:leaf/></xi:fallback></xi:include>
+  </r>
+XML
+fallback.do_xinclude
+raise unless fallback.at_xpath("//q:leaf", "q" => "urn:q").namespace.href == "urn:q"
+
+wide = '<?xml version="1.0" encoding="UTF-16"?><r>猫</r>'.encode("UTF-16")
+encoded = Nokogiri.XML(wide).to_xml
+raise unless encoded.encoding == Encoding::UTF_16 && Nokogiri.XML(encoded).root.text == "猫"
+problem = Nokogiri.XML("invalid").errors.first
+raise unless problem.fatal? && problem.line == 1 && problem.column > 0
+
+ids = (0...161).map(&:to_s)
+paged = "<r>" + ids.map { |id| "<n>#{id}</n>" }.join + "</r>"
+raise unless Nokogiri.XML(paged).xpath("//n").map(&:content) == ids
+token, rows = Nokogiri::Native.xpath(false, paged, ["//n", nil, [], []])
+raise unless Integer === token && rows.size < ids.size
+Nokogiri.XML("<root/>").xpath("/*")
+begin
+  Nokogiri::Native.xpath_next(token, paged)
+  raise "reused an expired XPath result"
+rescue ArgumentError
+end
+
+page = Nokogiri.HTML4("<html><body>" + ("<p>" + "abc" * 1000 + "</p>") * 25 + "<br></body></html>")
+raise unless page.to_xhtml.include?("<br />") && page.to_xhtml.bytesize > 65536
+raise unless page.xpath("nokogiri:count_items()", handlers.new) == 2
+
 large = Nokogiri::HTML4("<p>" + "x" * 70000 + "</p>")
 raise unless large.text.size == 70000
 
