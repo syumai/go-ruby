@@ -129,6 +129,8 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	}
 	var text string
 	switch q.Op {
+	case "ruby":
+		return f.childProcess(name, flags, q)
 	case "extension":
 		if len(q.Payload) > base64.StdEncoding.EncodedLen(ext.Limit) {
 			return f.respond(name, flags, response{"error": "extension input too large"})

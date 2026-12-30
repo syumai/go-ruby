@@ -31,6 +31,7 @@ type Session struct {
 	vm       internal.Reactor
 	out, err bytes.Buffer
 	closed   bool
+	child    internal.ChildRunner
 }
 
 func NewSession(ctx context.Context, cfg Config) (*Session, error) {
@@ -120,6 +121,10 @@ func newSession(ctx context.Context, cfg Config, img *internal.Image) (*Session,
 			fmt.Fprintf(&setup, "srand(0x%x);", seed)
 		}
 		setup.WriteString("require '/usr/local/lib/ruby/4.1.0/session.rb';")
+		if cfg.GuestProcesses {
+			s.child = guestRunner(cfg)
+			setup.WriteString("require '/usr/local/lib/ruby/4.1.0/gruby_process.rb';")
+		}
 		for i := len(cfg.LoadPaths) - 1; i >= 0; i-- {
 			fmt.Fprintf(&setup, "$LOAD_PATH.unshift(['%x'].pack('H*').force_encoding('UTF-8'));", cfg.LoadPaths[i])
 		}
@@ -165,6 +170,9 @@ func (s *Session) eval(ctx context.Context, code, filename string, script bool) 
 	}
 	s.out.Reset()
 	s.err.Reset()
+	if s.child != nil {
+		ctx = internal.WithChild(ctx, s.child)
+	}
 	raw, err := s.vm.Eval(ctx, code, filename, script)
 	r := Result{Stdout: s.out.String(), Stderr: s.err.String()}
 	if err == nil {
@@ -203,6 +211,9 @@ func (s *Session) Close(ctx context.Context) (Result, error) {
 	defer s.vm.Release()
 	s.out.Reset()
 	s.err.Reset()
+	if s.child != nil {
+		ctx = internal.WithChild(ctx, s.child)
+	}
 	raw, err := s.vm.Close(ctx)
 	r := Result{Stdout: s.out.String(), Stderr: s.err.String()}
 	if err == nil {

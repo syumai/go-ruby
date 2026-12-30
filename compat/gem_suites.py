@@ -96,6 +96,7 @@ def run(name, vendor, timeout):
                                    env=dict(os.environ, GRUBYNATIVE=mode), stdout=log,
                                    stderr=subprocess.STDOUT, check=True, timeout=timeout)
                     result = subprocess.run([binary, name, version, mode, pattern],
+                                            env=dict(os.environ, GRUBY_GUEST_PROCESSES='1'),
                                             stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
                     row["exit"] = result.returncode
                 except (OSError, subprocess.SubprocessError) as exc:

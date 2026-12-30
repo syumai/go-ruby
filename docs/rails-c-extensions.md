@@ -236,3 +236,18 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 | 2026-12-30 | 部分対応 13 件 | 4d524b8 link / load | 各 Gem の追加試験と 19 件の同時組み込み、Active Support、Active Record に合格 | 対応範囲は上表を参照。自動選択は引き続き対象外 |
 
 関連資料は [Rails 全体の互換性](rails-coverage.md) と [ランタイムの制約](runtime.md) を参照。
+
+### 上流テスト全体の実行記録
+
+2026-12-30 に macOS arm64 で `python3 compat/gem_suites.py date io-console` を実行。
+両モードとも上流のテストファイルを変更せず、独自の除外なしで実行した。
+各欄の件数はモードごとの値。スキップ・保留・失敗・エラーはいずれも 0 件。
+
+| Gem | link | load | アサーション |
+| --- | ---: | ---: | ---: |
+| date 3.7.1 | 168 | 168 | 162,807 |
+| io-console 0.9.6 | 9 | 9 | 32 |
+
+ネイティブ拡張の読み込みを検査し、子 Ruby は別の Wasm VM で実行した。
+上流の条件分岐で WASI 上に定義されないテストや実端末操作、並列動作は未検証。
+各 API のネイティブ化の範囲は上の表、実行時の制約は [互換テストの説明](../compat/README.md) を参照。

@@ -127,3 +127,16 @@ a pending or skipped test, a failure or an error all keep the suite incomplete.
 Per-mode logs, build logs and per-gem JSON reports are in `bin/gemtests`.
 The reports record suite-level native loading. Individual calls can still use
 the fallbacks documented in the [extension checklist](../docs/rails-c-extensions.md).
+
+The suite runner sets `GRUBY_GUEST_PROCESSES=1` on the packaged script.
+This enables the experimental `ruby.Config.GuestProcesses` option. Ruby
+children run synchronously in fresh Wasm sessions with private copies of the
+packaged filesystem and at most two levels of nesting. They inherit no host
+descriptors, mounted data, mail callback or database pools. Each VM has its
+own memory limit. Native code linked or loaded by the app remains trusted.
+
+This mode supports a subset of Ruby argv, buffered pipe redirection, tasks
+that run on join and one-shot Ractors using retained source and marshalled
+arguments. It does not implement parallel scheduling, shared writable files,
+general subprocesses, Ractor messaging or arbitrary block captures. Passing
+these tests does not establish parallelism or host terminal support.

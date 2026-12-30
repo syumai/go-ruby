@@ -6,6 +6,7 @@ class Date
     julian_leap?: [4, 1]
   }.each do |name, (op, count)|
     original = method(name)
+    singleton_class.send(:remove_method, name)
     define_singleton_method(name) do |*args|
       y, a, b = args
       if args.length == count && args.all?(Integer) && y.between?(-9999, 9999) &&
@@ -21,6 +22,7 @@ end
 class Date
   %i[wday yday cwyear cweek cwday].each_with_index do |name, field|
     original = instance_method(name)
+    remove_method(name)
     define_method(name) do
       day = jd
       reform = start

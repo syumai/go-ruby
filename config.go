@@ -8,6 +8,9 @@ import (
 
 // Config sets the guest inputs and the host capabilities granted to a session.
 type Config struct {
+	// GuestProcesses enables synchronous Ruby children in fresh Wasm sessions
+	// and cooperative Fiber tasks. No host processes are started.
+	GuestProcesses bool
 	// SendMail grants trusted guest code access to a host-supplied mail delivery callback.
 	SendMail func(from string, to []string, message []byte) error
 	// MaxMemoryBytes limits Wasm linear memory. Zero uses the 256 MiB reactor ceiling.

@@ -32,3 +32,10 @@ class IO
     console_mode
   end
 end
+
+require "stringio"
+class StringIO
+  def getch(*, **)
+    getc
+  end
+end

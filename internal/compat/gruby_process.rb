@@ -1,0 +1,238 @@
+# Opt-in single-threaded process support for Wasm scripts.
+RubyVM.keep_script_lines = true
+
+module GuestProcess
+  @pending = {}
+  @serial = 10000
+  Status = Struct.new(:pid, :exitstatus) do
+    def success? = exitstatus.zero?
+    def exited? = true
+    def signaled? = false
+    def stopped? = false
+    def termsig = nil
+    def coredump? = false
+    def to_i = exitstatus << 8
+    def to_s = "pid #{pid} exit #{exitstatus}"
+  end
+
+  def self.serial = (@serial += 1)
+
+  def self.run(code)
+    require "go_services"
+    reply = GoServices.request(op: "ruby", payload: [code].pack("m0"))
+    raise IOError, reply["error"] if reply["error"]
+    %w[stdout stderr extra].each { |key| reply[key] = reply.fetch(key).unpack1("m0") }
+    reply
+  end
+
+  def self.execute(args, input, fd)
+    env = ENV.to_h
+    env.update(args.shift) if Hash === args.first
+    exe = args.shift
+    raise Errno::ENOENT, exe.to_s unless ["ruby", "/usr/local/bin/ruby"].include?(exe)
+    preload = []
+    paths = []
+    source = []
+    setup = +"ENV.update(#{env.inspect})\n"
+    setup << "GuestProcess.fd = #{Integer(fd)}\n" if fd
+    while (arg = args.first) && arg.start_with?("-")
+      args.shift
+      case arg
+      when "-", "--" then break
+      when "-w" then setup << "$VERBOSE = true\n"
+      when "-W0" then setup << "$VERBOSE = nil\n"
+      when "--disable=gems", "--disable-gems" then next
+      when "--help"
+        source << 'puts "Usage: ruby [-w] [-Ipath] [-rlibrary] [-e code] [script] [args]"'
+      when /\A-([Ire])(.*)\z/m
+        target = {"I"=>paths,"r"=>preload,"e"=>source}.fetch($1)
+        target << ($2.empty? ? args.shift : $2)
+      else raise ArgumentError, "unsupported Ruby option #{arg}"
+      end
+    end
+    path = source.empty? ? args.shift : "-e"
+    setup << "$LOAD_PATH.unshift(*#{paths.inspect})\nARGV.replace(#{args.inspect})\n"
+    setup << "$0 = #{(path || "-").dump}\n"
+    preload.each { |lib| setup << "require #{lib.dump}\n" }
+    if source.empty? && path
+      setup << "load $0"
+    else
+      script = source.empty? ? input : source.join("\n")
+      setup << "eval(#{script.dump}.force_encoding('UTF-8'), TOPLEVEL_BINDING, $0)"
+    end
+    run(setup)
+  end
+
+  class << self
+    attr_accessor :fd
+  end
+
+  def self.spawn(args)
+    opts = Hash === args.last ? args.pop : {}
+    input = opts[:in]
+    extra = opts.keys.reject { |key| Symbol === key }
+    raise ArgumentError, "unsupported redirection" if extra.size > 1
+    dest = opts[extra.first]
+    pid = serial
+    @pending[pid] = lambda do
+      result = execute(args, input ? input.string : "", dest&.fileno)
+      [[opts[:out] || $stdout, "stdout"], [opts[:err] || $stderr, "stderr"], [dest, "extra"]].each do |io, key|
+        next unless io
+        StringIO === io ? io.string << result[key] : io.write(result[key])
+      end
+      Status.new(pid, result["status"])
+    end
+    if input
+      writer = input.instance_variable_get(:@guest_writer)
+      pending = @pending
+      writer.define_singleton_method(:close) do
+        unless closed?
+          super()
+          if task = pending.delete(pid)
+            status = task.call
+            pending[pid] = -> { status }
+          end
+        end
+      end
+    end
+    pid
+  end
+
+  def self.wait(pid)
+    task = @pending.delete(pid)
+    raise Errno::ECHILD unless task
+    [pid, task.call]
+  end
+
+  class Task
+    def initialize(*args, &block)
+      @fiber = Fiber.new { block.call(*args) }
+    end
+    def join(timeout = nil)
+      @value = @fiber.resume while alive?
+      raise @error if @error
+      self
+    rescue Exception => e
+      @error = e
+      raise
+    end
+    def value
+      join
+      @value
+    end
+    def alive? = @fiber && @fiber.alive?
+    def kill
+      @fiber = nil
+      self
+    end
+  end
+end
+
+class << IO
+  alias guest_pipe pipe
+  def pipe
+    reader, writer = guest_pipe
+    reader.instance_variable_set(:@guest_writer, writer)
+    [reader, writer].each do |io|
+      fd = GuestProcess.serial
+      io.define_singleton_method(:fileno) { fd }
+    end
+    return reader, writer unless block_given?
+    begin
+      yield reader, writer
+    ensure
+      reader.close
+      writer.close
+    end
+  end
+
+  alias guest_new new
+  def new(fd, *args, **opts)
+    if GuestProcess.fd && fd == GuestProcess.fd
+      require "stringio"
+      io = StringIO.new(+"".b, "w")
+      at_exit { File.binwrite("/.rack-out", io.string) }
+      return io
+    end
+    guest_new(fd, *args, **opts)
+  end
+
+  def popen(command, mode = "r")
+    require "stringio"
+    raise ArgumentError unless Array === command && mode == "r"
+    args = command.dup
+    opts = Hash === args.last ? args.pop : {}
+    result = GuestProcess.execute(args, "", nil)
+    data = result["stdout"]
+    if opts[:err] == [:child, :out]
+      data << result["stderr"]
+    else
+      $stderr.write(result["stderr"])
+    end
+    io = StringIO.new(data, "r")
+    return io unless block_given?
+    begin
+      yield io
+    ensure
+      io.close
+    end
+  end
+end
+
+module Kernel
+  def spawn(*args) = GuestProcess.spawn(args)
+  module_function :spawn
+end
+
+module Process
+  def self.wait2(pid) = GuestProcess.wait(pid)
+end
+
+class Thread
+  def self.new(*args, &block) = GuestProcess::Task.new(*args, &block)
+end
+
+# Isolated, one-shot Ractors. Use the source retained by the VM, never
+# re-read a potentially replaced file. Only explicit arguments cross VMs.
+class Ractor
+  def self.new(*args, &block)
+    iseq = RubyVM::InstructionSequence.of(block)
+    lines = iseq.script_lines or raise IsolationError, "no retained source"
+    first, start, last, finish = iseq.to_a[4][:code_location]
+    parts = lines[(first - 1)..(last - 1)]
+    parts[-1] = parts.last.byteslice(0, finish)
+    parts[0] = parts.first.byteslice(start..)
+    src = parts.join
+    raise IsolationError unless src.start_with?("{", "do")
+    setup = +"$LOAD_PATH.replace(#{$LOAD_PATH.inspect})\n"
+    if defined?(GRUBY_NATIVE_GEMS)
+      GRUBY_NATIVE_GEMS.each_key do |gem|
+        lib = {"io-console"=>"io/console", "nio4r"=>"nio"}.fetch(gem, gem)
+        setup << "require #{lib.dump}\n" if $".any? { |path| path.end_with?("/#{lib}.rb") }
+      end
+    end
+    setup << <<~RUBY
+      args = Marshal.load(#{Marshal.dump(args).dump}.b)
+      value = proc #{src}
+      result = value.call(*args)
+      File.binwrite('/.rack-out', Marshal.dump([args, result]))
+    RUBY
+    reply = GuestProcess.run(setup)
+    $stdout.write(reply["stdout"])
+    raise IsolationError, reply["stderr"] unless reply["status"].zero?
+    $stderr.write(reply["stderr"])
+    copies, value = Marshal.load(reply["extra"])
+    identities = {}.compare_by_identity
+    copies.each_with_index { |item, i| identities[item] = args[i] if shareable?(args[i]) }
+    seen = {}.compare_by_identity
+    restore = lambda do |obj|
+      next identities[obj] if identities.key?(obj)
+      next obj if seen[obj]
+      seen[obj] = true
+      obj.map!(&restore) if Array === obj
+      obj.transform_values!(&restore) if Hash === obj
+      obj
+    end
+    GuestProcess::Task.new { restore.call(value) }
+  end
+end

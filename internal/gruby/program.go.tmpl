@@ -62,7 +62,7 @@ func runApp(ctx context.Context, args []string) int {
 }
 
 func runScript(ctx context.Context, app *zip.Reader, args []string, script string) int {
-	r, err := ruby.Run(ctx, script, ruby.Config{FS: app, Args: args, Stdin: os.Stdin})
+	r, err := ruby.Run(ctx, script, ruby.Config{FS: app, Args: args, Stdin: os.Stdin, GuestProcesses: os.Getenv("GRUBY_GUEST_PROCESSES") == "1"})
 	fmt.Print(r.Stdout)
 	fmt.Fprint(os.Stderr, r.Stderr, r.Exception)
 	if err != nil {

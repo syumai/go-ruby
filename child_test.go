@@ -1,0 +1,42 @@
+package ruby
+
+import (
+	"context"
+	"testing"
+)
+
+func TestGuestProcesses(t *testing.T) {
+	for _, test := range []struct{ script, want string }{
+		{`p IO.popen(["ruby","-e", "puts 42"], &:read)`, "\"42\\n\"\n"},
+		{`i,w = IO.pipe; r,o=IO.pipe
+ pid=spawn("ruby",in:i,out:o)
+ i.close; o.close
+ reader=Thread.new{r.read}
+ w.write("puts 12; exit 3"); w.close
+ p reader.value, Process.wait2(pid).last.exitstatus`, "\"12\\n\"\n3\n"},
+		{`a="foo".freeze; b,c=Ractor.new(a){|s| [s,s.reverse]}.value; p a.equal?(b),c`, "true\n\"oof\"\n"},
+		{`begin; IO.popen(["sh","-c","exit"]);rescue Errno::ENOENT;puts "denied";end`, "denied\n"},
+	} {
+		r, err := Run(context.Background(), test.script, Config{GuestProcesses: true})
+		if err != nil || r.Status != 0 || r.Stdout != test.want || r.Stderr != "" {
+			t.Errorf("%s: %+v %v", test.script, r, err)
+		}
+	}
+}
+
+func TestGuestProcessIsolation(t *testing.T) {
+	r, err := Run(context.Background(), `
+ File.write("/private", "parent")
+ p IO.popen(["ruby", "-e", 'p File.exist?("/private"); File.write("/private", "child")'], &:read)
+ p File.read("/private")
+ nested = 'GuestProcess.run("1")'
+ p GuestProcess.run("$stderr.write(GuestProcess.run(#{nested.dump}).fetch(:stderr.to_s))").fetch("stderr").include?("nesting limit")
+ `, Config{GuestProcesses: true})
+	if err != nil || r.Status != 0 || r.Stdout != "\"false\\n\"\n\"parent\"\ntrue\n" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	r, err = Run(context.Background(), `require "go_services"; GoServices.request(op: "ruby", payload: "MQ==")`, Config{})
+	if err != nil || r.Status == 0 {
+		t.Fatalf("unexpected child access %+v %v", r, err)
+	}
+}
