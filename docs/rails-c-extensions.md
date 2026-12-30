@@ -240,11 +240,20 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 ### 上流テスト全体の実行記録
 
 2026-12-31 に macOS arm64 で全 13 件を link と load の両方で実行した。
-Wasm CRuby 4.1.0、ruby-wasm `322c389`、rubywasm2go `ec1ea05`、go-ruby `800a5b2` を使用した。
+Wasm CRuby 4.1.0、ruby-wasm `6d5633b`、rubywasm2go `2d3adc4` を使用した。
+go-ruby は ffi が `bea3d4e`、ほかの 12 件が `277f5e7`。この間の変更は RBS の検証手順のみ。
 RBS には Prism、io-console、OpenSSL を同梱し、子 VM 用に最小 Gemfile と RUBYLIB を設定した。
 1 GiB の VM に収まるよう、全 238 ファイルを最大 8 ファイルずつ 33 組に分けた。
-両モードで重複と欠落がないこと、各組のネイティブ経路と集計を確認し、各 72,270 アサーションを記録した。
-README のテスト用データと RIPEMD-160 を追加したことで、前回の各 373 エラーから 20 件減った。
+両モードで重複と欠落がないこと、各組のネイティブ経路と集計を確認し、各 72,835 アサーションを記録した。
+`--rbs-jobs 5` で組ごとに独立した VM を起動し、結果は元の順序で集計した。
+ThreadMutex から始まる組は、前回の記録では 48 件中 3 件失敗、4 件エラーだった。
+検証対象が 87 件になった段階で 6 件失敗、3 件エラーを確認した。
+Thread のサブクラスを維持するよう修正後、同じ 87 件で失敗 0 件、エラー 2 件になった。
+RBS 全体では前回よりエラーが 16 件減り、スキップが 7 件増えた。
+この 7 件は SSLSocket の定数参照で止まっていたテストが、未対応メソッドに対する
+上流の省略判定まで進んだもの。いずれも成功には含めていない。
+Ractor の 25 件では、ゲストのハンドルが CRuby の Ractor 型と異なるため
+join、send、select の 3 件が失敗し、monitor と unmonitor の 2 件がエラーとなった。
 
 sqlite3 と Bootsnap はゲストの待機処理を修正した go-ruby `3b7b3e8` で再実行した。
 sqlite3 は全 22 ファイルを seed 60866 と 43383 で両モードとも実行し、各 797 アサーションを確認した。
@@ -279,7 +288,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [x] io-console 0.9.6 | 9 / 0 / 0 / 0 / 0 | 9 / 0 / 0 / 0 / 0 |
 | [ ] openssl 4.1.0 | 686 / 15 / 597 / 31 / 3 | 686 / 15 / 597 / 31 / 3 |
 | [ ] prism 2.3.0 | 22623 / 1 / 0 / 0 / 0 | 22623 / 1 / 0 / 0 / 0 |
-| [ ] rbs 4.4.1 | 4689 / 26 / 353 / 76 / 0 | 4689 / 26 / 353 / 76 / 0 |
+| [ ] rbs 4.4.1 | 4728 / 26 / 337 / 83 / 0 | 4728 / 26 / 337 / 83 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 114 / 5 / 0 / 0 / 1 | 114 / 5 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 5051 / 1 / 0 / 0 / 1 | 5051 / 1 / 0 / 0 / 1 |
@@ -297,7 +306,7 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 - **bigdecimal** では wasm32 の指数範囲を超える演算にエラーが出る。上流は `EXPONENT_MAX` の値によって 1 件を省略する。
 - **prism** は各 2,530,034 アサーションを完走。正規表現のコメント中の非 ASCII 文字をめぐり、parse.y と Prism が返すエンコーディングが異なる。同じ [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) がホスト版 CRuby 4.1.0 と Prism 2.3.0 でも失敗した。
 - **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。Git を使う依存関係の解決、GC 圧縮、OpenSSL、ソケット、Ractor の分離実行などに失敗が残る。
-- **ffi** は go-ruby `cb358b9` で上流 255 ファイルの一致を確認した。
+- **ffi** は go-ruby `bea3d4e` で上流 255 ファイルの一致を確認した。
   上流の GNUmakefile で事前にビルドし、テスト用の 14 オブジェクトを組み込んだ。
   ゲストは上流の MAKE 設定を通して引数、入力と生成物のハッシュを照合する。
   PointerTest.c と StringTest.c の関数に渡すデータは SDK で範囲を確認してコピーする。
@@ -330,10 +339,12 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 - **bootsnap** は永続キャッシュの形式とファイル権限操作、**openssl** は鍵生成・X509・SSL、**nokogiri** は SAX と DOM 操作などに未対応部分がある。
 
 再現手順は [テストランナーの説明](../compat/README.md) を参照。
-一括実行後に修正した Gem は個別の再実行結果で更新した。各 VM のメモリ上限は 1 GiB。
+各 VM のメモリ上限は 1 GiB。ffi の個別診断を併用し、Nokogiri は seed 4321、sqlite3 と Bootsnap は seed 60866 で実行した。
 
 ```sh
 make gruby
-python3 compat/gem_suites.py --timeout 1800
+python3 compat/gem_suites.py --timeout 1800 --rbs-jobs 5 --isolate-ffi --seed 60866 \
+  date bigdecimal json io-console openssl prism rbs msgpack nio4r ffi bootsnap sqlite3
+python3 compat/gem_suites.py --timeout 1800 --seed 4321 nokogiri
 python3 compat/gem_report.py --compare
 ```
