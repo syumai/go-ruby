@@ -20,7 +20,7 @@ var pinLine = regexp.MustCompile(`^([A-Za-z0-9_][A-Za-z0-9_.-]*) +([0-9][A-Za-z0
 var lockLine = regexp.MustCompile(`^  ([A-Za-z0-9_][A-Za-z0-9_.-]*) \(([0-9][A-Za-z0-9_.-]*)\) sha256=([a-f0-9]{64})$`)
 
 // Pin identifies one archive selected by Parse.
-type Pin struct{ Key, digest string }
+type Pin struct{ Key, digest, registry string }
 
 func excluded(name, skip string) bool {
 	return strings.Contains(","+skip+",", ","+name+",")
@@ -64,7 +64,7 @@ func Parse(data, platform, skip, bundler string) ([]Pin, bool, error) {
 			return nil, locked, fmt.Errorf("duplicate gem %s", key)
 		}
 		seen[key] = true
-		pins = append(pins, Pin{key, m[3]})
+		pins = append(pins, Pin{Key: key, digest: m[3]})
 	}
 	if len(pins) == 0 {
 		return nil, locked, errors.New("no pinned gems")
@@ -115,6 +115,11 @@ launch:
 
 func fetchGem(ctx context.Context, client *http.Client, pin Pin, cache string, offline bool) ([]byte, error) {
 	file := pin.Key + ".gem"
+	endpoint := publicRegistry + "downloads/"
+	if pin.registry != "" {
+		cache = filepath.Join(cache, fmt.Sprintf("%x", sha256.Sum256([]byte(pin.registry))))
+		endpoint = pin.registry + "gems/"
+	}
 	dst := filepath.Join(cache, file)
 	data, err := os.ReadFile(dst)
 	download := errors.Is(err, os.ErrNotExist)
@@ -122,7 +127,15 @@ func fetchGem(ctx context.Context, client *http.Client, pin Pin, cache string, o
 		if offline {
 			return nil, fmt.Errorf("offline cache miss: %s", file)
 		}
-		req, err := http.NewRequestWithContext(ctx, "GET", "https://rubygems.org/downloads/"+file, nil)
+		if pin.registry != "" {
+			if err := os.MkdirAll(cache, 0700); err != nil {
+				return nil, err
+			}
+			local := *client
+			local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			client = &local
+		}
+		req, err := http.NewRequestWithContext(ctx, "GET", endpoint+file, nil)
 		if err != nil {
 			return nil, err
 		}

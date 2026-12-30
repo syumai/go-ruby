@@ -12,7 +12,14 @@ var specLine = regexp.MustCompile(`^    ([A-Za-z0-9_][A-Za-z0-9_.-]*) \(([0-9][A
 // ProjectPins keeps Bundler's original lock intact. For older locks, only
 // use external digests for exact name/version pairs in GEM specs.
 func ProjectPins(data, platform, skip, bundler string) ([]Pin, bool, error) {
-	if strings.Contains(data, "\nCHECKSUMS\n") || !strings.Contains(data, "\nBUNDLED WITH\n") {
+	if strings.Contains(data, "\nCHECKSUMS\n") {
+		pins, locked, err := Parse(data, platform, skip, bundler)
+		if err == nil {
+			err = routePins(data, pins)
+		}
+		return pins, locked, err
+	}
+	if !strings.Contains(data, "\nBUNDLED WITH\n") {
 		return Parse(data, platform, skip, bundler)
 	}
 	path := os.Getenv("GRUBY_LOCK_PINS")
@@ -24,6 +31,9 @@ func ProjectPins(data, platform, skip, bundler string) ([]Pin, bool, error) {
 		return nil, true, err
 	}
 	pins, err := legacyPins(data, strings.ReplaceAll(string(raw), "\r\n", "\n"), platform, skip, bundler)
+	if err == nil {
+		err = routePins(data, pins)
+	}
 	return pins, true, err
 }
 
@@ -66,9 +76,6 @@ func legacyPins(lock, manifest, platform, skip, bundler string) ([]Pin, error) {
 			continue
 		}
 		if strings.HasPrefix(line, "  remote: ") {
-			if line != "  remote: https://rubygems.org/" {
-				return nil, fmt.Errorf("unsupported registry %q", line)
-			}
 			remote = true
 		}
 		if !strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "      ") {

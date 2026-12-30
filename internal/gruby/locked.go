@@ -260,7 +260,7 @@ func (s snapshot) localSources(ctx context.Context, root *os.Root, lock string) 
 			switch {
 			case section == "GIT":
 				gitURL = remote
-			case section == "GEM" && remote == "https://rubygems.org/":
+			case section == "GEM": // validated by mod.ProjectPins
 			case section == "PATH" && localName.MatchString(remote):
 				if err := s.localTree(root.FS(), remote); err != nil {
 					return "", err

@@ -180,9 +180,19 @@ For Git, set `GRUBY_GIT_SOURCES` to a JSON map of exact URLs to repository
 paths. gruby reads the locked commit with git archive. The working tree
 and network are unused. PATH and Git staging includes a top-level
 gemspec, notices and lib. Use run or build directly for these sources.
-The download command handles archive pins only. For pinned submodules under lib, add an explicit mapping for each parent URL followed by # and its gitlink path. Alternate
-registries and additional app files may require explicit staging with
+The download command handles archive pins only. For pinned submodules under lib, add an explicit mapping for each parent URL followed by # and its gitlink path. Additional app files may require explicit staging with
 `-root`. Supply C extensions separately.
+
+For multiple registries, give each registry a separate GEM section
+with a single remote. Set `GRUBY_GEM_REGISTRIES` to the space-separated
+list of additional HTTPS base URLs, including trailing slashes.
+For example, `GRUBY_GEM_REGISTRIES=https://packages.example.org/team/ gruby mod download`
+can fetch locked archives from `https://packages.example.org/team/gems/`.
+The host matches URLs exactly, rejects credentials and redirects for
+these registries and separates their caches by SHA-256 of the base URL.
+Bundler itself comes from RubyGems.org. These settings apply to locked
+archives, including older locks with external pins. New candidate lists
+continue to use RubyGems.org.
 
 Set `GRUBY_GEM_PLATFORM=arm64-darwin`, for example, to select the Ruby
 files from that locked variant alongside generic gems. The guest uses

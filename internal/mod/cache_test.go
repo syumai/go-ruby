@@ -24,7 +24,7 @@ func TestPinSelection(t *testing.T) {
 
 func TestOfflineVerification(t *testing.T) {
 	dir := t.TempDir()
-	pin := Pin{"a-1", fmt.Sprintf("%x", sha256.Sum256([]byte("valid")))}
+	pin := Pin{Key: "a-1", digest: fmt.Sprintf("%x", sha256.Sum256([]byte("valid")))}
 	for _, value := range []string{"", "invalid", "valid"} {
 		if value != "" {
 			if err := os.WriteFile(filepath.Join(dir, "a-1.gem"), []byte(value), 0600); err != nil {
