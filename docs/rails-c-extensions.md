@@ -41,7 +41,7 @@ Active Record の SQLite メモリ DB も両モードで確認した。
 - [x] bigdecimal 4.1.4 — `Init_bigdecimal`。2 オブジェクト。上流の Real 型、BigDecimal_mult と VpComp を使用。精度制限付き演算は Wasm 版。
 - [x] json 3.3.2 — `Init_generator` と `Init_parser`。UTF-8 の生成とオプションなしの解析。
 - [x] msgpack 1.8.8 — `Init_msgpack`。12 オブジェクト。Packer#write でゲストの値を符号化。復号と登録型は Wasm 版。
-- [x] ffi 1.17.4 — `Init_ffi_c`。23 オブジェクト。`rbffi_SetupCallParams` と `call_blocking_function`。固定の libc 関数のみ。
+- [x] ffi 1.17.4 — `Init_ffi_c`。23 オブジェクト。`rbffi_SetupCallParams` と `call_blocking_function`。固定の libc 関数とビルド時に型を指定した関数。
 - [x] sqlite3 2.12.0 — `Init_sqlite3_native`。6 オブジェクト。接続、SQL の準備・実行、バインドと結果取得。メモリ DB に限定。
 - [x] nokogiri 1.20.0 — `Init_nokogiri`。36 オブジェクト。XML・HTML4 のメモリ読み込み、XPath 変換、文字実体の検索。
 - [x] openssl 4.1.0 — `Init_openssl`。34 オブジェクト。PBKDF2、HKDF、HMAC、AES、乱数、固定長比較。libssl と libcrypto が必要。
@@ -72,7 +72,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、HMAC、AES（128/192/256 ビットの GCM・CBC・CTR）、乱数、固定長比較、PKey.read、Digest.digest に上流 C または libcrypto を使用。HMAC はゲストで入力を蓄積。TLS、証明書、ストリーミングは対象外 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby。VM 内の TCP・UDP とパイプの監視に対応。libev とホスト FD 操作は未対応 |
 | bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流のキャッシュパス計算を単体で検証。ホストのディレクトリを開かずゲストで列挙。ISeq・YAML は VM 内のみ。永続化は未対応 |
-| ffi 1.17.4 | 部分 | 部分 | libffi 経由で libc の strlen、strcmp、memcmp、abs、strspn、strcspn、strncmp。バッファ長を検査。任意の関数、ライブラリ、ポインタは対象外 |
+| ffi 1.17.4 | 部分 | 部分 | libffi 経由で libc の strlen、strcmp、memcmp、abs、strspn、strcspn、strncmp。上流の AbstractMemory.c で数値の読み書き。追加オブジェクトと型をビルド時に指定可能。任意の動的ロードやホストポインタの参照は対象外 |
 | prism 2.3.0 | 部分 | 部分 | 上流 libprism で構文木、トークン、コメント、エラーを生成。parse_success? は構文木の転送なしで直接判定。Gem の Ruby デシリアライザーを使用。MRI 用バインディングと詳細オプションは対象外 |
 | rbs 4.4.1 | 部分 | 部分 | 上流 C パーサーと JRuby 向け Ruby デシリアライザー。型、メソッド、クラス、位置、エラー、標準型定義を確認。解析結果は最大 8 MiB まで分割転送。MRI 用バインディングは対象外 |
 | io-console 0.9.6 | 部分 | 部分 | カーソル移動（cursor= を含む）、表示・消去、スクロールをゲスト IO に出力。実端末の入力、raw、端末状態の復元は対象外 |
@@ -282,7 +282,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] rbs 4.4.1 | 4689 / 26 / 353 / 76 / 0 | 4689 / 26 / 353 / 76 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 114 / 5 / 0 / 0 / 1 | 114 / 5 / 0 / 0 / 1 |
-| [ ] ffi 1.17.4 | 0 / 0 / 37 / 0 / 0（読込未完了） | 0 / 0 / 37 / 0 / 0（読込未完了） |
+| [ ] ffi 1.17.4 | 0 / 0 / 20 / 0 / 0（読込未完了） | 0 / 0 / 20 / 0 / 0（読込未完了） |
 | [ ] bootsnap 1.27.1 | 195 / 11 / 10 / 13 / 0 | 195 / 11 / 10 / 13 / 0 |
 | [ ] nokogiri 1.20.0 | 2358 / 154 / 479 / 132 / 0 | 2358 / 154 / 479 / 132 / 0 |
 | [ ] sqlite3 2.12.0 | 465 / 7 / 9 / 44 / 0 | 465 / 7 / 9 / 44 / 0 |
@@ -297,10 +297,16 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 - **bigdecimal** では wasm32 の指数範囲を超える演算にエラーが出る。上流は `EXPONENT_MAX` の値によって 1 件を省略する。
 - **prism** は各 2,530,034 アサーションを完走。正規表現のコメント中の非 ASCII 文字をめぐり、parse.y と Prism が返すエンコーディングが異なる。同じ [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) がホスト版 CRuby 4.1.0 と Prism 2.3.0 でも失敗した。
 - **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。Git を使う依存関係の解決、GC 圧縮、OpenSSL、ソケット、Ractor の分離実行などに失敗が残る。
-- **ffi** は 37 ファイルすべてでテスト用共有ライブラリの準備中に失敗した。
-  `FFI::Platform::LIBSUFFIX` が未定義で、ゲストの `system` からホストの make も呼べない。
-  macOS arm64 上で同じアーカイブの `spec/ffi/fixtures` 内で make を実行し、無変更で
-  `libtest.dylib` を生成できた。ゲストからの利用は未確認。
+- **ffi** は go-ruby `cee17c3` で上流 255 ファイルの一致を確認した。
+  上流の GNUmakefile で事前にビルドし、テスト用の 5 オブジェクトを組み込んだ。
+  ゲストは上流の MAKE 設定を通して引数、入力と生成物のハッシュを照合する。
+  両モードで RSpec が 37 ファイルすべてを処理した。読み込みエラーは 37 件から 20 件に減ったが、
+  一括実行は 0 件。Struct・Union、コールバック、可変長引数、ポインタ関連の関数が残る。
+  [個別診断](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles)
+  `--isolate-ffi` でも両モードとも全 37 ファイルを実行対象とした。
+  各 17 ファイルが読み込まれ、うち 3 ファイルは実行 0 件。各 3,162 件中 3,150 件成功、12 件失敗、保留 0 件。
+  Buffer 1,993 件、数値 1,070 件、rbx の MemoryPointer 27 件など 7 ファイルが全件通過した。
+  個別診断は一括実行の集計に加えていない。
 - **nio4r** は go-ruby `6f4bcb5` で両モードとも全 8 ファイルを読み込み、各 114 件中 108 件に成功した。
   上流ソース 26 ファイルの一致を確認した。`5c5cb82` で再実行し、RSpec の処理ファイル一覧と
   ByteBuffer の 8 メソッドのネイティブ登録も確認した。Selector と Monitor は上流 Ruby 版。
