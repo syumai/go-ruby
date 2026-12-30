@@ -37,7 +37,7 @@ def prepare(name, root):
     tree = pattern.split("/")[0]
     trees = {tree}
     if name == "rbs":
-        trees.update(("schema", "core", "stdlib"))
+        trees.update(("schema", "core", "stdlib", "sig", "exe"))
     with tarfile.open(archive, "r:gz") as tar:
         for item in tar:
             parts = Path(item.name).parts[1:]
@@ -82,11 +82,71 @@ def loaded_all(output, name, mode, count, pattern):
 
 
 def passed(row):
+    if "batches" in row:
+        if (row.get("summarized_files") != row["files"] or not row["batches"]
+                or not all(passed(batch) for batch in row["batches"])):
+            return False
     return (row.get("native") is True and row.get("loaded_all") is True
             and row.get("exit") == 0 and row.get("tests", 0) > 0
             and row.get("failures") == 0 and row.get("errors") == 0
             and row.get("pending", 0) == 0 and row.get("skipped", 0) == 0
             and ("skipped" in row or "pending" in row))
+
+
+def rbs_batches(files):
+    # Follow RBS's Rakefile isolation for CGI, Encoding and Ractor. Bound
+    # retained RBS::Environment instances in each remaining WASI process.
+    singles = {"test/stdlib/" + name + "_test.rb"
+               for name in ("CGI-escape", "Encoding", "Ractor")}
+    for stdlib in (False, True):
+        group = sorted(f for f in files if f.startswith("test/stdlib/") == stdlib
+                       and f not in singles)
+        for i in range(0, len(group), 8):
+            yield group[i:i + 8]
+    for path in sorted(singles.intersection(files)):
+        yield [path]
+
+
+def run_rbs(row, root, pattern, binary, log, timeout):
+    files = sorted(p.relative_to(root).as_posix() for p in root.glob(pattern) if p.is_file())
+    batches = list(rbs_batches(files))
+    if len(files) != row["files"] or sorted(f for b in batches for f in b) != files:
+        raise ValueError("RBS suite file mismatch")
+    mode = row["mode"]
+    row.update(batches=[], exit=0, native=True, loaded_all=True, summarized_files=0)
+    for batch in batches:
+        result = dict(paths=batch)
+        log.write(("BATCH " + " ".join(batch) + "\n").encode())
+        log.flush()
+        with tempfile.TemporaryFile() as output:
+            try:
+                proc = subprocess.run([binary, "rbs", row["version"], mode, pattern, *batch],
+                                      env=dict(os.environ, GRUBY_GUEST_PROCESSES="1",
+                                               GRUBY_MAX_MEMORY=str(row["max_memory"])),
+                                      stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
+                result["exit"] = proc.returncode
+            except subprocess.TimeoutExpired as exc:
+                result.update(exit=124, error=str(exc))
+            output.seek(0)
+            data = output.read()
+        log.write(data)
+        log.flush()
+        text = data.decode(errors="replace")
+        marker = f'UPSTREAM rbs {row["version"]} {mode} {len(batch)} '
+        result["native"] = any(line.startswith(marker) and "/gruby_entry_" in line
+                               for line in text.splitlines())
+        result["loaded_all"] = loaded_all(text, "rbs", mode, len(batch), pattern)
+        counts = summary(text)
+        result.update(counts)
+        if counts and result["loaded_all"]:
+            row["summarized_files"] += len(batch)
+            for key, value in counts.items():
+                row[key] = row.get(key, 0) + value
+        row["native"] &= result["native"]
+        row["loaded_all"] &= result["loaded_all"] and bool(counts)
+        row["exit"] = row["exit"] or result["exit"]
+        row["batches"].append(result)
+    row["passed"] = passed(row)
 
 
 def run(name, vendor, timeout):
@@ -103,7 +163,9 @@ def run(name, vendor, timeout):
             shutil.copytree(vendor, root / "vendor")
             gems = [name + "@" + version]
             if name == "rbs":
-                gems.append("prism@" + RELEASES["prism"][1][1:])
+                # RBS exercises standard libraries as well as its own parser.
+                for dep in ("prism", "io-console", "openssl"):
+                    gems.append(dep + "@" + RELEASES[dep][1][1:])
             with (REPORT / f"{name}.buildlog").open("wb") as log:
                 subprocess.run([GRUBY, "ext", "build", "-o", package, *gems],
                                stdout=log, stderr=subprocess.STDOUT, check=True, timeout=timeout)
@@ -119,6 +181,9 @@ def run(name, vendor, timeout):
                     subprocess.run([GRUBY, "build", "-root", root, "-ext", package, "-o", binary],
                                    env=dict(os.environ, GRUBYNATIVE=mode), stdout=log,
                                    stderr=subprocess.STDOUT, check=True, timeout=timeout)
+                    if name == "rbs":
+                        run_rbs(row, root, pattern, binary, log, timeout)
+                        continue
                     result = subprocess.run([binary, name, version, mode, pattern],
                                             env=dict(os.environ, GRUBY_GUEST_PROCESSES='1',
                                                      GRUBY_MAX_MEMORY=str(row['max_memory'])),

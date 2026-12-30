@@ -7,6 +7,8 @@ import (
 
 func TestGuestProcesses(t *testing.T) {
 	for _, test := range []struct{ script, want string }{
+		{`p system("rdoc -q; echo hello"), system("rdoc", "--version")
+ puts "guest"`, "nil\nnil\nguest\n"},
 		{`require "tmpdir"
  Dir.mktmpdir do |root|
    Dir.chdir(root) do

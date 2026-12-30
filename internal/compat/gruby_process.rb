@@ -57,6 +57,40 @@ module GuestProcess
     setup
   end
 
+  # The packaged RDoc library writes its index directly into the guest FS.
+  # No shell expansion, PATH lookup or host process is involved.
+  def self.rdoc(args, cwd)
+    if args.length == 1
+      raise Errno::ENOENT, "rdoc" if args.first.match?(/[;&|<>$`\n]/)
+      require "shellwords"
+      args = Shellwords.split(args.first)
+    end
+    require "stringio"
+    original = [$stdout, $stderr]
+    out, err = StringIO.new, StringIO.new
+    status = 0
+    begin
+      $stdout, $stderr = out, err
+      Dir.chdir(cwd) do
+        require "rdoc"
+        require "rdoc/rdoc"
+        RDoc::RDoc.new.document(args.drop(1))
+      end
+    rescue SystemExit => e
+      status = e.status
+    rescue LoadError => e
+      raise Errno::ENOENT, "rdoc" if e.path == "rdoc"
+      err.puts e.full_message
+      status = 1
+    rescue StandardError => e
+      err.puts e.full_message
+      status = 1
+    ensure
+      $stdout, $stderr = original
+    end
+    { "stdout" => out.string, "stderr" => err.string, "status" => status }
+  end
+
   def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: false)
     env = ENV.to_h
     env.update(args.shift) if Hash === args.first
@@ -237,7 +271,11 @@ module Kernel
     err = opts.delete(:err) || $stderr
     raise ArgumentError, "unsupported guest redirection" unless opts.empty?
     begin
-      result = GuestProcess.execute(args, "", nil, cwd, snapshot: true)
+      result = if args.first == "rdoc" || (args.length == 1 && String === args.first && /\Ardoc[ \t]/.match?(args.first))
+        GuestProcess.rdoc(args, cwd)
+      else
+        GuestProcess.execute(args, "", nil, cwd, snapshot: true)
+      end
     rescue Errno::ENOENT
       raise if exception
       return nil

@@ -23,7 +23,11 @@ when "sqlite3" then SQLite3::NativeMemory.method(:open)
 end
 origin = entry.source_location.first
 abort "wrong extension" unless origin.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
-files = Dir.glob("/" + pattern).sort
+files = if name == "rbs" && !ARGV.empty?
+  ARGV.shift(ARGV.length).map { |path| "/" + path }
+else
+  Dir.glob("/" + pattern).sort
+end
 abort "empty suite" if files.empty?
 puts "UPSTREAM #{name} #{version} #{mode} #{files.size} #{origin}"
 if pattern.start_with?("spec/")

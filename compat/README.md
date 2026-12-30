@@ -126,6 +126,16 @@ all Test::Unit or Minitest files load, or an RSpec summary without load errors.
 Minitest may print a partial summary after a load failure. A missing summary, zero tests, a nonzero exit,
 a pending or skipped test, a failure or an error all keep the suite incomplete.
 
+RBS loads Prism, io-console and OpenSSL alongside the parser. Its unit tests
+retain a type environment for each library. To fit the guest heap, the runner
+starts a fresh process for each group of up to eight files. It separates
+standard library tests from parser tests and isolates CGI-escape, Encoding
+and Ractor as in the [upstream tasks](https://github.com/ruby/rbs/blob/v4.4.1/Rakefile#L245-L259).
+Every matching path must appear exactly once per mode. The timeout applies
+to each process. Inspect `batches` for paths, exit status and individual counts.
+Totals cover only batches with a load marker and a summary. Compare
+`summarized_files` with `files` before interpreting partial counts.
+
 For large recursive packing examples the test apps set `GRUBY_MAX_MEMORY=1073741824`
 per VM. This is a growth ceiling. Ordinary apps still default to 256 MiB.
 Run `python3 compat/gem_report.py` to print a Markdown checklist. Use a
@@ -148,6 +158,11 @@ also receives a copy of the working directory with at most 512 entries,
 256 KiB per file and 512 KiB of encoded setup data. Symlinks are copied
 without following them. Output redirection is applied in the parent.
 The command does not invoke a host shell.
+
+With guest processes enabled, `system("rdoc ...")` and `system("rdoc", ...)`
+use the packaged RDoc library in the calling VM so its index is visible on
+the guest filesystem. This loads RDoc in the caller and does not isolate
+library state. Shell expansion and pipelines are unsupported.
 
 This mode supports a subset of Ruby argv, buffered pipe redirection, tasks
 that run on join and one-shot Ractors using retained source and marshalled

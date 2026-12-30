@@ -1,11 +1,14 @@
+import io
 import json
+import subprocess
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
 
 from gem_report import checklist, format_row
 
-from gem_suites import RELEASES, loaded_all, summary
+from gem_suites import RELEASES, loaded_all, rbs_batches, run_rbs, summary
 
 
 class UpstreamReports(unittest.TestCase):
@@ -33,6 +36,37 @@ class UpstreamReports(unittest.TestCase):
         self.assertTrue(loaded_all("UPSTREAM_LOADED nokogiri load 101\n" + line, *args))
         self.assertFalse(loaded_all("0 examples, 0 failures, 3 errors occurred outside of examples",
                                     "nio4r", "link", 3, "spec/**/*_spec.rb"))
+
+    def test_rbs_partition(self):
+        special = ["test/stdlib/" + s + "_test.rb" for s in ("CGI-escape", "Encoding", "Ractor")]
+        files = special + [f"test/stdlib/socket/{n}_test.rb" for n in range(17)] + ["test/a_test.rb"]
+        batches = list(rbs_batches(files))
+        self.assertEqual(sorted(files), sorted(p for batch in batches for p in batch))
+        for name in special:
+            self.assertIn([name], batches)
+        self.assertTrue(all(1 <= len(batch) <= 8 for batch in batches))
+
+    def test_rbs_incomplete_batch(self):
+        def execute(args, stdout, **kwargs):
+            if args[-1] == "test/a_test.rb":
+                raise subprocess.TimeoutExpired(args, 1)
+            stdout.write(b"UPSTREAM rbs 4.4.1 link 1 /gruby_entry_abc.rb\n"
+                         b"UPSTREAM_LOADED rbs link 1\n"
+                         b"2 tests, 3 assertions, 0 failures, 0 errors, 0 pendings, 0 omissions, 0 notifications\n")
+            return subprocess.CompletedProcess(args, 0)
+
+        with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", execute):
+            root = Path(tmp)
+            (root / "test/stdlib").mkdir(parents=True)
+            (root / "test/a_test.rb").touch()
+            (root / "test/stdlib/Encoding_test.rb").touch()
+            row = dict(mode="link", version="4.4.1", files=2, max_memory=1 << 30)
+            run_rbs(row, root, "test/**/*_test.rb", "app", io.BytesIO(), 1)
+            self.assertFalse(row["passed"])
+            self.assertFalse(row["loaded_all"])
+            self.assertEqual(row["exit"], 124)
+            self.assertEqual(row["summarized_files"], 1)
+            self.assertEqual(row["tests"], 2)
 
     def test_checklist(self):
         self.assertEqual(format_row(None), "未実行")
