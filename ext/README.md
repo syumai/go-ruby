@@ -210,16 +210,26 @@ For synchronous `rb_funcall`, register a singleton method with
 The SDK starts a native thread per invocation. Each callback suspends that
 thread, runs the method inside the original CRuby VM and resumes C with the
 return value. A Ruby exception unwinds the native invocation. VM teardown
-also wakes and joins a suspended worker. It cannot interrupt arbitrary
-running native code.
+wakes and joins all suspended workers in reverse call order.
+
+For long-running native loops, call `rb_thread_check_ints()` periodically.
+It unwinds the method if the host has cancelled this VM. To release
+method-local resources first, poll `gruby_interrupted()`, release them,
+then call `rb_thread_check_ints()`. Cancellation cannot force a blocking
+system call or uncooperative native method to return. See the
+[HTTP disconnect test](../scripts/test-callback.py).
 
 Callback methods have no direct linear memory access. Integers, floats,
 symbols and booleans are available in C. Strings are read-only snapshots.
 Other guest objects are opaque references that can be passed back to Ruby.
 The 64 KiB input budget includes copied strings and callback replies.
-A suspended module rejects concurrent and recursive entry, including
-other VMs sharing a linked module. Use `load` for per-VM isolation.
-Callbacks can call other modules. See [the methods](../examples/ext/flags.c)
+Protocol 7 allows a callback to enter the same module recursively
+up to 16 levels. Each suspended invocation keeps a separate native
+stack and SDK scratch space. Replies must resume the most recent
+invocation in that VM. A different VM can use the linked module while
+Ruby is running. Native execution is still serialized per module.
+Use `gruby_vm_data` for mutable state shared across nested calls in
+one VM and `load` to separate ordinary C globals between VMs. See [the methods](../examples/ext/flags.c)
 and [integration assertions](../examples/ext/both.rb).
 
 New native packages identify the exact SDK header digest and detected

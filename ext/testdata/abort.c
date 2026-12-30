@@ -13,7 +13,15 @@ int main(void) {
   for (int i = 0; i < 10; i++) {
     memcpy(memory, "Io\0\0\0\0\0i\1\0\0\0" "2\0", 14);
     n = callback_entry(0, memory, sizeof memory, (unsigned char *)frame, sizeof frame, &slot);
-    assert(n > 65536 && memory[32] == 'B');
+    assert(n > 5 && memory[32] == 'J');
+    unsigned char stale[5] = {'X'};
+    memcpy(stale + 1, memory + 33, 4);
+    n = callback_entry(0, memory, sizeof memory, (unsigned char *)frame, sizeof frame, &slot);
+    assert(n > 5 && memory[32] == 'J');
+    memcpy(memory, stale, 5);
+    frame[4] = 5;
+    assert(callback_entry(0, memory, sizeof memory, (unsigned char *)frame, sizeof frame, &slot) < 0);
+    frame[4] = 14;
     assert(callback_entry(-2, NULL, 0, NULL, 0, &slot) == 1);
   }
   callback_entry(-4, NULL, 0, NULL, 0, &slot);

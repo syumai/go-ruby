@@ -56,7 +56,13 @@ func (r *Reactor) call(ctx context.Context, fn func() (string, error)) (result s
 		defer func() { guest.db.ctx = nil }()
 	}
 	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { r.m.g.Interrupt(); close(done) })
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		r.m.g.Interrupt()
+		if guest, ok := r.files.(*guestFS); ok {
+			guest.linked.Interrupt()
+		}
+	})
 	defer func() {
 		if !stop() {
 			<-done

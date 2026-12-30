@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fake struct {
@@ -97,7 +98,7 @@ func TestVersionedTable(t *testing.T) {
 		}
 	}
 	s.Close()
-	for _, table := range []string{"!2\x00", "Foo.dist/*\x00!7\x00", "Foo.dist/*\x00!Foo::Error<Error;exit\x00!2\x00", strings.Repeat("Foo.dist/*\x00", 129) + "!2\x00"} {
+	for _, table := range []string{"!2\x00", "Foo.dist/*\x00!8\x00", "Foo.dist/*\x00!Foo::Error<Error;exit\x00!2\x00", strings.Repeat("Foo.dist/*\x00", 129) + "!2\x00"} {
 		m.table = table
 		if _, err := s.Open(); err == nil {
 			t.Errorf("accepted invalid table %q", table)
@@ -204,4 +205,49 @@ func TestCallbackOwnership(t *testing.T) {
 	if m.aborted != 2 {
 		t.Fatal("missing abort", m)
 	}
+}
+
+type interruptible struct {
+	started, stop chan struct{}
+}
+
+func (m *interruptible) Invoke(int32, []byte, []byte) int32 {
+	close(m.started)
+	<-m.stop
+	return -1
+}
+func (m *interruptible) Interrupt() { close(m.stop) }
+func (*interruptible) Close()       {}
+
+func TestInterruptWhileExecuting(t *testing.T) {
+	var gate Gate
+	a := &interruptible{make(chan struct{}), make(chan struct{})}
+	b := &interruptible{make(chan struct{}), make(chan struct{})}
+	first := Set{"module": {module: gate.Wrap(a)}}
+	second := Set{"module": {module: gate.Wrap(b)}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		first["module"].module.Invoke(0, nil, nil)
+	}()
+	<-a.started
+	interrupted := make(chan struct{})
+	go func() {
+		defer close(interrupted)
+		first.Interrupt()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("interrupt blocked behind native call")
+	}
+	select {
+	case <-b.stop:
+		t.Fatal("interrupted another VM")
+	default:
+	}
+	// Match Reactor.call, which joins the context callback before release.
+	<-interrupted
+	first.Close()
+	second.Close()
 }

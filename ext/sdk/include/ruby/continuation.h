@@ -1,98 +1,130 @@
-// Called only under the adapter's Gate. The worker owns the SDK state
-// until joined. Neither stack nor mailbox contains guest memory pointers.
+// The adapter serializes native execution. While a worker sleeps its
+// private state remains on its VM's stack, never in the shared base.
 #include <pthread.h>
 
-enum g_phase { G_IDLE, G_RUN, G_CALL, G_ABORT, G_DONE };
-static struct {
-  pthread_mutex_t lock;
+enum g_phase { G_RUN, G_CALL, G_ABORT, G_DONE };
+typedef struct g_job {
+  struct g_job *parent;
   pthread_cond_t changed;
   pthread_t thread;
   enum g_phase phase;
+  uint32_t id;
   int index, length;
   unsigned char input[65536], output[65536];
-} g_job = {.lock = PTHREAD_MUTEX_INITIALIZER,
-           .changed = PTHREAD_COND_INITIALIZER};
+  gruby_state state;
+} g_job;
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static VALUE g_callback(VALUE receiver, ID method, int n, const VALUE *args) {
+  g_job *job = gruby_sdk_state.vm->top;
   VALUE call = gruby_return_call(receiver, method, n, args);
-  g_job.length = g_encode(call, g_job.output, sizeof(g_job.output), 0);
-  g_job.output[0] = 'B';
-  g_job.phase = G_CALL;
-  pthread_cond_signal(&g_job.changed);
-  while (g_job.phase == G_CALL)
-    pthread_cond_wait(&g_job.changed, &g_job.lock);
-  if (g_job.phase != G_RUN)
+  job->length = 4 + g_encode(call, job->output + 4, sizeof(job->output) - 4, 0);
+  job->id = ++gruby_sdk_state.vm->sequence;
+  job->output[0] = 'J';
+  memcpy(job->output + 1, &job->id, 4);
+  job->phase = G_CALL;
+  pthread_cond_signal(&job->changed);
+  while (job->phase == G_CALL)
+    pthread_cond_wait(&job->changed, &g_lock);
+  if (job->phase != G_RUN)
     g_fail();
-  unsigned char *p = g_job.input;
-  int left = g_job.length;
+  unsigned char *p = job->input;
+  int left = job->length;
   VALUE result = g_decode(&p, &left, 0);
   if (left)
     g_fail();
   return result;
 }
 
-static void *g_worker(void *unused) {
-  pthread_mutex_lock(&g_job.lock);
-  size_t start = gruby_sdk_state.count;
-  gruby_sdk_state.callback = g_callback;
-  g_job.length = dispatch(g_job.index, g_job.input, g_job.length,
-                          g_job.output, sizeof(g_job.output));
-  gruby_sdk_state.callback = NULL;
-  gruby_sdk_state.count = start;
-  g_job.phase = G_DONE;
-  pthread_cond_signal(&g_job.changed);
-  pthread_mutex_unlock(&g_job.lock);
+static void *g_worker(void *arg) {
+  g_job *job = arg;
+  pthread_mutex_lock(&g_lock);
+  job->length = dispatch(job->index, job->input, job->length,
+                         job->output, sizeof(job->output));
+  job->phase = G_DONE;
+  pthread_cond_signal(&job->changed);
+  pthread_mutex_unlock(&g_lock);
   return NULL;
 }
 
-static int g_step(int index, unsigned char *input, int length,
+static void g_pop(g_vm *vm, g_job *job) {
+  vm->top = job->parent;
+  vm->depth--;
+  pthread_cond_destroy(&job->changed);
+  free(job);
+}
+
+// A new invocation pushes a frame. Replies and exception unwinds must
+// match the most recent frame, even for recursion at the same method.
+static int g_step(g_vm *vm, int index, unsigned char *input, int length,
                   unsigned char *output) {
-  pthread_mutex_lock(&g_job.lock);
-  int aborting = index == -2 || (length == 1 && *input == 'X');
-  int result = -3; // rejected, preserve any pending call
-  if (g_job.phase == G_IDLE) {
-    if (length < 1 || *input != 'I')
+  pthread_mutex_lock(&g_lock);
+  g_job *job = vm->top;
+  int result = -1;
+  int aborting = index == -2 || (length == 5 && *input == 'X');
+  if (length && *input == 'I') {
+    if (vm->depth >= 16)
       goto done;
-    g_job.index = index;
-    g_job.length = length - 1;
-    memcpy(g_job.input, input + 1, length - 1);
-    g_job.phase = G_RUN;
-    if (pthread_create(&g_job.thread, NULL, g_worker, NULL)) {
-      g_job.phase = G_IDLE;
-      result = -1;
+    job = calloc(1, sizeof(*job));
+    if (!job)
+      goto done;
+    if (pthread_cond_init(&job->changed, NULL)) {
+      free(job);
+      goto done;
+    }
+    job->parent = vm->top;
+    vm->top = job;
+    vm->depth++;
+    job->state.vm = vm;
+    job->state.callback = g_callback;
+    job->state.method_count = gruby_sdk_state.method_count;
+    memcpy(job->state.methods, gruby_sdk_state.methods, sizeof(job->state.methods));
+    job->index = index;
+    job->length = length - 1;
+    memcpy(job->input, input + 1, length - 1);
+    GRUBY_MODULE.active = &job->state;
+    if (pthread_create(&job->thread, NULL, g_worker, job)) {
+      g_pop(vm, job);
       goto done;
     }
   } else {
-    if (index != -2 && index != g_job.index)
+    if (!job || (index != -2 && (length < 5 || index != job->index ||
+                                 g_word(input + 1) != job->id)))
       goto done;
     if (aborting) {
-      g_job.phase = G_ABORT;
+      job->phase = G_ABORT;
     } else {
-      if (length < 2 || *input != 'R')
+      if (length <= 5 || *input != 'R')
         goto done;
-      g_job.length = length - 1;
-      memcpy(g_job.input, input + 1, length - 1);
-      g_job.phase = G_RUN;
+      job->length = length - 5;
+      memcpy(job->input, input + 5, job->length);
+      job->phase = G_RUN;
     }
-    pthread_cond_signal(&g_job.changed);
+    GRUBY_MODULE.active = &job->state;
+    pthread_cond_signal(&job->changed);
   }
-  while (g_job.phase == G_RUN || g_job.phase == G_ABORT)
-    pthread_cond_wait(&g_job.changed, &g_job.lock);
-  result = g_job.length;
-  if (g_job.phase == G_DONE) {
-    pthread_join(g_job.thread, NULL);
-    g_job.phase = G_IDLE;
-  }
+  while (job->phase == G_RUN || job->phase == G_ABORT)
+    pthread_cond_wait(&job->changed, &g_lock);
+  result = job->length;
   if (aborting) {
     if (output)
       output[0] = 'n';
     result = 1;
   } else if (result > 0) {
-    memcpy(output, g_job.output, result);
-    if (g_job.phase == G_CALL)
-      result += sizeof(g_job.output);
+    memcpy(output, job->output, result);
+  }
+  if (job->phase == G_DONE) {
+    pthread_join(job->thread, NULL);
+    g_pop(vm, job);
   }
 done:
-  pthread_mutex_unlock(&g_job.lock);
+  GRUBY_MODULE.active = &GRUBY_MODULE.base;
+  pthread_mutex_unlock(&g_lock);
   return result;
+}
+
+static void g_drain(g_vm *vm) {
+  while (vm && vm->top)
+    g_step(vm, -2, NULL, 0, NULL);
 }

@@ -8,7 +8,7 @@ import (
 )
 
 // Module is one SDK extension. Index -1 returns the method table.
-// For protocols !3 through !6, Invoke borrows (linear memory, call frame) and returns
+// For protocols !3 through !7, Invoke borrows (linear memory, call frame) and returns
 // the number of bytes written at the frame's result offset. Older modules
 // receive (encoded input, output buffer). Neither slice may be retained.
 type Module interface {
@@ -76,12 +76,15 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 		entries := strings.Split(string(buf[:n-1]), "\x00")
 		invoke := "call"
 		var classes strings.Builder
-		version := entries[len(entries)-1]
-		if version == "!2" || version == "!3" || version == "!4" || version == "!5" || version == "!6" {
-			invoke = "invoke"
-			if version == "!3" {
+		version := 1
+		if tag := entries[len(entries)-1]; len(tag) == 2 && tag[0] == '!' && tag[1] >= '2' && tag[1] <= '7' {
+			version = int(tag[1] - '0')
+			switch version {
+			case 2:
+				invoke = "invoke"
+			case 3:
 				invoke = "linear"
-			} else if version == "!4" || version == "!5" || version == "!6" {
+			default:
 				invoke = "objects"
 			}
 			entries = entries[:len(entries)-1]
@@ -130,7 +133,7 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 				args = strings.Join([]string{"a", "b", "c", "d"}[:match[4][0]-'0'], ",")
 			}
 			receiver := "self."
-			if match[2] == "~" && version != "!5" && version != "!6" {
+			if match[2] == "~" && version < 5 {
 				return nil, fmt.Errorf("invalid callback protocol")
 			}
 			if match[2] != "." && match[2] != "~" {
@@ -158,9 +161,9 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 				b.WriteString(" a = a.to_s unless ::String === a\n return ::CGI.escapeHTML(a) unless a.encoding.ascii_compatible?\n result = ")
 			}
 			call := invoke
-			if version == "!5" || version == "!6" {
+			if version >= 5 {
 				call = "managed"
-				if version == "!6" {
+				if version >= 6 {
 					call = "graph"
 				}
 				if match[2] == "~" {

@@ -24,8 +24,8 @@ func (a *guarded) Invoke(index int32, in, out []byte) int32 {
 		return -1
 	}
 	n := a.m.Invoke(index, in, out)
-	// A suspended call returns Limit plus its payload length. A rejected
-	// nested invocation must leave the original continuation intact.
+	// Protocols 5 and 6 suspend the whole module. Protocol 7 keeps
+	// continuations on the VM stack and returns ordinary lengths.
 	if index >= 0 && n > Limit && n <= 2*Limit {
 		g.owner = a
 		return n - Limit
@@ -45,4 +45,17 @@ func (a *guarded) Close() {
 		g.owner = nil
 	}
 	a.m.Close()
+}
+
+// Interrupt signals cooperative native methods. The reactor waits for
+// this call to finish before releasing any module. Taking the execution
+// lock here would deadlock a method waiting for cancellation.
+func (s Set) Interrupt() {
+	for _, inst := range s {
+		if a, ok := inst.module.(*guarded); ok {
+			if m, ok := a.m.(interface{ Interrupt() }); ok {
+				m.Interrupt()
+			}
+		}
+	}
 }

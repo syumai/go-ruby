@@ -1,6 +1,6 @@
 #include <ruby.h>
 #include <ruby/wire.h>
-gruby_state gruby_sdk_state = {0};
+g_module GRUBY_MODULE = {.active = &GRUBY_MODULE.base};
 extern void GRUBY_INIT(void);
 
 // The host reads the table once, then calls methods by validated index.
@@ -69,7 +69,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
     }
     if (cap - used < 3)
       return -1;
-    memcpy(out + used, "!6", 3);
+    memcpy(out + used, "!7", 3);
     return used + 3;
   }
   if (!ready || index >= gruby_sdk_state.method_count ||
@@ -120,8 +120,6 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
 #include <ruby/continuation.h>
 
 static int g_invoke(int i, unsigned char *in, int n, unsigned char *out, int cap) {
-  if (i == -2)
-    return g_step(i, NULL, 0, NULL);
   if (i < 0)
     return dispatch(i, in, n, out, cap);
   // Protocol 3 borrows the current linear memory and a checked frame from
@@ -133,9 +131,8 @@ static int g_invoke(int i, unsigned char *in, int n, unsigned char *out, int cap
   if (len > 65536 || size != 65536 || (uint64_t)src + len > (size_t)n ||
       (uint64_t)dst + size > (size_t)n)
     return -1;
-  if (g_job.phase != G_IDLE ||
-      (i < gruby_sdk_state.method_count && gruby_sdk_state.methods[i].both == 3))
-    return g_step(i, in + src, len, in + dst);
+  if (i < gruby_sdk_state.method_count && gruby_sdk_state.methods[i].both == 3)
+    return g_step(gruby_sdk_state.vm, i, in + src, len, in + dst);
   gruby_sdk_state.memory = in;
   gruby_sdk_state.memory_size = n;
   gruby_sdk_state.frame = out;
@@ -156,6 +153,17 @@ __attribute__((visibility("default"))) int
 GRUBY_ENTRY(int i, unsigned char *in, int n, unsigned char *out, int cap,
             uintptr_t *slot) {
   g_vm *vm = (g_vm *)*slot;
+  // Interrupt runs concurrently with dispatch. The VM handle is stable
+  // from method table initialization until the host joins cancellation.
+  if (i == -5) {
+    if (vm)
+      __atomic_store_n(&vm->interrupted, 1, __ATOMIC_RELEASE);
+    return 0;
+  }
+  if (i == -2 || i == -4)
+    g_drain(vm);
+  if (i == -2)
+    return 1;
   if (i == -4) {
     if (vm) {
       if (vm->cleanup)
@@ -166,16 +174,14 @@ GRUBY_ENTRY(int i, unsigned char *in, int n, unsigned char *out, int cap,
     }
     return 0;
   }
-  if (i >= 0 && !vm) {
+  if (i >= -1 && !vm) {
     vm = calloc(1, sizeof(*vm));
     if (!vm)
       return -1;
     *slot = (uintptr_t)vm;
   }
-  if (g_job.phase == G_IDLE)
-    gruby_sdk_state.vm = i >= 0 ? vm : NULL;
+  gruby_sdk_state.vm = i >= 0 ? vm : NULL;
   int result = g_invoke(i, in, n, out, cap);
-  if (g_job.phase == G_IDLE)
-    gruby_sdk_state.vm = NULL;
+  gruby_sdk_state.vm = NULL;
   return result;
 }

@@ -117,7 +117,7 @@ func compileExtension(ctx context.Context, sources []string, dst string, include
 	if err := os.WriteFile(filepath.Join(work, "unit.c"), code, 0600); err != nil {
 		return err
 	}
-	args := []string{"-O2", "-Iinclude", "-iquote", filepath.Dir(src), "-DGRUBY_INIT=Init_" + name, "-DGRUBY_ENTRY=" + symbol, "-Dgruby_sdk_state=" + symbol + "_state", "unit.c"}
+	args := []string{"-O2", "-Iinclude", "-iquote", filepath.Dir(src), "-DGRUBY_INIT=Init_" + name, "-DGRUBY_ENTRY=" + symbol, "-DGRUBY_MODULE=" + symbol + "_state", "unit.c"}
 	for _, inc := range include {
 		args = append(args, "-I", inc)
 	}

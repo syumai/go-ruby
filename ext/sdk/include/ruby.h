@@ -37,6 +37,8 @@ typedef struct {
   int both;
 } g_method;
 typedef struct {
+  struct g_job *top;
+  uint32_t sequence, depth, interrupted;
   void *data;
   size_t size;
   void (*cleanup)(void *);
@@ -64,8 +66,22 @@ typedef struct {
   jmp_buf trap;
 } gruby_state;
 
-extern gruby_state gruby_sdk_state;
+typedef struct {
+  gruby_state base, *active;
+} g_module;
+extern g_module GRUBY_MODULE;
+#define gruby_sdk_state (*GRUBY_MODULE.active)
 static inline _Noreturn void g_fail(void) { longjmp(gruby_sdk_state.trap, 1); }
+// Cancellation is cooperative. Free any method-local resources before
+// calling rb_thread_check_ints, which unwinds to the SDK boundary.
+static inline bool gruby_interrupted(void) {
+  g_vm *vm = gruby_sdk_state.vm;
+  return vm && __atomic_load_n(&vm->interrupted, __ATOMIC_ACQUIRE);
+}
+static inline void rb_thread_check_ints(void) {
+  if (gruby_interrupted())
+    g_fail();
+}
 // One zeroed native allocation per VM and module. The cleanup hook can
 // release resources inside it. Only the SDK frees the allocation itself.
 static inline void *gruby_vm_data(size_t size, void (*cleanup)(void *)) {
@@ -91,8 +107,8 @@ static inline VALUE g_value_new(char type) {
   return v;
 }
 #define Qnil ((VALUE)0)
-#define Qtrue (&gruby_sdk_state.yes)
-#define Qfalse (&gruby_sdk_state.no)
+#define Qtrue (&GRUBY_MODULE.base.yes)
+#define Qfalse (&GRUBY_MODULE.base.no)
 #define NIL_P(x) ((x) == Qnil)
 static inline int RB_INTEGER_TYPE_P(VALUE v) {
   return v && (v->type == 'i' || v->type == 'U');

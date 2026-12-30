@@ -1,4 +1,5 @@
 #include <ruby.h>
+#include <time.h>
 // Deliberately exported by both example objects to test symbol isolation.
 volatile int gruby_shared_test_symbol = 1;
 static VALUE empty(VALUE self, VALUE value) {
@@ -15,10 +16,25 @@ static VALUE invalid_span(VALUE self) {
   gruby_memory_at(gruby_memory_size() - 1, 2);
   return Qnil;
 }
+static VALUE interruptible(VALUE self) {
+  fprintf(stderr, "flags waiting\n");
+  fflush(stderr);
+  for (int i = 0; i < 10000; ++i) {
+    if (gruby_interrupted()) {
+      fprintf(stderr, "flags interrupted\n");
+      rb_thread_check_ints();
+    }
+    struct timespec pause = {0, 1000000};
+    nanosleep(&pause, NULL);
+  }
+  rb_raise(rb_eRuntimeError, "missed cancellation");
+  return Qnil;
+}
 static void register_objects(VALUE);
 void Init_flags(void) {
   VALUE flags = rb_define_module("Flags");
   register_objects(flags);
+  rb_define_singleton_method(flags, "interruptible", interruptible, 0);
   rb_define_singleton_method(flags, "memory_size", memory_size, 0);
   rb_define_singleton_method(flags, "invalid_span", invalid_span, 0);
   rb_define_singleton_method(flags, "collect", collect, 1);

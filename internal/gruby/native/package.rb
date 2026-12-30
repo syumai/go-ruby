@@ -107,7 +107,7 @@ def compile(root, name, ext)
     abort "bad extension target #{feature}" unless feature.match?(%r{\A(?:[\w-]+/)*\w+\z})
     symbol = "Init_" + File.basename(feature)
     entry = "gruby_entry_" + Digest::SHA256.hexdigest(name + "/" + feature)
-    state = "-Dgruby_sdk_state=#{entry}_state"
+    state = "-DGRUBY_MODULE=#{entry}_state"
     File.open("Makefile", "a") { |f| f.puts "override CPPFLAGS += #{state}" }
     output = File.join(DEST, "modules", entry)
     abort "duplicate extension #{feature}" if File.exist?(output)

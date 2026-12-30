@@ -21,3 +21,5 @@ func (m *instance) Close() { m.Invoke(-4, nil, nil) }
 func (m *instance) Invoke(i int32, in, out []byte) int32 {
 	return int32(C.GRUBY_ENTRY(C.int(i), (*C.uchar)(unsafe.Pointer(unsafe.SliceData(in))), C.int(len(in)), (*C.uchar)(unsafe.Pointer(unsafe.SliceData(out))), C.int(len(out)), &m.vm))
 }
+
+func (m *instance) Interrupt() { m.Invoke(-5, nil, nil) }

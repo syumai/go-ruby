@@ -136,20 +136,28 @@ module GrubyExtension
     request = "I".b + args.map { |v| encoder.encode(v) }.join
     depth = Thread.current[:gruby_call_depth].to_i
     raise SystemStackError, "gruby callback nesting" if depth >= 16
-    pending = false
+    token = nil
     begin
       Thread.current[:gruby_call_depth] = depth + 1
       loop do
         result = __native_call(name, index, request, [])
-        pending = result.start_with?("B")
-        return decode(result, args, roots, name) unless pending
-        result.setbyte(0, "A".ord)
+        case result.getbyte(0)
+        when "J".ord
+          token = result.byteslice(1, 4)
+          result = "A".b + result.byteslice(5..)
+        when "B".ord # Protocols 5 and 6
+          token = "".b
+          result.setbyte(0, "A".ord)
+        else
+          token = nil
+          return decode(result, args, roots, name)
+        end
         target, method, *values = decode(result, args, roots, name)
-        request = "R".b + encoder.encode(target.__send__(method, *values))
+        request = "R".b + token + encoder.encode(target.__send__(method, *values))
       end
     ensure
       Thread.current[:gruby_call_depth] = depth
-      __native_call(name, index, "X", []) if pending
+      __native_call(name, index, "X".b + token, []) if token
     end
   end
 

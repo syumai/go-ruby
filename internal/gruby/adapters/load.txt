@@ -60,3 +60,5 @@ func (m *instance) Invoke(i int32, in, out []byte) int32 {
 	runtime.KeepAlive(out)
 	return n
 }
+
+func (m *instance) Interrupt() { m.Invoke(-5, nil, nil) }

@@ -123,11 +123,26 @@ rescue ArgumentError => e
 end
 raise unless Flags.calculate(target, 1) == 5
 def target.adjust(n)
+  raise unless Flags.collect([n]) == [n]
+  return n + 1 if n > 1
+  Flags.calculate(self, n + 1)
+end
+raise unless Flags.calculate(target, 1) == 7
+def target.adjust(n)
+  Flags.calculate(self, n)
+end
+begin
+  Flags.calculate(target, 1)
+  raise "missing callback depth limit"
+rescue SystemStackError => e
+  raise unless e.message.include?("gruby callback nesting")
+end
+target.define_singleton_method(:adjust) do |n|
   begin
-    Flags.calculate(self, n)
-    raise "recursive entry accepted"
-  rescue RuntimeError => e
-    raise unless e.message.include?("native extension call failed")
+    Flags.calculate(broken, n)
+    raise "lost nested exception"
+  rescue ArgumentError => e
+    raise unless e.message == "stopped"
   end
   n + 1
 end
