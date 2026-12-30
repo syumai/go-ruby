@@ -7,7 +7,13 @@ class IO
     end
   end
 
-  def self.console = nil
+  # CRuby validates the optional command before opening the controlling tty.
+  def self.console(*args)
+    unless args.empty? || Symbol === args.first
+      raise TypeError, "wrong argument type #{args.first.nil? ? 'nil' : args.first.class} (expected Symbol)"
+    end
+    nil
+  end
 
   alias __gruby_isatty isatty
   private :__gruby_isatty

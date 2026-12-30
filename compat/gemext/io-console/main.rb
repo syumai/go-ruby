@@ -35,5 +35,11 @@ begin
   raise "invalid mode accepted"
 rescue ArgumentError
 end
+raise unless IO.console.nil? && IO.console(:close).nil? && IO.console(:winsize).nil?
+begin
+  IO.console("close")
+  raise "non-symbol console command accepted"
+rescue TypeError
+end
 raise unless IO.console_size == IO.default_console_size
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} io-console 0.9.6 output"
