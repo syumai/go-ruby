@@ -91,13 +91,31 @@ module GuestProcess
   end
 
   def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: temporary_tree(cwd))
+    env = ENV.to_h
+    env.update(args.shift) if Hash === args.first
+    # A bounded subset of shell builtins operates on guest strings only.
+    # No PATH lookup, command substitution, shell, or host environment.
+    if args.length == 1 && String === args.first && /\A(?:echo|:)(?:[ \t]|\z)/.match?(args.first)
+      require "shellwords"
+      command = args.first
+      raise Errno::ENOENT, "shell" if command.match?(/[;&|<>`\n]/)
+      args = Shellwords.split(command)
+      if command.include?("$")
+        match = /\Aecho[ \t]+\$([A-Za-z_]\w*)\z/.match(command)
+        raise Errno::ENOENT, "shell" unless match
+        args = ["echo", *env[match[1]].to_s.split]
+      end
+    end
+    if args.first == "echo" || args.first == ":"
+      raise Errno::ENOENT, cwd unless File.directory?(cwd)
+      output = args.first == "echo" ? args.drop(1).join(" ") + "\n" : ""
+      return {"stdout"=>output, "stderr"=>"", "extra"=>"", "status"=>0}
+    end
     if args.length == 1 && String === args.first && %r{\A(?:/usr/local/bin/)?ruby[ \t]}.match?(args.first)
       raise Errno::ENOENT, "shell" if args.first.match?(/[;&|<>$`\n]/)
       require "shellwords"
       args = Shellwords.split(args.first)
     end
-    env = ENV.to_h
-    env.update(args.shift) if Hash === args.first
     exe = args.shift
     raise Errno::ENOENT, exe.to_s unless ["ruby", "/usr/local/bin/ruby"].include?(exe)
     preload = []
@@ -434,7 +452,9 @@ module Process
     alias waitpid2 wait2
   end
   def self.detach(pid)
-    waiter = GuestProcess::Task.new { wait2(pid).last }
+    # Process::Waiter inherits Thread but hides its public constructor.
+    Waiter.include GuestProcess::CooperativeThread unless Waiter < GuestProcess::CooperativeThread
+    waiter = Waiter.guest_native_new { wait2(pid).last }
     waiter.define_singleton_method(:pid) { pid }
     waiter
   end

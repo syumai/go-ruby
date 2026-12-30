@@ -96,6 +96,15 @@ func TestGuestProcesses(t *testing.T) {
    end
  end`, "true\n\"42\\n\"\nnil\n"},
 		{`require "open3"
+ p system(":", exception: true)
+ out, status = Open3.capture2({"LABEL"=>"safe value"}, 'echo $LABEL')
+ p out, status.success?
+ Open3.popen3('echo "two words"') do |i,o,e,w|
+   i.close
+   p w.class, w.value.pid == w.pid, o.read
+ end
+ p system("echo x; exit 1"), system("echo $(id)")`, "true\n\"safe value\\n\"\ntrue\nProcess::Waiter\ntrue\n\"two words\\n\"\nnil\nnil\n"},
+		{`require "open3"
  out, status = Open3.capture2e("ruby", "-e", "puts Dir.pwd; warn 'hello'", chdir: "/tmp")
  p out, status.success?`, "\"/tmp\\nhello\\n\"\ntrue\n"},
 		{`p IO.popen(["ruby","-e", "puts 42"], &:read)`, "\"42\\n\"\n"},
