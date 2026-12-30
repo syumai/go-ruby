@@ -187,7 +187,8 @@ func TestGuestProcessIsolation(t *testing.T) {
 }
 
 func TestGuestAccount(t *testing.T) {
-	r, err := Run(t.Context(), `require "etc"
+	r, err := Run(t.Context(), `$VERBOSE = true
+ require "etc"
  account = Etc.getpwuid
  group = Etc.getgrgid
  raise unless account.uid == Process.uid && account.gid == Process.gid
