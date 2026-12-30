@@ -99,6 +99,13 @@ func TestGuestProcesses(t *testing.T) {
  out, status = Open3.capture2e("ruby", "-e", "puts Dir.pwd; warn 'hello'", chdir: "/tmp")
  p out, status.success?`, "\"/tmp\\nhello\\n\"\ntrue\n"},
 		{`p IO.popen(["ruby","-e", "puts 42"], &:read)`, "\"42\\n\"\n"},
+		{`pid = spawn("ruby", "-e", "puts 42; warn :done; exit 17", [:out, :err] => "/tmp/spawn.log")
+ p Process.wait(pid) == pid, $?.class, $?.pid == pid, $?.exitstatus, File.read("/tmp/spawn.log")
+ begin; Process.wait(pid); rescue Errno::ECHILD; p :reaped; end
+ other = spawn("ruby", "-e", "exit 0")
+ child, status = Process.waitpid2
+ p child == other, $?.equal?(status), status.success?
+ p system("ruby", "-e", "exit 5"), $?.exitstatus`, "true\nProcess::Status\ntrue\n17\n\"42\\ndone\\n\"\n:reaped\ntrue\ntrue\ntrue\nfalse\n5\n"},
 		{`i,w = IO.pipe; r,o=IO.pipe
  pid=spawn("ruby",in:i,out:o)
  i.close; o.close

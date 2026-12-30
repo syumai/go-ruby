@@ -6,7 +6,13 @@ Supply vendored pure Ruby dependencies. Dynamic extensions, native threads,
 external network sockets and host subprocesses are unavailable by default. SQL pools
 are opt-in. IO.pipe uses single-threaded streams in the guest filesystem.
 [GuestProcesses](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles) enables cooperative
-tasks and synchronous Ruby children in separate Wasm sessions. Timeout uses cooperative line tracing.
+tasks and synchronous Ruby children in separate Wasm sessions.
+Blocking `Process.wait`, `waitpid`, `wait2` and `waitpid2` reap virtual
+children. CRuby supplies the resulting `Process::Status` and updates `$?`.
+Combined file redirections collect stdout followed by stderr. Guest Ractors
+run when joined. Their monitors receive exit or abort messages on join.
+The handles are guest proxies, so CRuby type checks for Ractor still differ.
+Timeout uses cooperative line tracing.
 Use Go deadlines as an outer limit. The OpenSSL compatibility layer uses
 Go crypto for SHA-family HMAC, HKDF, PBKDF2 and single-update AES-256-CTR, CBC or GCM. It does not
 provide TLS, certificates, RSA or EC keys. This is experimental hosting

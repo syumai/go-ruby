@@ -14,17 +14,6 @@ end
 module GuestProcess
   @pending = {}
   @serial = 10000
-  Status = Struct.new(:pid, :exitstatus) do
-    def success? = exitstatus.zero?
-    def exited? = true
-    def signaled? = false
-    def stopped? = false
-    def termsig = nil
-    def coredump? = false
-    def to_i = exitstatus << 8
-    def to_s = "pid #{pid} exit #{exitstatus}"
-  end
-
   def self.serial = (@serial += 1)
 
   def self.run(code)
@@ -187,16 +176,26 @@ module GuestProcess
     streams.each do |io, _|
       copies[io] ||= io.take_child_end if IO::GuestPipe === io
     end
+    files = {}
+    streams.each do |io, _|
+      files[io] = File.expand_path(io) if String === io
+    end
     pid = serial
     @pending[pid] = lambda do
       data = source ? source.read : input ? input.string : ""
       result = execute(args, data, dest&.fileno, cwd, snapshot: snapshot)
+      contents = {}
       streams.each do |io, key|
         io = copies.fetch(io, io)
         next unless io
+        if files.key?(io)
+          (contents[files[io]] ||= +"".b) << result[key]
+          next
+        end
         defined?(StringIO) && StringIO === io ? io.string << result[key] : io.write(result[key])
       end
-      Status.new(pid, result["status"])
+      contents.each { |path, bytes| File.binwrite(path, bytes) unless path == File::NULL }
+      result["status"]
     ensure
       source&.close
       copies.each_value(&:close)
@@ -217,10 +216,12 @@ module GuestProcess
     pid
   end
 
-  def self.wait(pid)
+  def self.wait(pid, flags)
+    raise ArgumentError, "unsupported guest wait flags" unless !flags || flags == 0
+    pid = @pending.each_key.first if pid == -1
     task = @pending.delete(pid)
     raise Errno::ECHILD unless task
-    [pid, task.call]
+    [pid, GrubyExtension.__child_status(pid, task.call & 255)]
   end
 
   # Keep CRuby's Thread object for identity, name and thread-local data.
@@ -418,7 +419,7 @@ module Kernel
       next if dest == File::NULL
       String === dest ? File.binwrite(dest, data) : dest.write(data)
     end
-    ok = result["status"].zero?
+    ok = GrubyExtension.__child_status(GuestProcess.serial, result["status"] & 255).success?
     raise RuntimeError, "guest Ruby exited with status #{result['status']}" if exception && !ok
     ok
   end
@@ -426,7 +427,12 @@ module Kernel
 end
 
 module Process
-  def self.wait2(pid) = GuestProcess.wait(pid)
+  class << self
+    def wait2(pid = -1, flags = 0) = GuestProcess.wait(pid, flags)
+    def wait(pid = -1, flags = 0) = wait2(pid, flags).first
+    alias waitpid wait
+    alias waitpid2 wait2
+  end
   def self.detach(pid)
     waiter = GuestProcess::Task.new { wait2(pid).last }
     waiter.define_singleton_method(:pid) { pid }
