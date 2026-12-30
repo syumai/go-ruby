@@ -5,6 +5,7 @@ import (
 	"github.com/antchfx/htmlquery"
 	"github.com/antchfx/xmlquery"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 	"strings"
 )
 
@@ -32,6 +33,45 @@ func domQuery(input, format, mode, selector string) (reply response) {
 		}
 		nodes = append(nodes, n)
 		return true
+	}
+	if mode == "fragment" && format == "html" {
+		// Keep indexes rather than recursively encoding a potentially deep tree.
+		root := &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div}
+		children, err := html.ParseFragment(strings.NewReader(input), root)
+		if err != nil {
+			return fail
+		}
+		parents := []int{}
+		var visit func(*html.Node, int) bool
+		visit = func(v *html.Node, parent int) bool {
+			name := v.Data
+			if v.Type == html.TextNode {
+				name = "text"
+			} else if v.Type == html.CommentNode {
+				name = "comment"
+			}
+			n := domNode{name, htmlquery.InnerText(v), htmlquery.OutputHTML(v, true), map[string]string{}}
+			for _, a := range v.Attr {
+				n.Attrs[a.Key] = a.Val
+			}
+			index := len(nodes)
+			if !appendNode(n) {
+				return false
+			}
+			parents = append(parents, parent)
+			for child := v.FirstChild; child != nil; child = child.NextSibling {
+				if !visit(child, index) {
+					return false
+				}
+			}
+			return true
+		}
+		for _, v := range children {
+			if !visit(v, -1) {
+				return fail
+			}
+		}
+		return response{"nodes": nodes, "parents": parents}
 	}
 	if format == "xml" {
 		root, err := xmlquery.Parse(strings.NewReader(input))

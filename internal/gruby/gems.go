@@ -154,6 +154,55 @@ func readGem(data []byte, dest, key string, locked bool, write func(string, io.R
 func extractRubyFiles(dir string, src io.Reader) error {
 	return selectRubyFiles(dir, src, writeGemFile)
 }
+
+func dependencyFile(name string) bool {
+	if nativeLibrary(name) {
+		return false
+	}
+	return strings.HasPrefix(name, "lib/") || engineFile(name) ||
+		(!strings.Contains(name, "/") && (strings.HasSuffix(name, ".gemspec") || notice.MatchString(name)))
+}
+
+func nativeLibrary(name string) bool {
+	switch filepath.Ext(name) {
+	case ".so", ".dll", ".bundle", ".dylib":
+		return true
+	}
+	return false
+}
+
+// Rails engines load application classes, templates, translations and migrations
+// from the installed gem at runtime. Keep credentials and development trees out.
+func engineFile(name string) bool {
+	ext := filepath.Ext(name)
+	switch {
+	case strings.HasPrefix(name, "web/locales/"):
+		return ext == ".yml" || ext == ".yaml"
+	case strings.HasPrefix(name, "web/views/"):
+		return ext == ".erb"
+	case strings.HasPrefix(name, "web/assets/"):
+		switch ext {
+		case ".js", ".css", ".svg", ".png", ".ico", ".gif", ".woff", ".woff2":
+			return true
+		}
+		return false
+	case strings.HasPrefix(name, "app/assets/"):
+		return strings.HasPrefix(name, "app/assets/javascripts/") && ext == ".js"
+	case strings.HasPrefix(name, "app/views/"):
+		switch ext {
+		case ".erb", ".haml", ".slim", ".builder", ".jbuilder", ".ruby", ".raw", ".html", ".text", ".xml", ".json":
+			return true
+		}
+		return false
+	case strings.HasPrefix(name, "app/"), strings.HasPrefix(name, "db/migrate/"),
+		strings.HasPrefix(name, "config/initializers/"), strings.HasPrefix(name, "config/routes/"):
+		return ext == ".rb"
+	case strings.HasPrefix(name, "config/locales/"):
+		return ext == ".rb" || ext == ".yml" || ext == ".yaml"
+	}
+	return name == "config/routes.rb" || name == "VERSION"
+}
+
 func selectRubyFiles(dir string, src io.Reader, write func(string, io.Reader) error) error {
 	files := tar.NewReader(io.LimitReader(src, 512<<20))
 	for {
@@ -185,12 +234,11 @@ func selectRubyFiles(dir string, src io.Reader, write func(string, io.Reader) er
 			continue
 		}
 		prefix, _, _ := strings.Cut(n, "/")
-		javascript := strings.HasPrefix(n, "app/assets/javascripts/") && strings.HasSuffix(n, ".js")
-		if !javascript && prefix != "lib" && prefix != "data" && prefix != "stdlib" && prefix != "core" && !notice.MatchString(n) {
+
+		if !engineFile(n) && prefix != "lib" && prefix != "data" && prefix != "stdlib" && prefix != "core" && !notice.MatchString(n) {
 			continue
 		}
-		switch filepath.Ext(n) {
-		case ".so", ".dll", ".bundle", ".dylib":
+		if nativeLibrary(n) {
 			continue
 		}
 		if err = write(filepath.Join(dir, n), files); err != nil {

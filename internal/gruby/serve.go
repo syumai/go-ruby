@@ -22,7 +22,7 @@ import (
 )
 
 // Shared by the CLI and generated servers. Explicit flags follow defaults.
-var rackLimits = []string{"workers", "max-requests", "max-memory", "max-inflight", "stream", "prewarm", "snapshot", "shutdown-timeout"}
+var rackLimits = []string{"workers", "jobs", "max-requests", "max-memory", "max-inflight", "stream", "prewarm", "snapshot", "shutdown-timeout"}
 
 func rackEnv() []string {
 	var args []string
@@ -41,10 +41,14 @@ func serve(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 	return serveFS(ctx, args, out, diagnostics, nil, nil)
 }
 
-func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, embedded fs.FS, prepare func(string) (fs.FS, error)) int {
+func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, embedded fs.FS, prepare func(string, bool) (fs.FS, error)) int {
 	f := flag.NewFlagSet("gruby serve", flag.ContinueOnError)
 	f.SetOutput(diagnostics)
 	var root string
+	var rails bool
+	if prepare != nil {
+		f.BoolVar(&rails, "rails", false, "include Rails application, config, schema and public assets")
+	}
 	var watch time.Duration
 	if embedded == nil {
 		f.DurationVar(&watch, "watch", 0, "reload an explicit -root on change (e.g. 1s)")
@@ -129,10 +133,13 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 		entry = f.Arg(0)
 	}
 	fail := func(err error) int { fmt.Fprintln(diagnostics, err); return 1 }
+	if rails && root != "" {
+		return fail(errors.New("-rails and -root are mutually exclusive"))
+	}
 	cfg.FS = embedded
 	if embedded == nil {
 		if root == "" && prepare != nil {
-			dir, err := prepare(entry)
+			dir, err := prepare(entry, rails)
 			if err != nil {
 				return fail(err)
 			}

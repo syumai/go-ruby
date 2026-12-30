@@ -227,7 +227,7 @@ func stage(src fs.FS, root snapshot, testing bool, args []string) ([]string, err
 	return files, nil
 }
 
-func rackProject(ctx context.Context, entry string) (fs.FS, error) {
+func rackProject(ctx context.Context, entry string, rails bool) (fs.FS, error) {
 	base := filepath.Dir(entry)
 	src, err := os.OpenRoot(base)
 	if err != nil {
@@ -238,7 +238,12 @@ func rackProject(ctx context.Context, entry string) (fs.FS, error) {
 	if _, err := stage(src.FS(), s, false, []string{entry}); err != nil {
 		return nil, err
 	}
-	if filepath.Base(entry) != "app.rb" {
+	if rails {
+		if err := stageRails(src.FS(), s); err != nil {
+			return nil, err
+		}
+	}
+	if !rails && filepath.Base(entry) != "app.rb" {
 		if app, e := src.ReadFile("app.rb"); e == nil {
 			s["app.rb"] = app
 		} else if !os.IsNotExist(e) {

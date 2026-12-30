@@ -58,6 +58,11 @@ runs the [RubyGems and Bundler unit suites](compat/README.md#rubygems-and-bundle
 with `make compat-tools`. These selected upstream files exercise the embedded
 tools, including Gemfile evaluation, dependency resolution and lockfiles.
 
+Run [the Rails integration test](compat/rails) with `make compat-rails`.
+It builds an eager-loaded Rails application, removes its sources and drives
+the executable through a form, database transaction, delayed job, outgoing
+mail and inbound mailbox processing.
+
 Separate jobs exercise 67 isolated library cases and 22 selected upstream
 suites. The [baseline report](https://github.com/syumai/go-ruby-examples/blob/a4d17958b74628ae69ec0aec36bef0d3bee019e1/results/README.md)
 records 5,583 tests with 18 skips or omissions and no failures. Additional RSpec
@@ -146,6 +151,12 @@ boot independent interpreters. Each worker has separate Ruby state and
 runs application initialization. An interrupted evaluation retires the
 affected worker. Its next request boots a fresh VM. Use separate handlers
 for separate tenants.
+
+For an application with a conventional Rails layout, use
+`gruby rack build -rails -list config.ru` to inspect the inputs, then
+`gruby rack build -rails -jobs 200 -o server config.ru`.
+See [Rails packaging and Active Job](docs/packaging.md#rails-and-native-gems)
+for dependency and configuration requirements.
 
 For cooperative tasks, start a single persistent worker with
 `gruby rack run -jobs 200 config.ru` or run a built server with

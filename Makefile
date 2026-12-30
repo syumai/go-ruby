@@ -8,6 +8,9 @@ gruby:
 	go build $(GOFLAGS_RUBY) -ldflags="-s -w" -o bin/gruby ./cmd/gruby
 test:
 	go test $(GOFLAGS_RUBY) ./...
+ifeq ($(strip $(CASES)),)
+compat: compat-rails
+endif
 compat: gruby
 	python3 -B -m unittest discover -s compat
 	python3 compat/run.py $(CASES)
@@ -28,3 +31,9 @@ sync:
 	sh scripts/sync.sh "$(RUBY_WASM)"
 stdlib:
 	cp "$(RUBY_WASM)/ruby-stdlib.zip" internal/stdlib.zip
+
+.PHONY: compat-rails
+compat-rails: gruby
+	mkdir -p bin/compat
+	python3 -B compat/rails/run.py >bin/compat/rails.log 2>&1 || { cat bin/compat/rails.log; exit 1; }
+	cat bin/compat/rails.log

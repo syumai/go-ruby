@@ -78,3 +78,19 @@ func TestMinitestNotice(t *testing.T) {
 		t.Fatal(string(got), err)
 	}
 }
+
+func TestRailsEngineFiles(t *testing.T) {
+	for name, want := range map[string]bool{
+		"app/models/article.rb": true, "app/jobs/export_job.rb": true,
+		"app/views/posts/show.html.erb": true, "app/controllers/posts_controller.rb": true,
+		"config/routes.rb": true, "config/locales/ja.yml": true,
+		"db/migrate/01_posts.rb": true, "config/master.key": false,
+		"config/database.yml": false, "config/credentials.yml.enc": false,
+		"app/views/.env": false, "app/assets/javascripts/private.yml": false,
+		"app/controllers/helper.so": false, "lib/private.bundle": false,
+	} {
+		if dependencyFile(name) != want {
+			t.Errorf("unexpected packaging decision for %q", name)
+		}
+	}
+}

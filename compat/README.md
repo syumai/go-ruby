@@ -34,6 +34,13 @@ check errors without a database host, and Active Record uses in-memory SQLite
 with its background reaper disabled. Loofah checks read-only fragment queries.
 Mutable DOM operations and Loofah sanitization are outside this coverage.
 
+## Rails executable
+
+`make compat-rails` builds the [integration fixture](rails/) and runs
+its HTTP checks. The full `make compat` target also runs this check and
+CI publishes `bin/compat/rails.log` with the library reports. The fixture explicitly exercises each
+engine because `rails/all` can rescue a missing dependency during boot.
+
 ## RubyGems and Bundler upstream tests
 
 Run both tool suites, one of them, or a selection with extra files.

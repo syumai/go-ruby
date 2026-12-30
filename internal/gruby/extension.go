@@ -476,7 +476,9 @@ func runExtended(ctx context.Context, server bool, args []string, in *os.File, o
 	f.SetOutput(diag)
 	paths := extensionFlags(f)
 	var runtimeArgs []string
+	var rails bool
 	if server {
+		f.BoolVar(&rails, "rails", false, "include Rails application inputs")
 		for _, name := range append([]string{"addr", "data-dir", "env", "I", "db"}, rackLimits...) {
 			f.Func(name, "Rack option", func(v string) error { runtimeArgs = append(runtimeArgs, "-"+name, v); return nil })
 		}
@@ -485,6 +487,9 @@ func runExtended(ctx context.Context, server bool, args []string, in *os.File, o
 		return 2
 	}
 	var build []string
+	if rails {
+		build = append(build, "-rails")
+	}
 	for _, path := range *paths {
 		build = append(build, "-ext", path)
 	}

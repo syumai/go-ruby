@@ -1,0 +1,4 @@
+<%= form_with url: messages_path, local: true do |form| %>
+  <%= form.text_field :body %>
+<% end %>
+<%= sanitize "<b>rich</b><script>ignored</script>" %>

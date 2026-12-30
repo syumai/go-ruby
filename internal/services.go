@@ -23,6 +23,9 @@ var htmlPolicy = railsPolicy()
 // Preserve quotes in text for ActionView's context-dependent escaping.
 // Attribute values and angle brackets remain escaped by the sanitizer.
 func railsHTML(input string, attrs []string) string {
+	return filteredHTML(input, attrs, nil)
+}
+func filteredHTML(input string, attrs, tags []string) string {
 	// Rails keeps the text inside discarded script and style elements.
 	// Escape raw text before the policy sees it so markup stays inert.
 	if strings.Contains(input, "<") {
@@ -67,10 +70,17 @@ func railsHTML(input string, attrs []string) string {
 			return b.String()
 		}
 		raw := string(z.Raw())
+		var token html.Token
+		if typ == html.StartTagToken || typ == html.EndTagToken || typ == html.SelfClosingTagToken {
+			token = z.Token()
+			if tags != nil && !slices.Contains(tags, token.Data) {
+				continue
+			}
+		}
 		if typ == html.TextToken {
 			raw = strings.ReplaceAll(strings.ReplaceAll(raw, "&#34;", "\""), "&#39;", "'")
 		} else if attrs != nil && (typ == html.StartTagToken || typ == html.SelfClosingTagToken) {
-			t := z.Token()
+			t := token
 			kept := t.Attr[:0]
 			for _, a := range t.Attr {
 				if slices.Contains(attrs, a.Key) {
@@ -91,7 +101,7 @@ type serviceRequest struct {
 	Payload                                               string
 	ID                                                    int
 	Args                                                  []any
-	Attributes                                            []string
+	Attributes, Tags                                      []string
 }
 
 // The guest cannot load libxml2. Parse HTML with the Go HTML5 tokenizer.
@@ -130,7 +140,7 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	case "dom":
 		return f.respond(name, flags, domQuery(q.HTML, q.Format, q.Mode, q.Selector))
 	case "sanitize":
-		text = railsHTML(q.HTML, q.Attributes)
+		text = filteredHTML(q.HTML, q.Attributes, q.Tags)
 	case "strip":
 		text = textPolicy.Sanitize(q.HTML)
 	case "parse":

@@ -89,7 +89,7 @@ func (s snapshot) gitTree(ctx context.Context, sources map[string]string, key, r
 			return fmt.Errorf("invalid git dependency file %q", h.Name)
 		}
 		h.Name = prefix + h.Name
-		if !strings.HasPrefix(h.Name, "lib/") && (strings.Contains(h.Name, "/") || !strings.HasSuffix(h.Name, ".gemspec") && !notice.MatchString(h.Name)) {
+		if !dependencyFile(h.Name) {
 			continue
 		}
 		b, err := io.ReadAll(tr)

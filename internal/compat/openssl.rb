@@ -6,6 +6,10 @@ require 'digest/sha1'
 require 'digest/sha2'
 module OpenSSL
   class OpenSSLError < StandardError; end
+  # Offline clients include this exception in their rescue lists.
+  module SSL
+    class SSLError < OpenSSLError; end
+  end
   def self.dispatch(op,key,iv,data,aad='', iterations: 0, length: 0)
     req = {op: op, iterations: iterations, length: length, aad: [aad].pack('m0'), key: [key].pack('m0'), iv: [iv].pack('m0'), data: [data].pack('m0')}
     File.binwrite('/.crypto-in', JSON.generate(req))

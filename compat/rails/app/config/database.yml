@@ -1,0 +1,4 @@
+production:
+  adapter: sqlite3
+  database: ":memory:"
+  reaping_frequency: 0

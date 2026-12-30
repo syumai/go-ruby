@@ -237,7 +237,9 @@ func (s snapshot) localTree(src fs.FS, dir string) error {
 			return err
 		}
 		if d.IsDir() {
-			if n != dir && n != dir+"/lib" && !strings.HasPrefix(n, dir+"/lib/") {
+			rel := strings.TrimPrefix(n, dir+"/")
+			top, _, _ := strings.Cut(rel, "/")
+			if n != dir && top != "lib" && top != "app" && top != "config" && top != "db" && top != "web" {
 				return fs.SkipDir
 			}
 			return nil
@@ -245,7 +247,8 @@ func (s snapshot) localTree(src fs.FS, dir string) error {
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("unsupported local input %q", n)
 		}
-		if !strings.HasPrefix(n, dir+"/lib/") && !strings.HasSuffix(n, ".gemspec") && !notice.MatchString(d.Name()) {
+		rel := strings.TrimPrefix(n, dir+"/")
+		if !dependencyFile(rel) {
 			return nil
 		}
 		data, err := fs.ReadFile(src, n)

@@ -11,7 +11,23 @@ module Nokogiri
     end
 
     class Node
+      module SaveOptions
+        AS_HTML = 64
+      end
       attr_reader :name, :text
+      attr_accessor :parent
+      def children = (@children ||= NodeSet.new)
+      def elements = NodeSet.new(children.reject { |n| n.text? || n.name == "comment" })
+      def text? = name == "text"
+      def ancestors
+        result = NodeSet.new
+        node = parent
+        while node
+          result << node
+          node = node.parent
+        end
+        result
+      end
       alias inner_text text
       alias content text
       def initialize(data, format)
@@ -19,7 +35,7 @@ module Nokogiri
         @format = format
       end
       def [](key) = @attrs[key.to_s]
-      def to_html = @markup
+      def to_html(save_with: nil) = @markup
       alias to_xml to_html
       alias to_s to_html
       def xpath(path) = query("xpath", path)
@@ -87,8 +103,23 @@ module Nokogiri
     def self.parse(...) = Document.parse(...)
   end
   module HTML4
-    class Document < XML::Document; end
+    class Document < XML::Document
+      def fragment(source) = DocumentFragment.new(self, source)
+    end
     class DocumentFragment < XML::DocumentFragment
+      def children
+        return @children if @children
+        data = GoServices.request(op: "dom", html: @markup, format: "html", mode: "fragment")
+        raise XML::SyntaxError, data["error"] if data["error"]
+        nodes = data.fetch("nodes").map { |row| XML::Node.new(row, "html") }
+        @children = XML::NodeSet.new
+        data.fetch("parents").each_with_index do |index, i|
+          node = nodes.fetch(i)
+          node.parent = index < 0 ? self : nodes.fetch(index)
+          node.parent.children << node
+        end
+        @children
+      end
       def self.parse(source) = new(Document.new, source)
     end
     def self.parse(...) = Document.parse(...)

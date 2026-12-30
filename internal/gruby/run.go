@@ -45,8 +45,8 @@ func Run(ctx context.Context, args []string, in *os.File, out, diagnostics io.Wr
 				if hasExtensions(args[2:]) {
 					return runExtended(ctx, true, args[2:], in, out, diagnostics)
 				}
-				return serveFS(ctx, args[2:], out, diagnostics, nil, func(entry string) (fs.FS, error) {
-					return rackProject(ctx, entry)
+				return serveFS(ctx, args[2:], out, diagnostics, nil, func(entry string, rails bool) (fs.FS, error) {
+					return rackProject(ctx, entry, rails)
 				})
 			}
 			if len(args) >= 2 && args[1] == "build" {

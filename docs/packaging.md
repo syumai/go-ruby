@@ -22,7 +22,9 @@ gruby rack build -root app -I '/vendor/*/lib' -o server config.ru
 
 Each non-comment line in gems.txt lists the gem name, version and lowercase
 SHA-256 digest separated by spaces. Include transitive dependencies.
-The installer includes JavaScript modules under `app/assets/javascripts`
+The installer retains engine classes in `app/`, common view formats, routes,
+initializers, translations, migrations, root VERSION files and selected
+web dashboard resources. It includes JavaScript modules under `app/assets/javascripts`
 so a build can stage selected files for local browser use. The
 [Rails example](https://github.com/syumai/go-ruby-examples/tree/main/rails)
 uses this for Turbo and Stimulus. The installer populates a new directory from RubyGems.org and checks
@@ -91,6 +93,46 @@ For trusted code only, `-db pg=PG_DSN` and `-db mysql2=MYSQL_DSN` grant
 SQL access using connection strings from the named host variables.
 
 ## Rails and native gems
+
+From a project containing `config.ru`, `config/application.rb` and verified
+dependencies, inspect the input list before building. Supply a checksummed
+`gems.txt` or use the supported frozen Gemfile.lock workflow below.
+
+```sh
+gruby rack build -rails -list config.ru
+gruby rack build -rails -env RAILS_ENV=production -env SECRET_KEY_BASE -jobs 200 -o server config.ru
+```
+
+Run with a runtime `SECRET_KEY_BASE` in your environment.
+
+```sh
+./server
+```
+
+`gruby rack run -rails` uses the same file selection. The flag adds app
+classes and templates, initializers, routes, locales, environment settings,
+selected YAML configuration, schema, migrations and common static asset
+formats. Precompile assets separately. The normal `lib/` tree is included.
+Rails master keys, credential files under config, log, storage and existing
+SQLite databases under db are excluded. Check the file list and contents,
+especially `config/database.yml`, `config/storage.yml` and `lib/`, for
+embedded secrets. Read secrets from explicitly passed environment variables.
+Use a separately prepared `-root` tree for other layouts. These flags are
+mutually exclusive.
+
+For deferred Active Job execution add the following to config/application.rb
+after loading Rails, before initializing the application.
+
+```ruby
+require "wasi/active_job"
+# Inside your Rails::Application subclass
+config.active_job.queue_adapter = :wasi
+```
+
+The `-jobs` interval is in milliseconds. Use one persistent worker. Jobs
+share that worker with requests. Enqueued arguments are serialized at
+enqueue time. Restarting loses queued jobs. See the [tested flows and
+limitations](../compat/rails/README.md) before selecting this adapter.
 
 The [Rails example](https://github.com/syumai/go-ruby-examples/tree/main/rails)
 uses Rails 8.1.4.1, Action View, encrypted cookies and Active Record.

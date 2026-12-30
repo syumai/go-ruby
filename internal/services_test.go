@@ -19,3 +19,10 @@ func TestRailsHTML(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRailsMarkupRestrictions(t *testing.T) {
+	got := filteredHTML(`<div><strong class="ok" id="x">world</strong></div>`, []string{"class"}, []string{"strong"})
+	if got != `<strong class="ok">world</strong>` {
+		t.Fatal(got)
+	}
+}

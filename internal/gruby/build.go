@@ -96,11 +96,13 @@ func buildProgram(ctx context.Context, tree fs.FS, server bool, args []string, o
 	root := f.String("root", "", "directory to embed in full")
 	output := f.String("o", "app", "output executable, outside the guest root")
 	var defaults []string
+	var rails bool
 	if server {
+		f.BoolVar(&rails, "rails", false, "include Rails application, config, schema and public assets")
 		for _, name := range rackLimits {
 			f.Func(name, "default Rack worker setting", func(value string) error {
 				n, err := strconv.Atoi(value)
-				if err != nil || n < 0 || name == "workers" && n == 0 || name == "max-memory" && n > 256<<20 || name == "snapshot" && n > 2 || (name == "prewarm" || name == "stream") && n > 1 || name == "shutdown-timeout" && n > 86400 {
+				if err != nil || n < 0 || name == "workers" && n == 0 || name == "max-memory" && n > 256<<20 || name == "snapshot" && n > 2 || (name == "prewarm" || name == "stream") && n > 1 || name == "shutdown-timeout" && n > 86400 || name == "jobs" && n > 60000 {
 					return fmt.Errorf("invalid %s", name)
 				}
 				defaults = append(defaults, "-"+name, value)
@@ -142,12 +144,15 @@ func buildProgram(ctx context.Context, tree fs.FS, server bool, args []string, o
 		}
 	}
 	fail := func(err error) int { fmt.Fprintln(diag, err); return 1 }
+	if rails && *root != "" {
+		return fail(errors.New("-rails and -root are mutually exclusive"))
+	}
 	if server && *root == "" {
 		file := f.Arg(0)
 		if file == "" {
 			file = "config.ru"
 		}
-		dir, err := rackProject(ctx, file)
+		dir, err := rackProject(ctx, file, rails)
 		if err != nil {
 			return fail(err)
 		}
