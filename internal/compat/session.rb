@@ -151,3 +151,55 @@ module WASIPortReceive
   end
 end
 Ractor::Port.prepend(WASIPortReceive)
+
+# Path-based chmod on private guest files. The service declines mounted
+# storage and special mode bits, which WASI cannot safely emulate.
+module WASIPathPermissions
+  def chmod(mode, *files)
+    super
+  rescue Errno::ENOSYS, Errno::ENOTSUP
+    require "go_services"
+    files.each do |file|
+      path = File.absolute_path(file)
+      result = GoServices.request(op: "chmod", payload: path, id: mode.to_int)
+      case result["error"]
+      when nil then @gruby_guest_modes = true
+      when "ENOENT" then raise Errno::ENOENT, path
+      when "EINVAL" then raise Errno::EINVAL, path
+      when "ENOTSUP" then raise Errno::ENOTSUP, path
+      else raise Errno::EACCES, path
+      end
+    end
+    files.size
+  end
+
+  def stat(file)
+    info = super
+    if @gruby_guest_modes && (bits = guest_mode(file))
+      info.extend(GuestStatPermissions)
+      info.instance_variable_set(:@guest_permissions, bits)
+    end
+    info
+  end
+
+  {readable?: 0o400, writable?: 0o200, executable?: 0o100}.each do |predicate, bit|
+    define_method(predicate) do |file|
+      bits = guest_mode(file) if @gruby_guest_modes
+      bits ? (bits & bit) != 0 : super(file)
+    end
+  end
+
+  module GuestStatPermissions
+    def mode = (super & ~0o777) | @guest_permissions
+    def readable? = (mode & 0o400) != 0
+    def writable? = (mode & 0o200) != 0
+    def executable? = (mode & 0o100) != 0
+  end
+
+  private
+  def guest_mode(file)
+    return if IO === file
+    GoServices.request(op: "guest_mode", payload: File.absolute_path(file))["value"]
+  end
+end
+File.singleton_class.prepend(WASIPathPermissions)

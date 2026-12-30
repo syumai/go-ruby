@@ -129,6 +129,10 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	}
 	var text string
 	switch q.Op {
+	case "guest_mode":
+		return f.respond(name, flags, f.guestMode(q.Payload))
+	case "chmod":
+		return f.respond(name, flags, f.chmodGuest(q.Payload, q.ID))
 	case "ruby":
 		return f.childProcess(name, flags, q)
 	case "extension":

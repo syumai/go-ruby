@@ -29,6 +29,8 @@ type guestFS struct {
 	transport *base.MemFS
 	db        dbState
 	sendMail  func(string, []string, []byte) error
+
+	checkModes bool
 }
 
 func (f *guestFS) Close() error {
@@ -150,5 +152,5 @@ func (f *guestFS) OpenFile(name string, flags int, perm os.FileMode) (base.File,
 		}
 		return f.transport.OpenFile(name, flags, perm)
 	}
-	return f.FS.OpenFile(name, flags, perm)
+	return f.openGuest(name, flags, perm)
 }
