@@ -40,7 +40,7 @@ type instance struct {
 // Set owns the modules for a single reactor.
 type Set map[string]instance
 
-var method = regexp.MustCompile(`^(\+?[A-Z][A-Za-z0-9_]*(?:::\+?[A-Z][A-Za-z0-9_]*)*)([.#@])([A-Za-z_][A-Za-z0-9_]*[!?]?)/([0-4*])$`)
+var method = regexp.MustCompile(`^(\+?[A-Z][A-Za-z0-9_]*(?:::\+?[A-Z][A-Za-z0-9_]*)*)([.#@~])([A-Za-z_][A-Za-z0-9_]*[!?]?)/([0-4*])$`)
 
 var subclass = regexp.MustCompile(`^!([A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*)<([A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*)$`)
 
@@ -120,7 +120,7 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 		b.WriteString(classes.String())
 		for i, e := range entries {
 			match := method.FindStringSubmatch(e)
-			key, _, _ := strings.Cut(strings.Replace(e, "#", ".", 1), "/")
+			key, _, _ := strings.Cut(strings.NewReplacer("#", ".", "~", ".").Replace(e), "/")
 			if match == nil || seen[key] {
 				return nil, fmt.Errorf("%s: invalid or duplicate method %q", name, e)
 			}
@@ -130,7 +130,10 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 				args = strings.Join([]string{"a", "b", "c", "d"}[:match[4][0]-'0'], ",")
 			}
 			receiver := "self."
-			if match[2] != "." {
+			if match[2] == "~" && version != "!5" {
+				return nil, fmt.Errorf("invalid callback protocol")
+			}
+			if match[2] != "." && match[2] != "~" {
 				receiver = ""
 			}
 			parts := strings.Split(match[1], "::")
@@ -157,6 +160,9 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 			call := invoke
 			if version == "!5" {
 				call = "managed"
+				if match[2] == "~" {
+					call = "resumable"
+				}
 			}
 			fmt.Fprintf(&b, " ::GrubyExtension.%s(%q,%d,[%s])\n", call, name, i, args)
 			if html {

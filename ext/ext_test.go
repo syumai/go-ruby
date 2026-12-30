@@ -170,3 +170,38 @@ func TestObjectTable(t *testing.T) {
 		t.Fatal(src)
 	}
 }
+
+type paused struct {
+	steps, aborted int
+}
+
+func (m *paused) Invoke(i int32, _, _ []byte) int32 {
+	switch i {
+	case -2:
+		m.aborted++
+		return 1
+	case 1:
+		return -3
+	}
+	m.steps++
+	return Limit + 7
+}
+func (*paused) Close() {}
+
+func TestCallbackOwnership(t *testing.T) {
+	var gate Gate
+	m := new(paused)
+	a, b := gate.Wrap(m), gate.Wrap(m)
+	if a.Invoke(0, nil, nil) != 7 || a.Invoke(1, nil, nil) >= 0 ||
+		b.Invoke(0, nil, nil) >= 0 || b.Invoke(-1, nil, nil) >= 0 || m.steps != 1 {
+		t.Fatal("shared pending callback", m)
+	}
+	a.Close()
+	if m.aborted != 1 || b.Invoke(0, nil, nil) != 7 {
+		t.Fatal("pending callback not released", m)
+	}
+	b.Close()
+	if m.aborted != 2 {
+		t.Fatal("missing abort", m)
+	}
+}

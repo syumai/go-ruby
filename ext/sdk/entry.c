@@ -52,7 +52,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
         return -1;
       memcpy(out + used, m.owner->ptr, owner_len);
       used += owner_len;
-      out[used++] = m.both == 2 ? '@' : m.both ? '#' : '.';
+      out[used++] = m.both == 3 ? '~' : m.both == 2 ? '@' : m.both ? '#' : '.';
       memcpy(out + used, m.name, name_len);
       used += name_len;
       out[used++] = '/';
@@ -117,8 +117,12 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
   }
   return g_result(r, out, cap);
 }
+#include <ruby/continuation.h>
+
 __attribute__((visibility("default"))) int
 GRUBY_ENTRY(int i, unsigned char *in, int n, unsigned char *out, int cap) {
+  if (i == -2)
+    return g_step(i, NULL, 0, NULL);
   if (i < 0)
     return dispatch(i, in, n, out, cap);
   // Protocol 3 borrows the current linear memory and a checked frame from
@@ -130,6 +134,9 @@ GRUBY_ENTRY(int i, unsigned char *in, int n, unsigned char *out, int cap) {
   if (len > 65536 || size != 65536 || (uint64_t)src + len > (size_t)n ||
       (uint64_t)dst + size > (size_t)n)
     return -1;
+  if (g_job.phase != G_IDLE ||
+      (i < gruby_sdk_state.method_count && gruby_sdk_state.methods[i].both == 3))
+    return g_step(i, in + src, len, in + dst);
   gruby_sdk_state.memory = in;
   gruby_sdk_state.memory_size = n;
   gruby_sdk_state.frame = out;

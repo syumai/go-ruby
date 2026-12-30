@@ -165,8 +165,7 @@ Allow up to 64 KiB each for argument metadata and encoded output. Borrowed
 input bytes do not count toward this limit. Calls support 16 levels of nesting,
 4,096 array and hash slots across a call and 128 methods per module.
 The SDK also uses fixed storage for intermediate values and strings.
-See [demo.c](../examples/ext/demo.c). Arbitrary `rb_funcall` callbacks and
-custom GC hooks are outside the SDK.
+See [demo.c](../examples/ext/demo.c). Custom GC hooks are outside the SDK.
 
 The package copies the source directory's `LICENSE`. Include all required
 library notices in the package's `LICENSE` before building the app.
@@ -187,8 +186,23 @@ The usual 4,096-value and frame limits still apply.
 `return gruby_return_call(receiver, rb_intern("reverse"), 0, NULL);`
 asks the wrapper to dispatch a public Ruby method once native code has
 returned and released memory. The Ruby result or exception goes to the
-caller. Nested calls are limited to 16. A native stack frame cannot
-resume after guest execution. See [the methods](../examples/ext/flags.c)
+caller. Nested calls are limited to 16.
+
+For synchronous `rb_funcall`, register a singleton method with
+`gruby_define_callback_method(module, "calculate", calculate, 2)`.
+The SDK starts a native thread per invocation. Each callback suspends that
+thread, runs the method inside the original CRuby VM and resumes C with the
+return value. A Ruby exception unwinds the native invocation. VM teardown
+also wakes and joins a suspended worker. It cannot interrupt arbitrary
+running native code.
+
+Callback methods have no direct linear memory access. Integers, floats,
+symbols and booleans are available in C. Strings are read-only snapshots.
+Other guest objects are opaque references that can be passed back to Ruby.
+The 64 KiB input budget includes copied strings and callback replies.
+A suspended module rejects concurrent and recursive entry, including
+other VMs sharing a linked module. Use `load` for per-VM isolation.
+Callbacks can call other modules. See [the methods](../examples/ext/flags.c)
 and [integration assertions](../examples/ext/both.rb).
 
 New native packages identify the exact SDK header digest and detected

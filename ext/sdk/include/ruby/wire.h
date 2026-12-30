@@ -52,6 +52,12 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
     gruby_sdk_state.saved += size;
     break;
   }
+  case 'u':
+  case 's':
+    v = rb_str_new((char *)data, len);
+    v->encoding = in[0];
+    v->frozen = true;
+    break;
   case 'Y':
     v = rb_str_new((char *)data, len);
     v->type = T_SYMBOL;
@@ -59,7 +65,7 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
   case 'D':
   case 'T':
   case 'S': {
-    if ((in[0] == 'D' ? len <= 4 : len != 4) ||
+    if (!gruby_sdk_state.frame || (in[0] == 'D' ? len <= 4 : len != 4) ||
         g_word(data) >= g_word(gruby_sdk_state.frame + 28))
       g_fail();
     unsigned char *ref = gruby_sdk_state.frame + 32 + 12 * g_word(data);

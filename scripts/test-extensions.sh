@@ -9,6 +9,9 @@ cd examples/ext
 unset GRUBYNATIVE
 "$gruby" ext sdk "$work/sdk"
 test -f "$work/sdk/include/ruby.h"
+cc -pthread -I"$work/sdk/include" -DGRUBY_INIT=Init_flags -DGRUBY_ENTRY=callback_entry \
+  flags.c "$work/sdk/entry.c" ../../ext/testdata/abort.c -o "$work/abort"
+"$work/abort"
 "$gruby" ext build -o "$work/flags" flags.c
 "$gruby" ext build -o "$work/native" demo.c
 check_extension() {

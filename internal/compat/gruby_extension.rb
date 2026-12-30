@@ -29,54 +29,66 @@ module GrubyExtension
       if @refs.key?(value)
         return record("r", [@refs[value]].pack("V"))
       end
-      tag, data = case value
-                  when Array, Hash
-                    hash = Hash === value
-                    values = hash ? value.flat_map { |k, v| [@roots ? k : k.to_s, v] } : value
-                    raise ArgumentError, "too many elements" if values.size > 4096
-                    body = [values.size].pack("V")
-                    values.each { |item| body << encode(item, depth + 1) }
-                    kind = hash ? "H" : "A"
-                    [@roots && value.frozen? ? kind.downcase : kind, body]
-                  when Symbol
-                    raise TypeError if !@roots && depth.zero?
-                    @roots ? ["Y", value.to_s.b] : ["o", ""]
-                  when String
-                    utf8 = value.encoding == Encoding::UTF_8
-                    if @strings
-                      @strings << value
-                      [utf8 ? "T" : "S", [@strings.length - 1].pack("V")]
-                    else
-                      [utf8 ? "u" : "s", value.b]
-                    end
-                  when Integer
-                    raise RangeError unless value.between?(-(1 << 63), (1 << 64)-1)
-                    [value.bit_length > 63 ? "U" : "i", value.to_s]
-                  when Float then ["d", [value].pack("E")]
-                  when nil then ["n", ""]
-                  when true then ["t", ""]
-                  when false then ["f", ""]
-                  else
-                    if @roots && (tag = GrubyExtension.__tag(value))
-                      type = tag.delete_prefix(@owner + "\0")
-                      raise TypeError, "foreign TypedData" if type == tag
-                      @strings << value
-                      body = [@strings.length - 1].pack("V") + type
-                      if @managed
-                        slots = value.instance_variable_get(:@__gruby_refs)
-                        body << "\0" << encode_slots(slots) if slots
-                      end
-                      ["D", body]
-                    else
-                      raise TypeError, "unsupported extension argument" if depth.zero?
-                      ["o", ""]
-                    end
-                  end
+      tag, data = encode_value(value, depth)
       raise ArgumentError, "too many extension values" if @next >= 4096
       @roots << value if @roots
       @refs[value] = @next
       @next += 1
       record(tag, data)
+    end
+
+    def encode_value(value, depth)
+      # A callback can outlive the current linear memory mapping. Keep
+      # mutable containers in Ruby and pass opaque identity handles.
+      if @managed == :callback
+        case value
+        when String, Integer, Float, Symbol, nil, true, false
+        else return ["o", ""]
+        end
+      end
+      case value
+      when Array, Hash
+        hash = Hash === value
+        values = hash ? value.flat_map { |k, v| [@roots ? k : k.to_s, v] } : value
+        raise ArgumentError, "too many elements" if values.size > 4096
+        body = [values.size].pack("V")
+        values.each { |item| body << encode(item, depth + 1) }
+        kind = hash ? "H" : "A"
+        [@roots && value.frozen? ? kind.downcase : kind, body]
+      when Symbol
+        raise TypeError if !@roots && depth.zero?
+        @roots ? ["Y", value.to_s.b] : ["o", ""]
+      when String
+        utf8 = value.encoding == Encoding::UTF_8
+        if @strings
+          @strings << value
+          [utf8 ? "T" : "S", [@strings.length - 1].pack("V")]
+        else
+          [utf8 ? "u" : "s", value.b]
+        end
+      when Integer
+        raise RangeError unless value.between?(-(1 << 63), (1 << 64)-1)
+        [value.bit_length > 63 ? "U" : "i", value.to_s]
+      when Float then ["d", [value].pack("E")]
+      when nil then ["n", ""]
+      when true then ["t", ""]
+      when false then ["f", ""]
+      else
+        if @roots && (tag = GrubyExtension.__tag(value))
+          type = tag.delete_prefix(@owner + "\0")
+          raise TypeError, "foreign TypedData" if type == tag
+          @strings << value
+          body = [@strings.length - 1].pack("V") + type
+          if @managed
+            slots = value.instance_variable_get(:@__gruby_refs)
+            body << "\0" << encode_slots(slots) if slots
+          end
+          ["D", body]
+        else
+          raise TypeError, "unsupported extension argument" if depth.zero?
+          ["o", ""]
+        end
+      end
     end
 
     # Slot contents are identity handles only. Never walk an object graph
@@ -107,6 +119,29 @@ module GrubyExtension
     return obj if String === obj || Integer === obj || Array === obj || Hash === obj
     return {} if Module === obj
     obj.instance_variables.to_h { |key| [key.to_s.delete_prefix("@"), obj.instance_variable_get(key)] }
+  end
+
+  def self.resumable(name, index, args)
+    roots = []
+    encoder = Encoder.new(nil, roots, name, :callback)
+    request = "I".b + args.map { |v| encoder.encode(v) }.join
+    depth = Thread.current[:gruby_call_depth].to_i
+    raise SystemStackError, "gruby callback nesting" if depth >= 16
+    pending = false
+    begin
+      Thread.current[:gruby_call_depth] = depth + 1
+      loop do
+        result = __native_call(name, index, request, [])
+        pending = result.start_with?("B")
+        return decode(result, args, roots, name) unless pending
+        result.setbyte(0, "A".ord)
+        target, method, *values = decode(result, args, roots, name)
+        request = "R".b + encoder.encode(target.__send__(method, *values))
+      end
+    ensure
+      Thread.current[:gruby_call_depth] = depth
+      __native_call(name, index, "X", []) if pending
+    end
   end
 
   def self.managed(name, index, args)

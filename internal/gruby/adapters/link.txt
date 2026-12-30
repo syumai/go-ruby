@@ -7,18 +7,16 @@ int GRUBY_ENTRY(int, unsigned char *, int, unsigned char *, int);
 import "C"
 import (
 	"github.com/syumai/go-ruby/ext"
-	"sync"
+
 	"unsafe"
 )
 
 type instance struct{}
 
-var mu sync.Mutex
+var gate ext.Gate
 
-func Open() ext.Module  { return instance{} }
+func Open() ext.Module  { return gate.Wrap(instance{}) }
 func (instance) Close() {}
 func (instance) Invoke(i int32, in, out []byte) int32 {
-	mu.Lock()
-	defer mu.Unlock()
 	return int32(C.GRUBY_ENTRY(C.int(i), (*C.uchar)(unsafe.Pointer(unsafe.SliceData(in))), C.int(len(in)), (*C.uchar)(unsafe.Pointer(unsafe.SliceData(out))), C.int(len(out))))
 }

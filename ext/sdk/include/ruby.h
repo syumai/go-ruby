@@ -53,6 +53,7 @@ typedef struct {
   int nclasses;
   unsigned char *memory, *frame;
   size_t memory_size;
+  VALUE (*callback)(VALUE, ID, int, const VALUE *);
   jmp_buf trap;
 } gruby_state;
 
@@ -165,6 +166,7 @@ static inline void g_define(VALUE mod, const char *name, g_func fn, int arity,
   gruby_sdk_state.methods[gruby_sdk_state.method_count++] =
       (g_method){mod, name, fn, arity, both};
 }
+#define gruby_define_callback_method(m, n, f, a) g_define(m, n, (g_func)(f), a, 3)
 #define rb_define_singleton_method(m, n, f, a) g_define(m, n, (g_func)(f), a, 0)
 #define rb_define_module_function(m, n, f, a) g_define(m, n, (g_func)(f), a, 1)
 // Trusted SDK code may address linear memory only during a synchronous

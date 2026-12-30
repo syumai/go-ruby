@@ -83,7 +83,13 @@ static VALUE change_then_raise(VALUE self, VALUE array, VALUE hash) {
 static VALUE callback(VALUE self, VALUE target) {
   return gruby_return_call(target, rb_intern("reverse"), 0, NULL);
 }
+static VALUE calculate(VALUE self, VALUE target, VALUE x) {
+  VALUE y = rb_funcall(target, rb_intern("adjust"), 1, x);
+  VALUE z = rb_funcall(target, rb_intern("adjust"), 1, y);
+  return INT2NUM(NUM2INT(z) + 1);
+}
 static void register_objects(VALUE flags) {
+  gruby_define_callback_method(flags, "calculate", calculate, 2);
   rb_define_singleton_method(flags, "change_then_raise", change_then_raise, 2);
   rb_define_singleton_method(flags, "callback", callback, 1);
   rb_define_singleton_method(flags, "lookup", lookup, 2);

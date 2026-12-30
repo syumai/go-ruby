@@ -93,3 +93,36 @@ begin
 rescue ArgumentError
   raise unless array == [1] && map == {2 => 3}
 end
+target = Object.new
+def target.adjust(n)
+  GC.start
+  Demo.twice(n)
+end
+raise unless Flags.calculate(target, 10) == 41
+broken = Object.new
+def broken.adjust(n)
+  raise ArgumentError, "stopped"
+end
+begin
+  Flags.calculate(broken, 0)
+  raise "lost callback exception"
+rescue ArgumentError => e
+  raise unless e.message == "stopped"
+end
+raise unless Flags.calculate(target, 1) == 5
+def target.adjust(n)
+  begin
+    Flags.calculate(self, n)
+    raise "recursive entry accepted"
+  rescue RuntimeError => e
+    raise unless e.message.include?("native extension call failed")
+  end
+  n + 1
+end
+raise unless Flags.calculate(target, 2) == 5
+def target.adjust(n)
+  "x" * (16 * 1024 * 1024)
+  GC.start
+  n + 1
+end
+raise unless Flags.calculate(target, 2) == 5

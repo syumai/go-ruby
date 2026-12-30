@@ -41,7 +41,7 @@ func Open() ext.Module {
 		}
 	}()
 	purego.RegisterLibFunc(&m.entry, handle, "GRUBY_ENTRY")
-	return m
+	return new(ext.Gate).Wrap(m)
 }
 func (m *instance) Close() {
 	if m.handle != 0 {

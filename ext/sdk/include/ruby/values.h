@@ -181,6 +181,17 @@ static inline int rb_respond_to(VALUE obj, ID id) {
   return TYPE(obj) == T_STRING && !strcmp(id, "encoding");
 }
 static inline VALUE rb_funcall(VALUE obj, ID id, int argc, ...) {
+  if (gruby_sdk_state.callback) {
+    if (argc < 0 || argc > 64)
+      g_fail();
+    VALUE args[64];
+    va_list ap;
+    va_start(ap, argc);
+    for (int i = 0; i < argc; i++)
+      args[i] = va_arg(ap, VALUE);
+    va_end(ap);
+    return gruby_sdk_state.callback(obj, id, argc, args);
+  }
   if (!argc && TYPE(obj) == T_HASH)
     return g_lookup(obj, id);
   if (!argc && rb_respond_to(obj, id))
