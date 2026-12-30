@@ -159,7 +159,10 @@ reports for the gems selected.
 After a full run, `python3 -B compat/gem_report.py --audit` requires the
 upstream source verification in each build log. It checks each mode's raw
 logs for native entry points, file loading and test counts, including each
-RBS batch. Keep the `.buildlog`, `.link.log`, `.load.log` and `.json`
+RBS batch. For Nokogiri and OpenSSL it also checks each required
+`UPSTREAM_NATIVE` method against the generated entry file for that VM.
+This verifies registration. It does not measure how often a test uses the
+native method. Keep the `.buildlog`, `.link.log`, `.load.log` and `.json`
 files together. A failing suite can pass this consistency check. Use
 `--audit --compare --compare-cases PREVIOUS` to also check for regressions.
 

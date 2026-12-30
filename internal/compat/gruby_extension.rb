@@ -13,6 +13,17 @@ module GrubyExtension
     end
   end
 
+  # Callback arguments normally retain their Ruby identity. An adapter
+  # can explicitly snapshot a bounded array of values instead. Nested
+  # ordinary Ruby objects still travel as handles, never as guest pointers.
+  class CallbackArray < Array
+    def self.snapshot(values, depth = 0)
+      raise ArgumentError, "extension argument nesting" if depth > 16
+      raise ArgumentError, "too many elements" if values.size > 4096
+      new(values.map { |v| Array === v ? snapshot(v, depth + 1) : v }).freeze
+    end
+  end
+
   # Keep copies and identity references local to a single invocation.
   class Encoder
     def initialize(strings = nil, roots = nil, owner = nil, managed = false)
@@ -74,7 +85,7 @@ module GrubyExtension
       # mutable containers in Ruby and pass opaque identity handles.
       if @managed == :callback
         case value
-        when String, Integer, Float, Symbol, nil, true, false
+        when CallbackArray, String, Integer, Float, Symbol, nil, true, false
         else return ["o", ""]
         end
       end

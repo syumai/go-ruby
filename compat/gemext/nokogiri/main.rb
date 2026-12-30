@@ -1,12 +1,73 @@
 require "nokogiri"
 raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
-[Nokogiri::Native.method(:compare_nodes), Nokogiri::Native.method(:encode_special_chars), Nokogiri::Native.method(:schema_check), Nokogiri::Native.method(:pi_markup), Nokogiri::Native.method(:subset), Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
+[Nokogiri::Native.method(:stylesheet), Nokogiri::Native.method(:compare_nodes), Nokogiri::Native.method(:encode_special_chars), Nokogiri::Native.method(:schema_check), Nokogiri::Native.method(:pi_markup), Nokogiri::Native.method(:subset), Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 raise unless Nokogiri::HTML4::ElementDescription["br"].empty?
 raise if Nokogiri::HTML4::ElementDescription["not-an-element"]
 raise unless Nokogiri.HTML4("<p>hi</p>").at_xpath("//p").text == "hi"
+style = <<~XSL
+  <s:stylesheet version="1.0" xmlns:s="http://www.w3.org/1999/XSL/Transform">
+    <s:output method="xml" omit-xml-declaration="yes"/>
+    <s:param name="label"/>
+    <s:template match="/"><out><s:value-of select="$label"/><s:value-of select="/n"/></out></s:template>
+  </s:stylesheet>
+XSL
+transform = Nokogiri.XSLT(style)
+input = Nokogiri.XML("<n>7</n>")
+result = transform.transform(input, Nokogiri::XSLT.quote_params(label: "豆&"))
+raise unless result.root.content == "豆&7"
+raise unless transform.serialize(result).strip == "<out>豆&amp;7</out>"
+%w[include import].each do |element|
+  begin
+    Nokogiri.XSLT(style.sub("<s:output", %(<s:#{element} href="unavailable.xsl"/><s:output)))
+    raise "accepted external stylesheet"
+  rescue RuntimeError => error
+    raise unless error.message.include?("external dependency")
+  end
+end
+begin
+  Nokogiri.XSLT(style.sub('select="/n"', %q{select="document('file:///unavailable.xml')"})).transform(input)
+  raise "accepted external document"
+rescue RuntimeError => error
+  raise unless error.message.match?(/denied|refused/i)
+end
+raise unless transform.transform(input).root.content == "7"
+handlers = Class.new do
+  def select_nodes(set, name)
+    set.select { |node| node.name == name }
+  end
+  def value(nodes)
+    nodes.first.content.upcase
+  end
+  def matches(set, *values)
+    values.length == 80 && values.all? { |item| item == set.first.name * 1000 }
+  end
+  def count_items
+    Nokogiri.XML("<r><i/><i/></r>").xpath("//i").length
+  end
+  def stop
+    raise ArgumentError, "guest callback stopped"
+  end
+end
+handler = handlers.new
+raise unless input.xpath("nokogiri:count_items()", handler) == 2
+large = Array.new(80, "'#{'n' * 1000}'").join(",")
+raise unless input.xpath("//n[nokogiri:matches(.,#{large})]", handler).first.equal?(input.root)
+context = Nokogiri::XML::XPathContext.new(input)
+context.register_variables("num" => "7")
+raise unless context.evaluate("/n[.=$num]").first.equal?(input.root)
+raise unless input.xpath("nokogiri:select_nodes(//*, 'n')", handler).first.equal?(input.root)
+begin
+  input.xpath("nokogiri:stop()", handler)
+  raise "lost callback exception"
+rescue ArgumentError => error
+  raise unless error.message == "guest callback stopped"
+end
+custom = style.sub("<s:stylesheet", '<s:stylesheet xmlns:g="urn:guest"').sub('select="/n"', 'select="g:value(/n)"')
+raise unless Nokogiri.XSLT(custom, "urn:guest" => handlers).transform(Nokogiri.XML("<n>tea</n>")).root.text == "TEA"
+raise unless input.xpath("nokogiri:value(/n)", handler) == "7"
 prologue = Nokogiri.XML("<?app ready?><!DOCTYPE doc><doc/>")
 raise unless prologue.children.map(&:name) == %w[app doc doc]
 raise unless prologue.children[1].equal?(prologue.internal_subset)

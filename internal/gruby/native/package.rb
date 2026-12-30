@@ -195,6 +195,7 @@ def compile(root, name, ext)
         file.puts "html4_sax_parser.o: override CPPFLAGS += -DGR_NOKO_HTML_SAX"
         file.puts %Q{xml_element_decl.o xml_attribute_decl.o xml_entity_decl.o: override CPPFLAGS += -DGR_NOKO_DECL -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts %Q{xml_node.o: override CPPFLAGS += -DGR_NOKO_NODE -include "#{SDK}/include/gruby/nokogiri_api.h"}
+        file.puts %Q{xslt_stylesheet.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_xslt_api.h"}
         file.puts %Q{xml_processing_instruction.o: override CPPFLAGS += -DGR_NOKO_PI -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts %Q{xml_schema.o: override CPPFLAGS += -DGR_NOKO_SCHEMA=0 -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts %Q{xml_relax_ng.o: override CPPFLAGS += -DGR_NOKO_SCHEMA=1 -include "#{SDK}/include/gruby/nokogiri_api.h"}
@@ -304,7 +305,7 @@ def compile(root, name, ext)
       run("objcopy", "--keep-global-symbol=#{entry}", obj)
     end
     strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-pthread", "-Wl,-z,defs"]
-    libs = name == "nokogiri" ? ["-lxslt", "-lxml2"] : []
+    libs = name == "nokogiri" ? ["-lexslt", "-lxslt", "-lxml2"] : []
     libs = ["-lsqlite3"] if name == "sqlite3"
     if %w[openssl ffi].include?(name)
       dep = name == "ffi" ? "libffi" : "openssl"
@@ -320,7 +321,7 @@ def nokogiri_readers(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == NOKOGIRI_SOURCE_SHA
     abort "native Nokogiri readers require the 1.20.0 source gem"
   end
-  warn "Nokogiri native subset: XML/HTML4 memory readers, document XPath, XML reader and HTML4 entities (system libxml2 and libxslt)"
+  warn "Nokogiri native subset: XML/HTML4 memory readers, document XPath, XML reader, HTML4 entities and XSLT (system libxml2, libxslt and libexslt)"
   FileUtils.cp("#{SDK}/include/gruby/nokogiri.rb", "#{lib}/nokogiri.rb")
   File.write("#{lib}/nokogiri/extension.rb", "require \"gruby_nokogiri\"\n")
   ["ext/nokogiri/extconf.rb"]

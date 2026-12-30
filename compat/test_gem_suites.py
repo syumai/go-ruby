@@ -232,6 +232,19 @@ class UpstreamReports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate RBS"):
             audit_run(row, "BATCH a.rb\nBATCH a.rb\n", "test/*")
 
+    def test_native_bindings_share_one_origin(self):
+        from gem_suites import native_entry
+        marker = "UPSTREAM nokogiri 1.20.0 load 101 "
+        origin = "/gruby_entry_" + "a" * 64 + ".rb"
+        lines = [marker + origin] + [
+            f"UPSTREAM_NATIVE nokogiri {name} {origin}"
+            for name in ("xpath", "xpath_functions", "stylesheet", "stylesheet_functions")
+        ]
+        self.assertTrue(native_entry("\n".join(lines), "nokogiri", marker))
+        for bad in (lines[:-1], lines + lines[:1], lines + lines[-1:],
+                    lines[:-1] + [lines[-1].replace("aa", "bb")]):
+            self.assertFalse(native_entry("\n".join(bad), "nokogiri", marker))
+
     def test_rspec_problems(self):
         log = ("Pending: (expected)\n  1) callback in a fork\n"
                "Failures:\n  1) callback with GC\n     Failure/Error: raise\n"

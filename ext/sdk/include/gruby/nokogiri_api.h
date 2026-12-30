@@ -72,7 +72,7 @@ VALUE gr_xml_content(xmlElementContentPtr);
 #define noko_xml_element_content_wrap(doc, ptr) gr_xml_content(ptr)
 #endif
 #ifdef GR_NOKO_INIT
-// Keep the system allocator and avoid installing global XSLT extensions.
+// Keep the system allocator. The SDK registers selected EXSLT modules.
 #define xmlMemSetup(...) 0
 #define exsltRegisterAll() ((void)0)
 #define xsltExtModuleFunctionLookup(...) NULL

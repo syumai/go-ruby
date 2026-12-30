@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from gem_suites import RELEASES, REPORT, loaded_all, passed, summary
+from gem_suites import RELEASES, REPORT, loaded_all, native_entry, passed, summary
 
 
 def abnormal_exit(row):
@@ -93,7 +93,7 @@ def audit_vm(row, vm, text, pattern, count):
     gem, mode = row["gem"], row["mode"]
     marker = f'UPSTREAM {gem} {row["version"]} {mode} {count} '
     if (not vm.get("native") or not vm.get("loaded_all") or "error" in vm
-            or sum(line.startswith(marker) and "/gruby_entry_" in line for line in text.splitlines()) != 1
+            or not native_entry(text, gem, marker)
             or not loaded_all(text, gem, mode, count, pattern)):
         raise ValueError("missing native entry or incomplete file load")
     counts = summary(text)

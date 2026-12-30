@@ -5,8 +5,11 @@
 #include <libxml/xpath.h>
 #include <libxml/xpathInternals.h>
 #include <libxml/xmlreader.h>
+#include <libxslt/xsltInternals.h>
 typedef struct {
   VALUE xpath_input;
+  xsltStylesheetPtr sheet;
+  xmlDocPtr transformed;
   xmlTextReaderPtr reader;
   char *source;
   xmlDocPtr doc;
@@ -18,6 +21,8 @@ typedef struct {
 
 static void g_xpath_clear(void *data) {
   g_xpath_state *s = data;
+  if (s->transformed) xmlFreeDoc(s->transformed);
+  if (s->sheet) xsltFreeStylesheet(s->sheet);
   if (s->reader)
     xmlFreeTextReader(s->reader);
   free(s->source);
@@ -53,6 +58,8 @@ typedef struct {
   g_sax_stream streams[32];
   unsigned next_stream;
   g_xpath_state xpath;
+  char *pending_expression;
+  unsigned expression_id;
   gr_sax_queue *sax;
   int watch;
   unsigned errors;
@@ -62,6 +69,7 @@ static void g_xml_cleanup(void *data) {
   for (size_t i = 0; i < sizeof(s->streams) / sizeof(*s->streams); ++i)
     g_sax_release(&s->streams[i]);
   free(s->sax);
+  free(s->pending_expression);
   g_xpath_clear(&((g_xml_session *)data)->xpath);
 }
 static g_xml_session *g_xml_data(void) {
@@ -184,6 +192,7 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
 word gr_xml_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
   return (word)g_xpath_nodes(nodes, doc);
 }
+#include <gruby/nokogiri_functions.h>
 word gr_xml_convert(xmlXPathObjectPtr, xmlXPathContextPtr);
 int gr_xml_builtins(xmlXPathContextPtr);
 static void g_xpath_bind(xmlXPathContextPtr ctx, VALUE bindings, int variables) {
@@ -227,19 +236,49 @@ static xmlDocPtr g_reparse(const char *bytes, int n, int html) {
   return g_parse_memory(bytes, n, html, 0);
 }
 
+// The callback protocol copies strings because guest memory may move
+// during a callback. Stage long expressions with an ordinary borrowed
+// argument, then consume the owned copy once in this VM.
+static VALUE g_stage_xpath(VALUE owner, VALUE value) {
+  Check_Type(value, T_STRING);
+  size_t len = RSTRING_LEN(value);
+  if (len > 1048576) rb_raise(rb_eArgError, "XPath expression exceeds 1 MiB");
+  const char *expr = StringValueCStr(value);
+  g_xml_session *vm = g_xml_data();
+  char *copy = malloc(len + 1);
+  if (!copy) g_fail();
+  memcpy(copy, expr, len);
+  copy[len] = 0;
+  free(vm->pending_expression);
+  vm->pending_expression = copy;
+  return UINT2NUM(++vm->expression_id);
+}
+
 extern word gr_node_compare(xmlNodePtr, xmlNodePtr);
 static VALUE g_xpath_query(VALUE html, VALUE input, VALUE path, int compare) {
   Check_Type(input, T_STRING);
+  g_xml_functions functions = {0};
   VALUE context = Qnil, namespaces = Qnil, variables = Qnil;
   if (RB_TYPE_P(path, T_ARRAY)) {
     context = rb_ary_entry(path, 1);
     namespaces = rb_ary_entry(path, 2);
     variables = rb_ary_entry(path, 3);
+    functions.receiver = rb_ary_entry(path, 4);
     path = rb_ary_entry(path, 0);
   }
-  const xmlChar *expression = BAD_CAST StringValueCStr(path);
   g_xpath_state *s = g_xpath_data();
   g_xpath_clear(s);
+  const xmlChar *expression;
+  if (functions.receiver && RB_INTEGER_TYPE_P(path)) {
+    g_xml_session *vm = g_xml_data();
+    if (!vm->pending_expression || NUM2ULONG(path) != vm->expression_id)
+      rb_raise(rb_eArgError, "expired XPath expression");
+    s->source = vm->pending_expression;
+    vm->pending_expression = NULL;
+    expression = BAD_CAST s->source;
+  } else {
+    expression = BAD_CAST StringValueCStr(path);
+  }
   s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), RTEST(html));
   size_t remaining = g_entity_limit(RSTRING_LEN(input));
   if (!s->doc || (!RTEST(html) && s->doc->intSubset &&
@@ -266,6 +305,11 @@ static VALUE g_xpath_query(VALUE html, VALUE input, VALUE path, int compare) {
     xmlXPathFreeObject(s->result);
     s->result = NULL;
   }
+  if (functions.receiver) {
+    if (xmlXPathRegisterNs(s->ctx, BAD_CAST "nokogiri", BAD_CAST G_NOKO_URI))
+      rb_raise(g_syntax, "cannot bind XPath function namespace");
+    gr_xml_install(s->ctx, &functions);
+  }
   // XPath has no entity-reference axis. The DOM child list does.
   if (s->doc->intSubset && s->ctx->node->type == XML_ELEMENT_NODE &&
       xmlStrEqual(expression, BAD_CAST "./node()")) {
@@ -275,6 +319,10 @@ static VALUE g_xpath_query(VALUE html, VALUE input, VALUE path, int compare) {
         rb_raise(g_syntax, "cannot collect child nodes");
   } else {
     s->result = xmlXPathEvalExpression(expression, s->ctx);
+  }
+  if (functions.failed) {
+    g_xpath_clear(s);
+    g_fail();
   }
   if (!s->result)
     rb_raise(g_syntax, "%s",

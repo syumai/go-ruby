@@ -127,10 +127,10 @@ manifests against fresh extractions and exercise the profiles together.
 ### Nokogiri memory readers and SAX
 
 Select the 1.20.0 source gem explicitly. This partial implementation is
-excluded from automatic lockfile selection. Install system libxml2 and libxslt headers
+excluded from automatic lockfile selection. Install system libxml2, libxslt and libexslt headers
 and libraries (macOS Command Line Tools or libxml2-dev, libxslt1-dev and pkg-config on Linux).
-Both modes require compatible libxml2 and libxslt libraries on the target.
-The SDK reports the loaded library versions. It does not enable stylesheet execution.
+Both modes require compatible libxml2, libxslt and libexslt libraries on the target.
+The SDK reports the loaded libxml2 and libxslt versions.
 
 ```sh
 gruby ext build -o readers.grubyext nokogiri@1.20.0
@@ -189,6 +189,23 @@ and namespace bindings are scoped to one query. XML searches default to
 the root namespace declarations. Passing an explicit hash replaces those
 bindings. XPath document results reuse the guest document and namespace
 results copy the prefix and URI before libxml2 frees the result.
+
+`XML::XPathContext` retains the context node, namespace bindings and
+variables in the guest. Registering a nil binding removes it. An XPath or
+CSS handler is scoped to one evaluation. Callback arguments can be strings,
+numbers, booleans and node sets. Node results refer to members of the input
+sets by index. The native side checks the indices before returning nodes to
+libxml2. Foreign nodes and namespace nodes cannot be returned. A handler
+can run another query or raise a Ruby exception. The native stack unwinds
+before the guest exception propagates.
+
+Resumable calls normally pass containers as opaque Ruby objects. The
+adapter uses `GrubyExtension::CallbackArray.snapshot` for arrays that
+must be read by native code. Long callback queries are copied into a
+single-use slot in the current VM (up to 1 MiB). The adapter sends large
+argument lists in batches. Each argument still has to fit in one SDK
+frame. Calls accept up to 512 arguments and 512 returned node references.
+
 Node objects keep their line numbers, attributes and namespace data in Ruby.
 The SDK resolves both paths in one snapshot for the upstream `xml_node.c`
 comparison. The same source provides `encode_special_chars` on attached
@@ -232,8 +249,40 @@ Native cursors have external loading, validation and entity substitution
 disabled. DTDLOAD and NOENT use the guest preparation described above
 and require buffering IO before the first event. DTDATTR is accepted
 without applying defaults. The reader reports unresolved entity warnings.
-HTML5 with Gumbo and XSLT
-remain unsupported.
+HTML5 with Gumbo remains unsupported.
+
+#### In-memory XSLT
+
+`Nokogiri.XSLT(source)` uses the gem's `xslt_stylesheet.c` parser,
+transform and serializer with system libxslt. The SDK retains the stylesheet
+source in the guest and recompiles it for each operation. `transform`
+returns a document. `apply_to` returns the serialized output. The adapter
+preserves the original output bytes for an unchanged result. The input,
+parameters and result snapshots must fit the SDK frame.
+
+```ruby
+style = Nokogiri.XSLT(<<~XSL)
+  <xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+    <xsl:param name="label"/>
+    <xsl:template match="/"><out><xsl:value-of select="$label"/></out></xsl:template>
+  </xsl:stylesheet>
+XSL
+params = Nokogiri::XSLT.quote_params(label: "tea & coffee")
+puts style.apply_to(Nokogiri.XML("<doc/>"), params)
+```
+
+Parameters are XPath expressions. Use `quote_params` for literal strings.
+The SDK accepts up to 64 parameter pairs. Stylesheet imports and includes
+are rejected before compilation. Per-transform security preferences deny
+file and network reads and writes and directory creation. System EXSLT
+functions, math and date modules are registered once per native module
+in libxslt's process-wide registry. Ruby handlers registered with
+`Nokogiri::XSLT.register` stay in the guest and are invoked through a
+per-transform lookup. Native transforms do not have a Wasm instruction
+budget or a hard cap on intermediate libxslt allocations. Use trusted
+stylesheets and apply host resource limits.
+
+#### SAX callbacks
 
 The XML and HTML4 SAX adapters compile Nokogiri's original C callbacks.
 The SDK drives libxml2 incrementally and queues events during each native

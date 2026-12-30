@@ -10,6 +10,9 @@
 #include <libxml/xmlwriter.h>
 #include <libxslt/xslt.h>
 #include <libxslt/xsltconfig.h>
+#include <libxslt/extensions.h>
+#include <libexslt/exslt.h>
+#include <pthread.h>
 
 static VALUE g_syntax;
 // libxml can invoke this callback while it owns buffers. Never longjmp
@@ -261,6 +264,7 @@ static VALUE g_entity(VALUE self, VALUE name) {
 }
 #define NOKOGIRI_STR_NEW2(ptr) rb_utf8_str_new_cstr((const char *)(ptr))
 #include <gruby/xpath.h>
+#include <gruby/nokogiri_xslt.h>
 #include <gruby/nokogiri_dtd.h>
 #include <gruby/nokogiri_schema.h>
 #include <gruby/nokogiri_sax_adapter.h>
@@ -430,16 +434,26 @@ static VALUE g_read(VALUE owner, VALUE html, VALUE input, VALUE recover, VALUE o
   g_snapshot_buffer = Qnil;
   return result;
 }
+// Register only the system EXSLT functions used for computation. Never
+// put guest callback pointers or classes in the process-wide registry.
+static void g_register_exslt(void) {
+  exsltFuncRegister();
+  exsltMathRegister();
+  exsltDateRegister();
+}
 static VALUE g_xml_versions(VALUE owner) {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, g_register_exslt);
   (void)owner;
   return rb_ary_new_from_args(
-      7, rb_utf8_str_new_cstr(LIBXML_DOTTED_VERSION),
+      8, rb_utf8_str_new_cstr(LIBXML_DOTTED_VERSION),
       rb_utf8_str_new_cstr(xmlParserVersion),
       rb_utf8_str_new_cstr(LIBXSLT_DOTTED_VERSION),
       rb_utf8_str_new_cstr(xsltEngineVersion),
       xmlHasFeature(XML_WITH_ICONV) == 1 ? Qtrue : Qfalse,
       xmlHasFeature(XML_WITH_ZLIB) == 1 ? Qtrue : Qfalse,
-      xmlHasFeature(XML_WITH_HTTP) == 1 ? Qtrue : Qfalse);
+      xmlHasFeature(XML_WITH_HTTP) == 1 ? Qtrue : Qfalse,
+      xsltExtModuleFunctionLookup(BAD_CAST "date-time", EXSLT_DATE_NAMESPACE) ? Qtrue : Qfalse);
 }
 
 extern word gr_html_element(word);
@@ -630,6 +644,10 @@ void Init_gruby_nokogiri(void) {
                              g_xml_save, 2);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "html_element",
                              g_html_element, 1);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "stylesheet", g_stylesheet, 4);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "stage_xpath", g_stage_xpath, 1);
+  gruby_define_callback_method(rb_define_module_under(noko, "Native"), "xpath_functions", g_xpath, 3);
+  gruby_define_callback_method(rb_define_module_under(noko, "Native"), "stylesheet_functions", g_stylesheet, 4);
   g_syntax = rb_define_class_under(xml, "SyntaxError", rb_cObject);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"),
                              "read_memory", g_read, 4);

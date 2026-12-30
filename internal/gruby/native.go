@@ -83,7 +83,7 @@ type sdkPackage struct {
 // Use only known link directives. A package manifest cannot inject cgo flags.
 var sdkLibraries = map[string]struct{ feature, library, directive string }{
 	"sqlite3":  {"sqlite3/sqlite3_native", "sqlite3", "LDFLAGS: -lsqlite3"},
-	"nokogiri": {"nokogiri/nokogiri", "libxml2 and libxslt", "LDFLAGS: -lxslt -lxml2"},
+	"nokogiri": {"nokogiri/nokogiri", "libxml2, libxslt and libexslt", "LDFLAGS: -lexslt -lxslt -lxml2"},
 	"ffi":      {"ffi_c", "libffi", "pkg-config: libffi"},
 	"openssl":  {"openssl", "openssl", "pkg-config: openssl"},
 }

@@ -47,6 +47,19 @@ if name == "openssl"
   abort "wrong OpenSSL bindings" unless methods.all? { |m| m.source_location&.first == origin }
 end
 abort "wrong extension" unless origin.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+bindings = case name
+when "nokogiri"
+  %i[xpath xpath_functions stylesheet stylesheet_functions].map { |m| Nokogiri::Native.method(m) }
+when "openssl"
+  [OpenSSL::X509.method(:__crl), OpenSSL::X509.method(:__revoked),
+   OpenSSL.method(:__store_verify), OpenSSL.method(:__pkcs12)]
+else
+  []
+end
+bindings.each do |method|
+  abort "wrong #{name} binding #{method.name}" unless method.source_location&.first == origin
+  puts "UPSTREAM_NATIVE #{name} #{method.name} #{origin}"
+end
 if name == "nio4r"
   %i[get << flip reset compact __native_read_from __native_write_to __native_inspect].each do |method|
     location = NIO::ByteBuffer.instance_method(method).source_location&.first

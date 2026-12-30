@@ -4,13 +4,12 @@ require "rubygems" unless defined?(Gem::Platform)
 module Nokogiri
   LIBXML_COMPILED_VERSION, LIBXML_LOADED_VERSION, LIBXSLT_COMPILED_VERSION,
     LIBXSLT_LOADED_VERSION, LIBXML_ICONV_ENABLED, LIBXML_ZLIB_ENABLED,
-    LIBXML_HTTP_ENABLED = Native.versions
+    LIBXML_HTTP_ENABLED, LIBXSLT_DATETIME_ENABLED = Native.versions
   PACKAGED_LIBRARIES = PRECOMPILED_LIBRARIES = false
   LIBXML_MEMORY_MANAGEMENT = "default"
-  LIBXSLT_DATETIME_ENABLED = false
 end
 require_relative "nokogiri/version"
-# The SDK does not register Gumbo or EXSLT handlers.
+# The SDK does not register Gumbo handlers.
 def Nokogiri.uses_gumbo? = false
 require_relative "nokogiri/class_resolver"
 require_relative "nokogiri/css"
@@ -472,6 +471,34 @@ end
 require_relative "nokogiri/xml/schema"
 require_relative "nokogiri/xml/relax_ng"
 require_relative "nokogiri/xml/xpath_context"
+
+class Nokogiri::XML::XPathContext
+  def initialize(node)
+    self.node = node
+    @namespaces, @variables = {}, {}
+  end
+
+  def node=(node)
+    raise TypeError, "expected a Nokogiri node" unless Nokogiri::XML::Node === node
+    @node = node
+  end
+
+  def register_ns(name, uri)
+    uri.nil? ? @namespaces.delete(name) : @namespaces[name] = uri
+    self
+  end
+
+  def register_variable(name, value)
+    value.nil? ? @variables.delete(name) : @variables[name] = value
+    self
+  end
+
+  def evaluate(expression, handler = nil)
+    @node.document.evaluate_xpath(expression, @node.instance_variable_get(:@context) || @node.path,
+                                  @namespaces, @variables, @node.instance_variable_get(:@tree) || @node.document,
+                                  handler: handler)
+  end
+end
 require_relative "nokogiri/xml/xpath"
 require_relative "nokogiri/xml/parse_options"
 module Nokogiri::XML
@@ -964,8 +991,11 @@ module Nokogiri
     def native_write_to(io, encoding, indent, options)
       io.write(encoding ? @markup.encode(encoding) : @markup)
       io
+    rescue Encoding::ConverterNotFoundError
+      # libxml returns no save context for an unknown encoding.
+      raise if Nokogiri::EncodingHandler[encoding]
+      io
     end
-
 
     def parent
       return @parent if defined?(@parent)
@@ -979,28 +1009,40 @@ module Nokogiri
     end
     private :query_namespaces
 
+    def extract_handler(paths)
+      index = paths.index { |arg| !(String === arg || Hash === arg || arg.nil? || Symbol === arg) }
+      paths.delete_at(index) if index
+    end
+    private :extract_handler
+
     def xpath(*paths)
+      handler = extract_handler(paths)
       vars = paths.pop if paths.size >= 3 && (Hash === paths[-2] || paths[-2].nil?) && (Hash === paths.last || paths.last.nil?)
       ns = query_namespaces(paths)
       return XML::NodeSet.new(document) if paths.empty?
       results = paths.map do |expression|
         raise ArgumentError, "expected XPath string" unless String === expression
-        document.evaluate_xpath(expression, @context || path, ns, vars || {}, @tree || document)
+        document.evaluate_xpath(expression, @context || path, ns, vars || {}, @tree || document, handler: handler)
       end
       results.size == 1 ? results.first : XML::NodeSet.new(document, results.flatten(1))
     end
 
     def css(*selectors)
+      handler = extract_handler(selectors)
       ns = query_namespaces(selectors)
       paths = selectors.flat_map { |selector| CSS.xpath_for(selector.to_s, prefix: ".//", ns: ns) }
+      paths << handler if handler
       xpath(*paths, ns)
     end
     def search(*queries)
+      handler = extract_handler(queries)
+      vars = queries.pop if queries.size >= 3 && (Hash === queries[-2] || queries[-2].nil?) && Hash === queries.last
       ns = query_namespaces(queries)
       paths = queries.flat_map do |query|
         query.to_s.start_with?("/", "./", "..") ? [query.to_s] : CSS.xpath_for(query.to_s, prefix: ".//", ns: ns)
       end
-      xpath(*paths, ns)
+      paths << handler if handler
+      vars ? xpath(*paths, ns, vars) : xpath(*paths, ns)
     end
     def at(...) = search(...).first
     def at_xpath(...) = xpath(...).first
@@ -1068,6 +1110,10 @@ module Nokogiri
 
 
     def native_write_to(io, encoding, indent, options)
+      if @xslt_text
+        io.write(encoding ? @markup.encode(encoding) : @markup)
+        return io
+      end
       if @query_dtd && encoding && !@markup.empty?
         data = Native.save_xml(@query_dtd + @markup, encoding.to_s)
         io.write(data) if data
@@ -1133,7 +1179,7 @@ module Nokogiri
     end
     private :canonical_paths
 
-    def evaluate_xpath(expression, context, namespaces, variables, tree, compare: false)
+    def evaluate_xpath(expression, context, namespaces, variables, tree, compare: false, handler: nil)
       source = tree.instance_variable_get(:@markup)
       if tree.fragment?
         source = @format == "html" ? "<html><body><div>#{source}</div></body></html>" : "<root>#{source}</root>"
@@ -1145,11 +1191,21 @@ module Nokogiri
       query = [expression, context == "/" ? nil : context, bindings, params]
       begin
         return Native.compare_nodes(@format == "html", source, query) if compare
-        result = Native.xpath(@format == "html", source, query)
+        if handler
+          query[0] = Native.stage_xpath(expression) if expression.bytesize > 32768
+          query << XMLFunctions.new(self, tree, handler: handler)
+          result = Native.xpath_functions(@format == "html", source, GrubyExtension::CallbackArray.snapshot(query))
+        else
+          result = Native.xpath(@format == "html", source, query)
+        end
       rescue XML::SyntaxError => e
         raise XML::XPath::SyntaxError, e.message
       end
       return result unless result.is_a?(Array)
+      wrap_xpath_nodes(result, tree, source)
+    end
+
+    def wrap_xpath_nodes(result, tree, source)
       cache = tree.instance_variable_get(:@nodes) || tree.instance_variable_set(:@nodes, {})
       detached = !tree.equal?(self)
       nodes = result.map do |name, text, markup, attrs, ns, definitions, line, type, location, position|
@@ -1525,5 +1581,149 @@ class Nokogiri::XML::ProcessingInstruction
     @node_type, @format, @attrs = PI_NODE, "xml", {}
     @markup = Nokogiri::Native.pi_markup(@name, @text)
     yield self if block_given?
+  end
+end
+
+module Nokogiri
+  class XMLFunctions
+    def initialize(document, tree, handler: nil, modules: {})
+      @document, @tree, @handler, @modules = document, tree, handler, modules
+      @instances = {}
+      @methods = {}
+    end
+
+    def __xml_lookup(uri, name)
+      handler = @handler
+      if !handler && @modules.key?(uri)
+        handler = (@instances[uri] ||= @modules.fetch(uri).new)
+      end
+      return false unless handler && handler.respond_to?(name)
+      return false if Object.public_method_defined?(name)
+      @methods[[uri, name]] = handler.public_method(name)
+      true
+    end
+
+    def __xml_args(values)
+      (@pending ||= []).concat(values)
+      nil
+    end
+
+    def __xml_call(uri, name, args)
+      if @pending
+        args = @pending.concat(args)
+        @pending = nil
+      end
+      warn "Invoking custom handler functions without a namespace is deprecated" unless uri
+      indices = {}.compare_by_identity
+      values = args.each_with_index.map do |arg, i|
+        next arg unless Array === arg
+        set = @document.wrap_xpath_nodes(arg, @tree, nil)
+        @document.decorate(set)
+        set.each_with_index { |node, j| indices[node] = [i, j] }
+        set
+      end
+      result = @methods.fetch([uri, name]).call(*values)
+      response = case result
+      when true, false then [1, result]
+      when Numeric then [2, result.to_f]
+      when String then [3, result]
+      when XML::NodeSet, Array, XML::Node
+        nodes = XML::Node === result ? [result] : result
+        [4, nodes.map { |node| indices.fetch(node) { raise TypeError, "node outside XML function arguments" } }]
+      else
+        raise RuntimeError, "Invalid return type"
+      end
+      GrubyExtension::CallbackArray.snapshot(response)
+    end
+  end
+
+  module XSLT
+    def self.register(uri, klass)
+      (@functions ||= {})[String(uri)] = klass
+    end
+
+    def self.function_bindings(document)
+      return if !@functions || @functions.empty?
+      XMLFunctions.new(document, document, modules: @functions.dup)
+    end
+  end
+
+  class XSLT::Stylesheet
+    def self.parse_stylesheet_doc(document)
+      raise ArgumentError, "expected XML document" unless XML::Document === document
+      source = document.instance_variable_get(:@markup).dup.freeze
+      Native.stylesheet(source, nil, [], 0)
+      new(source)
+    rescue ArgumentError => error
+      raise RuntimeError, error.message
+    end
+
+    def initialize(source)
+      @stylesheet = source
+    end
+
+    def transform(document, params = [])
+      params = params.to_a.flatten if Hash === params
+      params ||= []
+      raise TypeError, "expected an array or hash" unless Array === params
+      params = params.map { |v| String.try_convert(v) || raise(TypeError) }
+      data, encoding, html, snapshot, changed = execute(document, params, 0)
+      replace_unwrapped_input(document, changed) if changed
+      markup, text, plain = snapshot
+      raise RuntimeError, "oversized stylesheet result" unless String === markup
+      klass = html ? HTML4::Document : XML::Document
+      result = klass.new({"Markup" => markup, "Text" => text, "Attrs" => {}}, html ? "html" : "xml")
+      result.encoding = encoding
+      if plain
+        result.instance_variable_set(:@xslt_text, true)
+        nodes = XML::NodeSet.new(result)
+        unless markup.empty?
+          child = XML::Text.new(result, text)
+          child.instance_variable_set(:@markup, markup)
+          child.instance_variable_set(:@parent, result)
+          nodes << child
+        end
+        result.instance_variable_set(:@children, nodes)
+      end
+      # Retain exact xsl:output bytes (including text and non-UTF-8 output)
+      # only while the result tree remains unchanged.
+      result.instance_variable_set(:@xslt_output, [@stylesheet, markup.dup.freeze, data.force_encoding(encoding)])
+      result
+    end
+
+    def serialize(document)
+      cached = document.instance_variable_get(:@xslt_output)
+      return cached.last.dup if cached && cached[0] == @stylesheet && cached[1] == document.instance_variable_get(:@markup)
+      data, encoding = execute(document, [], 2)
+      data.force_encoding(encoding)
+    end
+
+    private
+
+    def execute(document, params, op)
+      raise ArgumentError, "expected a Nokogiri document" unless XML::Document === document
+      input = document.instance_variable_get(:@markup)
+      subset = document.instance_variable_get(:@query_dtd)
+      input = subset + input if subset
+      mode = document.html? ? op + 1 : op
+      functions = XSLT.function_bindings(document) if op.zero?
+      if functions
+        Native.stylesheet_functions(@stylesheet, input, GrubyExtension::CallbackArray.snapshot(params),
+                                     GrubyExtension::CallbackArray.snapshot([mode, functions]))
+      else
+        Native.stylesheet(@stylesheet, input, params, mode)
+      end
+    end
+
+    def replace_unwrapped_input(document, snapshot)
+      nodes = document.instance_variable_get(:@nodes)
+      return if nodes&.values&.any? { |node| node.text? && node.blank? }
+      markup, text = snapshot
+      return unless String === markup
+      document.instance_variable_set(:@markup, markup)
+      document.instance_variable_set(:@text, text)
+      document.instance_variable_set(:@nodes, {})
+      document.instance_variable_set(:@children, nil)
+    end
   end
 end

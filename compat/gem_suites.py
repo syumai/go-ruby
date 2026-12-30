@@ -19,6 +19,26 @@ RELEASES = dict((name, rest) for name, *rest in
                 (line.split() for line in (CONFIG / "releases.txt").read_text().splitlines()))
 
 
+REQUIRED_BINDINGS = {
+    "nokogiri": {"xpath", "xpath_functions", "stylesheet", "stylesheet_functions"},
+    "openssl": {"__crl", "__revoked", "__store_verify", "__pkcs12"},
+}
+
+
+def native_entry(text, name, marker):
+    """Require each companion binding to come from the same generated module."""
+    lines = text.splitlines()
+    origins = [line[len(marker):] for line in lines if line.startswith(marker)]
+    if len(origins) != 1 or "/gruby_entry_" not in origins[0]:
+        return False
+    if name not in REQUIRED_BINDINGS:
+        return True
+    prefix = f"UPSTREAM_NATIVE {name} "
+    actual = [line for line in lines if line.startswith(prefix)]
+    expected = [f"{prefix}{method} {origins[0]}" for method in REQUIRED_BINDINGS[name]]
+    return sorted(actual) == sorted(expected)
+
+
 def prepare(name, root):
     repo, tag, pattern, sha, count = RELEASES[name]
     archive = REPORT / (name + ".tgz")
@@ -262,8 +282,7 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_mo
                     row["error"] = str(exc)
             output = path.read_text(errors="replace")
             marker = f"UPSTREAM {name} {version} {mode} {count} "
-            row["native"] = any(line.startswith(marker) and "/gruby_entry_" in line
-                                for line in output.splitlines())
+            row["native"] = native_entry(output, name, marker)
             row["loaded_all"] = loaded_all(output, name, mode, count, pattern)
             row.update(summary(output))
             if name == "nio4r":
