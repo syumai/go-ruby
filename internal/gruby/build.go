@@ -93,7 +93,7 @@ func buildFS(ctx context.Context, tree fs.FS, server bool, args []string, out, d
 		for _, name := range rackLimits {
 			f.Func(name, "default Rack worker setting", func(value string) error {
 				n, err := strconv.Atoi(value)
-				if err != nil || n < 0 || name == "workers" && n == 0 || name == "max-memory" && n > 256<<20 || (name == "prewarm" || name == "stream") && n > 1 || name == "shutdown-timeout" && n > 86400 {
+				if err != nil || n < 0 || name == "workers" && n == 0 || name == "max-memory" && n > 256<<20 || (name == "snapshot" || name == "prewarm" || name == "stream") && n > 1 || name == "shutdown-timeout" && n > 86400 {
 					return fmt.Errorf("invalid %s", name)
 				}
 				defaults = append(defaults, "-"+name, value)

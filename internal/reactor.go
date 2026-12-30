@@ -10,16 +10,20 @@ import (
 )
 
 type Reactor struct {
-	m      *Module
-	wasi   *base.WasiStubs
-	files  base.FS
-	handle uint64
+	m       *Module
+	wasi    *base.WasiStubs
+	files   base.FS
+	handle  uint64
+	mapping []byte
 }
 type Config = base.WASIConfig
 
 func (r *Reactor) Release() {
 	if r.m != nil {
 		wasm2go.ReleaseMemory(r.m.g)
+	}
+	if r.mapping != nil {
+		base.UnmapMemory(r.mapping)
 	}
 	if r.wasi != nil {
 		r.wasi.CloseAll()

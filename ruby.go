@@ -4,8 +4,10 @@ package ruby
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +33,42 @@ type Session struct {
 }
 
 func NewSession(ctx context.Context, cfg Config) (*Session, error) {
+	return newSession(ctx, cfg, nil)
+}
+
+// Template reuses an immutable CRuby boot image within one trust domain.
+// It holds the configured filesystem and environment for future sessions.
+// Application setup, writable guest files and WASI descriptors are private.
+type Template struct {
+	cfg   Config
+	image *internal.Image
+}
+
+// NewTemplate initializes CRuby before mounting any application inputs.
+func NewTemplate(ctx context.Context, cfg Config) (*Template, error) {
+	if cfg.Stdin != nil {
+		return nil, errors.New("templates cannot share stdin")
+	}
+	cfg.Databases = maps.Clone(cfg.Databases)
+	cfg.Env = append([]string(nil), cfg.Env...)
+	cfg.LoadPaths = append([]string(nil), cfg.LoadPaths...)
+	cfg.Args = append([]string(nil), cfg.Args...)
+	img, err := internal.BootImage(ctx, cfg.Env, cfg.MaxMemoryBytes)
+	if err != nil {
+		return nil, err
+	}
+	return &Template{cfg: cfg, image: img}, nil
+}
+
+// NewSession restores a fresh interpreter and seeds Ruby's default PRNG.
+func (t *Template) NewSession(ctx context.Context) (*Session, error) {
+	if t == nil || t.image == nil {
+		return nil, errors.New("uninitialized Ruby template")
+	}
+	return newSession(ctx, t.cfg, t.image)
+}
+
+func newSession(ctx context.Context, cfg Config, img *internal.Image) (*Session, error) {
 	s := new(Session)
 	if err := s.vm.Mount(cfg.FS); err != nil {
 		s.vm.Release()
@@ -43,13 +81,24 @@ func NewSession(ctx context.Context, cfg Config) (*Session, error) {
 			return nil, fmt.Errorf("mount /data: %w", err)
 		}
 	}
-	err := s.vm.Open(ctx, internal.Config{Stdin: cfg.Stdin, Stdout: &s.out, Stderr: &s.err, Env: cfg.Env}, cfg.MaxMemoryBytes)
+	wasi := internal.Config{Stdin: cfg.Stdin, Stdout: &s.out, Stderr: &s.err, Env: cfg.Env}
+	var err error
+	if img == nil {
+		err = s.vm.Open(ctx, wasi, cfg.MaxMemoryBytes)
+	} else {
+		err = s.vm.Restore(ctx, wasi, img)
+	}
 	if err != nil {
 		s.vm.Release()
 		return nil, fmt.Errorf("%w: %s", err, s.err.String())
 	}
 	{
 		var setup strings.Builder
+		if img != nil {
+			var seed [32]byte
+			rand.Read(seed[:])
+			fmt.Fprintf(&setup, "srand(0x%x);", seed)
+		}
 		setup.WriteString("require '/usr/local/lib/ruby/4.1.0/session.rb';")
 		for i := len(cfg.LoadPaths) - 1; i >= 0; i-- {
 			fmt.Fprintf(&setup, "$LOAD_PATH.unshift(['%x'].pack('H*').force_encoding('UTF-8'));", cfg.LoadPaths[i])

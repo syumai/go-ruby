@@ -18,6 +18,9 @@ type Module interface {
 
 var factories = map[string]func() Module{}
 
+// Registered reports whether the executable includes extension modules.
+func Registered() bool { return len(factories) > 0 }
+
 // Register is called during init by the generated application.
 func Register(name string, open func() Module) {
 	if factories[name] != nil {

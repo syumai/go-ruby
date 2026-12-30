@@ -12,6 +12,8 @@ import (
 // Options controls independent, persistent Rack interpreters.
 type Options struct {
 	Workers int
+	// Snapshot reuses CRuby boot state before any Rack code runs.
+	Snapshot bool
 	// MaxRequests retires a worker after this many calls. Zero keeps it warm.
 	MaxRequests int
 	// Prewarm starts the replacement immediately after retirement.
@@ -56,8 +58,16 @@ func NewPool(ctx context.Context, cfg ruby.Config, entry string, opts Options) (
 	if opts.Workers > 1 && cfg.Stdin != nil {
 		return nil, errors.New("Rack workers cannot share stdin")
 	}
+	open := func(ctx context.Context) (*ruby.Session, error) { return ruby.NewSession(ctx, cfg) }
+	if opts.Snapshot {
+		tpl, err := ruby.NewTemplate(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		open = tpl.NewSession
+	}
 	h := &Handler{stream: opts.Stream, idle: make(chan worker, opts.Workers), done: make(chan struct{}), limit: opts.MaxRequests,
-		start: func(ctx context.Context) (*ruby.Session, error) { return boot(ctx, cfg, entry) }}
+		start: func(ctx context.Context) (*ruby.Session, error) { return boot(ctx, open, entry) }}
 	if opts.MaxInflight > 0 {
 		h.slots = make(chan struct{}, opts.MaxInflight)
 	}

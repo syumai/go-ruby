@@ -189,3 +189,14 @@ end
 	}()
 	check(t, h, "/closed", 200, "true")
 }
+
+func TestSnapshotWorkers(t *testing.T) {
+	h, e := NewPool(t.Context(), fixture(), "config.ru", Options{Workers: 2, Snapshot: true, MaxRequests: 2})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer h.Close(t.Context())
+	for _, want := range []string{"1", "1", "2", "2", "1"} {
+		check(t, h, "/", 200, want)
+	}
+}

@@ -24,8 +24,8 @@ import (
 //go:embed bridge.rb
 var bridge string
 
-func boot(ctx context.Context, cfg ruby.Config, entry string) (*ruby.Session, error) {
-	s, err := ruby.NewSession(ctx, cfg)
+func boot(ctx context.Context, open func(context.Context) (*ruby.Session, error), entry string) (*ruby.Session, error) {
+	s, err := open(ctx)
 	if err != nil {
 		return nil, err
 	}

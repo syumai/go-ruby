@@ -22,7 +22,7 @@ import (
 )
 
 // Shared by the CLI and generated servers. Explicit flags follow defaults.
-var rackLimits = []string{"workers", "max-requests", "max-memory", "max-inflight", "stream", "prewarm", "shutdown-timeout"}
+var rackLimits = []string{"workers", "max-requests", "max-memory", "max-inflight", "stream", "prewarm", "snapshot", "shutdown-timeout"}
 
 func rackEnv() []string {
 	var args []string
@@ -54,6 +54,7 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 	stream := f.Int("stream", 0, "stream Rack chunks (1) or buffer responses (0)")
 	prewarm := f.Int("prewarm", 0, "start replacements immediately (1) or on demand (0)")
 	timeout := f.Int("shutdown-timeout", 10, "seconds to drain requests on shutdown")
+	snapshot := f.Int("snapshot", 0, "restore workers from a pristine CRuby boot image (1)")
 	workers := f.Int("workers", 1, "independent Rack interpreters")
 	maxRequests := f.Int("max-requests", 0, "calls per interpreter before recycling (0 keeps workers warm)")
 	addr := f.String("addr", "127.0.0.1:9292", "HTTP listen address")
@@ -112,7 +113,7 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 		}
 		return 2
 	}
-	if watch < 0 || watch > 0 && root == "" || f.NArg() > 1 || *workers < 1 || *maxRequests < 0 || *maxInflight < 0 || *stream < 0 || *stream > 1 || *prewarm < 0 || *prewarm > 1 || *timeout < 0 || *timeout > 86400 {
+	if *snapshot < 0 || *snapshot > 1 || watch < 0 || watch > 0 && root == "" || f.NArg() > 1 || *workers < 1 || *maxRequests < 0 || *maxInflight < 0 || *stream < 0 || *stream > 1 || *prewarm < 0 || *prewarm > 1 || *timeout < 0 || *timeout > 86400 {
 		f.Usage()
 		return 2
 	}
@@ -159,7 +160,7 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 			cfg.LoadPaths = append(cfg.LoadPaths, "/"+m)
 		}
 	}
-	opts := rack.Options{Workers: *workers, MaxRequests: *maxRequests, MaxInflight: *maxInflight, Stream: *stream == 1, Prewarm: *prewarm == 1}
+	opts := rack.Options{Snapshot: *snapshot == 1, Workers: *workers, MaxRequests: *maxRequests, MaxInflight: *maxInflight, Stream: *stream == 1, Prewarm: *prewarm == 1}
 	var handler http.Handler
 	if watch > 0 {
 		h, closePool, err := rack.Watch(ctx, cfg, entry, opts, watch, func(err error) { fmt.Fprintln(diagnostics, "reload:", err) })

@@ -61,6 +61,7 @@ precedence over environment variables, then build defaults.
 
 | Flag | Environment | Default | Effect |
 | --- | --- | --- | --- |
+| `-snapshot` | `GRUBY_SNAPSHOT` | 0 | Use 1 to restore pristine CRuby boot state before starting each application |
 | `-workers` | `GRUBY_WORKERS` | 1 | Persistent VMs to boot before listening |
 | `-max-requests` | `GRUBY_MAX_REQUESTS` | 0 | Retire after this many calls per VM. Zero disables scheduled replacement |
 | `-max-memory` | `GRUBY_MAX_MEMORY` | 0 | Linear memory bytes per VM. Zero uses the 256 MiB reactor ceiling |

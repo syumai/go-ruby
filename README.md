@@ -122,6 +122,17 @@ application, the Ruby sources of Rack 3 and its gems. Put their lib directories
 on Config.LoadPaths. The [examples](https://github.com/syumai/go-ruby-examples)
 include independent Rails, Rack, Roda and Sinatra applications and upstream tests.
 
+For repeated initialization, `ruby.NewTemplate(ctx, cfg)` boots CRuby once.
+Call `tpl.NewSession(ctx)` for each independent session and close each
+session to release its mapped memory. Rack accepts `-snapshot 1` or
+`rack.Options{Workers: 2, Snapshot: true}`. The template holds a copy
+of the initialized heap including the configured environment. Use it
+within one trust domain. Each restore creates a new WASI context, seeds
+the default Ruby PRNG and runs the application separately. Data directory
+and database capabilities remain shared when configured. Templates require
+memory mapping support and exclude native modules, custom stdin, RUBYLIB
+and RUBYOPT.
+
 The default handler keeps one persistent VM. Use
 [rack.NewPool](rack/pool.go) or `gruby rack run -workers 2 config.ru` to
 boot independent interpreters. Each worker has separate Ruby state and
