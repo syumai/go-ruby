@@ -72,7 +72,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、HMAC、AES（128/192/256 ビットの GCM・CBC・CTR）、乱数、固定長比較、PKey.read、Digest.digest に上流 C または libcrypto を使用。HMAC はゲストで入力を蓄積。TLS、証明書、ストリーミングは対象外 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby。VM 内の TCP・UDP とパイプの監視に対応。libev とホスト FD 操作は未対応 |
 | bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流のキャッシュパス計算を単体で検証。ホストのディレクトリを開かずゲストで列挙。ISeq・YAML は VM 内のみ。永続化は未対応 |
-| ffi 1.17.4 | 部分 | 部分 | libffi 経由で libc の strlen、strcmp、memcmp、abs、strspn、strcspn、strncmp。上流の AbstractMemory.c で数値の読み書き。同期コールバックと関数ポインタの表に対応。追加オブジェクトと型をビルド時に指定可能。任意の動的ロードやホストポインタの参照は対象外 |
+| ffi 1.17.4 | 部分 | 部分 | libffi 経由で libc の strlen、strcmp、memcmp、abs、strspn、strcspn、strncmp。上流の AbstractMemory.c で数値の読み書き。同期コールバック、関数ポインタの表、型を制限した可変長引数とブロッキング処理に対応。追加オブジェクトと型をビルド時に指定可能。任意の動的ロードやホストポインタの参照は対象外 |
 | prism 2.3.0 | 部分 | 部分 | 上流 libprism で構文木、トークン、コメント、エラーを生成。parse_success? は構文木の転送なしで直接判定。Gem の Ruby デシリアライザーを使用。MRI 用バインディングと詳細オプションは対象外 |
 | rbs 4.4.1 | 部分 | 部分 | 上流 C パーサーと JRuby 向け Ruby デシリアライザー。型、メソッド、クラス、位置、エラー、標準型定義を確認。解析結果は最大 8 MiB まで分割転送。MRI 用バインディングは対象外 |
 | io-console 0.9.6 | 部分 | 部分 | カーソル移動（cursor= を含む）、表示・消去、スクロールをゲスト IO に出力。実端末の入力、raw、端末状態の復元は対象外 |
@@ -282,7 +282,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] rbs 4.4.1 | 4689 / 26 / 353 / 76 / 0 | 4689 / 26 / 353 / 76 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 114 / 5 / 0 / 0 / 1 | 114 / 5 / 0 / 0 / 1 |
-| [ ] ffi 1.17.4 | 0 / 0 / 4 / 0 / 0（読込未完了） | 0 / 0 / 4 / 0 / 0（読込未完了） |
+| [ ] ffi 1.17.4 | 0 / 0 / 3 / 0 / 0（読込未完了） | 0 / 0 / 3 / 0 / 0（読込未完了） |
 | [ ] bootsnap 1.27.1 | 195 / 11 / 10 / 13 / 0 | 195 / 11 / 10 / 13 / 0 |
 | [ ] nokogiri 1.20.0 | 2358 / 154 / 479 / 132 / 0 | 2358 / 154 / 479 / 132 / 0 |
 | [ ] sqlite3 2.12.0 | 465 / 7 / 9 / 44 / 0 | 465 / 7 / 9 / 44 / 0 |
@@ -297,22 +297,23 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 - **bigdecimal** では wasm32 の指数範囲を超える演算にエラーが出る。上流は `EXPONENT_MAX` の値によって 1 件を省略する。
 - **prism** は各 2,530,034 アサーションを完走。正規表現のコメント中の非 ASCII 文字をめぐり、parse.y と Prism が返すエンコーディングが異なる。同じ [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) がホスト版 CRuby 4.1.0 と Prism 2.3.0 でも失敗した。
 - **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。Git を使う依存関係の解決、GC 圧縮、OpenSSL、ソケット、Ractor の分離実行などに失敗が残る。
-- **ffi** は go-ruby `b6d2e90` で上流 255 ファイルの一致を確認した。
-  上流の GNUmakefile で事前にビルドし、テスト用の 13 オブジェクトを組み込んだ。
+- **ffi** は go-ruby `0790143` で上流 255 ファイルの一致を確認した。
+  上流の GNUmakefile で事前にビルドし、テスト用の 14 オブジェクトを組み込んだ。
   ゲストは上流の MAKE 設定を通して引数、入力と生成物のハッシュを照合する。
   PointerTest.c と StringTest.c の関数に渡すデータは SDK で範囲を確認してコピーする。
   メモリ確保・解放、ファイル操作、時刻とプロセス ID はゲスト側の API を使う。
   同期コールバックはビルド時に型を指定し、上流 C 関数から Wasm 内の Ruby を呼び戻す。
-  両モードとも RSpec が全 37 ファイルを処理した。読み込みエラーは 6 件から 4 件に減ったが、
-  一括実行は 0 件。async_callback、callback、struct、variadic が未読込。
+  可変長引数には上流の VariadicInvoker と libffi の ffi_prep_cif_var を使用する。
+  ブロッキング処理では上流 FunctionTest.c のパイプでワーカー同士が通信する。
+  両モードとも RSpec が全 37 ファイルを処理した。読み込みエラーは 4 件から 3 件に減ったが、
+  一括実行は 0 件。async_callback、callback、struct が未読込。
   [個別診断](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles)
   `--isolate-ffi` でも両モードとも全 37 ファイルを実行対象とした。
-  各 33 ファイルが読み込まれ、うち fork、gc_compact、io は実行 0 件。
-  各 3,429 件中 3,412 件成功、17 件失敗、保留 0 件。前回より成功が 23 件増えた。
-  Buffer 1,993 件、数値 1,070 件、Union 61 件、Pointer 55 件、long_double 4 件、
-  struct_callback 4 件など 21 ファイルが全件通過した。function は 17 件中 13 件成功。
-  Ractor 2 件、ブロッキング処理、コールバックのスレッドに関する失敗が残る。
-  個別診断は一括実行の集計に加えていない。
+  各 34 ファイルが読み込まれ、うち fork、gc_compact、io は実行 0 件。
+  各 4,782 件中 4,766 件成功、16 件失敗、保留 0 件。前回より成功が 1,354 件増えた。
+  Buffer 1,993 件、数値 1,070 件、Union 61 件、Pointer 55 件、typedef 6 件など
+  22 ファイルが全件通過した。variadic は 1,353 件中 1,352 件成功し、Ractor が 1 件失敗した。
+  function は 17 件中 14 件成功。個別診断は一括実行の集計に加えていない。
 - **nio4r** は go-ruby `6f4bcb5` で両モードとも全 8 ファイルを読み込み、各 114 件中 108 件に成功した。
   上流ソース 26 ファイルの一致を確認した。`5c5cb82` で再実行し、RSpec の処理ファイル一覧と
   ByteBuffer の 8 メソッドのネイティブ登録も確認した。Selector と Monitor は上流 Ruby 版。
