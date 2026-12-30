@@ -74,3 +74,35 @@ func TestGuestFileMetadata(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestGuestDirectoryDescriptor(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+ original = Dir.pwd
+ Dir.open("/tmp") do |dir|
+   fd = dir.fileno
+   converted = Object.new
+   converted.define_singleton_method(:to_int) { fd }
+   value = Dir.fchdir(converted) { |*args| [Dir.pwd, args] }
+   raise unless value == ["/tmp", []] && Dir.pwd == original
+   begin
+     Dir.fchdir(fd) { raise "restore" }
+   rescue RuntimeError => e
+     raise unless e.message == "restore" && Dir.pwd == original
+   end
+   raise unless Dir.fchdir(fd) == 0 && Dir.pwd == "/tmp"
+   Dir.chdir(original)
+   GC.start
+   raise unless dir.fileno == fd
+ end
+ File.open("/tmp/file", "w") do |f|
+   begin
+     Dir.fchdir(f.fileno)
+     raise "accepted a file descriptor for a regular file"
+   rescue Errno::ENOTDIR
+   end
+ end
+ raise unless Dir.pwd == original`, ruby.Config{})
+	if err != nil || r.Status != 0 {
+		t.Fatal(r, err)
+	}
+}

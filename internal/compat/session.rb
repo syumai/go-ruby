@@ -246,3 +246,18 @@ module WASIPathPermissions
   end
 end
 File.singleton_class.prepend(WASIPathPermissions)
+
+# Preview1 exposes directory descriptors but no process-wide fchdir.
+# Only follow the VM's descriptor path when it still names the same inode.
+module WASIDirectoryChange
+  def fchdir(fd, &block)
+    number = Integer.try_convert(fd) or raise TypeError, "expected a file descriptor"
+    io = IO.for_fd(number, autoclose: false)
+    raise Errno::ENOTDIR unless io.stat.directory?
+    path = File.readlink("/dev/fd/#{number}")
+    raise Errno::ENOENT unless File.identical?(io, path)
+    return chdir(path) unless block
+    chdir(path) { block.call }
+  end
+end
+Dir.singleton_class.prepend(WASIDirectoryChange)
