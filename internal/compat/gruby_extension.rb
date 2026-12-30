@@ -17,7 +17,8 @@ module GrubyExtension
   class Encoder
     def initialize(strings = nil, roots = nil, owner = nil, managed = false)
       @managed = managed
-      @graph = managed == :graph || managed == :packed
+      @packed = managed == :packed || managed == :identity
+      @graph = managed == :graph || @packed
       @roots, @owner = roots, owner
       @strings = strings
       @refs = {}.compare_by_identity
@@ -29,7 +30,8 @@ module GrubyExtension
 
     def request(name, managed, args)
       @owner, @managed = name, managed
-      @graph = managed == :graph || managed == :packed
+      @packed = managed == :packed || managed == :identity
+      @graph = managed == :graph || @packed
       return encode(args[0]) if args.length == 1
       @input ||= "".b
       args.each { |arg| @input << encode(arg) }
@@ -87,7 +89,8 @@ module GrubyExtension
                    value.flat_map { |k, v| [k.to_s, v] }
                  end
         raise ArgumentError, "too many elements" if values.size > 4096
-        if @managed == :packed && depth < 16 && values.size >= 8 &&
+        identity = hash && @managed == :identity && value.compare_by_identity?
+        if @packed && !identity && depth < 16 && values.size >= 8 &&
            values.all? { |v| Integer === v && v.bit_length <= 30 }
           # Small wasm32 integers leave bit pattern 01 available for
           # existing object IDs. Preserve ordinary traversal order.
@@ -106,6 +109,7 @@ module GrubyExtension
         values.each { |item| body << encode(item, depth + 1) }
         kind = hash ? "H" : "A"
         kind = hash ? "K" : "L" if @graph
+        kind = "Q" if identity
         [@roots && value.frozen? ? kind.downcase : kind, body]
       when Symbol
         raise TypeError if !@roots && depth.zero?
@@ -207,6 +211,10 @@ module GrubyExtension
       Thread.current[:gruby_call_depth] = depth
       __native_call(name, index, "X".b + token, []) if token
     end
+  end
+
+  def self.identity(name, index, args)
+    objects(name, index, args, :identity)
   end
 
   def self.packed(name, index, args)

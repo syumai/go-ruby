@@ -38,6 +38,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ruby-dev
+          sh scripts/test-native-parity.sh
           sh scripts/test-gem-extensions.sh
       - name: Package runtime and licenses
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')

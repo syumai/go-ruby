@@ -27,6 +27,8 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
   }
   VALUE v;
   switch (in[0]) {
+  case 'Q':
+  case 'q':
   case 'p':
   case 'P':
   case 'w':
@@ -44,9 +46,10 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
     if (len < 4 || (packed && (depth >= 16 || len % 4)))
       g_fail();
     uint32_t size = packed ? len / 4 : g_word(data);
-    bool graph = packed || kind == 'K' || kind == 'L';
+    bool identity = kind == 'Q';
+    bool graph = packed || identity || kind == 'K' || kind == 'L';
     if (graph)
-      kind = kind == 'K' || kind == 'W' ? 'H' : 'A';
+      kind = identity || kind == 'K' || kind == 'W' ? 'H' : 'A';
     if (size > 4096 || (kind == 'H' && size % 2))
       g_fail();
     int left = packed ? len : len - 4;
@@ -54,6 +57,7 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
       data += 4;
     v = rb_ary_new2(size);
     v->type = kind;
+    v->identity = identity;
     if (graph) {
       if (gruby_sdk_state.nrefs >= 4096)
         g_fail();

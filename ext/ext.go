@@ -4,11 +4,12 @@ import (
 	"encoding/binary"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 // Module is one SDK extension. Index -1 returns the method table.
-// For protocols !3 through !9, Invoke borrows (linear memory, call frame) and returns
+// For protocols !3 through !10, Invoke borrows (linear memory, call frame) and returns
 // the number of bytes written at the frame's result offset. Older modules
 // receive (encoded input, output buffer). Neither slice may be retained.
 type Module interface {
@@ -77,8 +78,11 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 		invoke := "call"
 		var classes strings.Builder
 		version := 1
-		if tag := entries[len(entries)-1]; len(tag) == 2 && tag[0] == '!' && tag[1] >= '2' && tag[1] <= '9' {
-			version = int(tag[1] - '0')
+		if tag, ok := strings.CutPrefix(entries[len(entries)-1], "!"); ok {
+			version, err = strconv.Atoi(tag)
+			if err != nil || version < 2 || version > 10 || strconv.Itoa(version) != tag {
+				return nil, fmt.Errorf("%s: unsupported SDK protocol %q", name, tag)
+			}
 			switch version {
 			case 2:
 				invoke = "invoke"
@@ -168,7 +172,9 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 			call := invoke
 			if version >= 5 {
 				call = "managed"
-				if version >= 8 {
+				if version >= 10 {
+					call = "identity"
+				} else if version >= 8 {
 					call = "packed"
 				} else if version >= 6 {
 					call = "graph"

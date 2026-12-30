@@ -27,7 +27,7 @@ typedef struct g_value {
   };
   size_t capacity;
   char encoding;
-  bool borrowed, frozen;
+  bool borrowed, frozen, identity;
   uint32_t ref;
   const char *tag, *klass;
   struct g_value **original;

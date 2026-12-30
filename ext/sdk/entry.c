@@ -68,10 +68,10 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
         return -1;
       used += n + 1;
     }
-    if (cap - used < 3)
+    if (cap - used < 4)
       return -1;
-    memcpy(out + used, "!9", 3);
-    return used + 3;
+    memcpy(out + used, "!10", 4);
+    return used + 4;
   }
   if (!ready || index >= gruby_sdk_state.method_count ||
       gruby_sdk_state.method_count > 128 || cap < 9)

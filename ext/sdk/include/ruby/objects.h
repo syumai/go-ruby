@@ -81,6 +81,18 @@ typedef struct {
   VALUE left[16], right[16];
   unsigned remaining;
 } g_comparison;
+// The encoder reuses one descriptor for each guest object. Symbols and
+// wasm32 immediate integers created in C also have canonical Ruby identity.
+static inline int g_identical(VALUE a, VALUE b) {
+  if (a == b)
+    return 1;
+  if (TYPE(a) != TYPE(b))
+    return 0;
+  if (TYPE(a) == T_SYMBOL)
+    return a->len == b->len && !memcmp(a->ptr, b->ptr, a->len);
+  return TYPE(a) == 'i' && a->number >= -(1 << 30) &&
+         a->number < (1 << 30) && a->number == b->number;
+}
 static inline int g_equal_depth(VALUE a, VALUE b, int depth, g_comparison *ctx) {
   if (!ctx->remaining--)
     g_fail();
@@ -88,15 +100,24 @@ static inline int g_equal_depth(VALUE a, VALUE b, int depth, g_comparison *ctx) 
     return 1;
   if (TYPE(a) != TYPE(b))
     return 0;
-  if (TYPE(a) == T_STRING || TYPE(a) == T_SYMBOL)
-    return a->len == b->len && !memcmp(a->ptr, b->ptr, a->len);
+  if (TYPE(a) == T_STRING || TYPE(a) == T_SYMBOL) {
+    if (a->len != b->len || memcmp(a->ptr, b->ptr, a->len))
+      return 0;
+    // ASCII-only strings compare across UTF-8 and ASCII-8BIT.
+    if (TYPE(a) == T_STRING && (a->encoding == 'u') != (b->encoding == 'u'))
+      for (size_t i = 0; i < a->len; i++)
+        if ((unsigned char)a->ptr[i] >= 128)
+          return 0;
+    return 1;
+  }
   if (RB_INTEGER_TYPE_P(a))
     return a->number == b->number;
   if (TYPE(a) == T_ARRAY || TYPE(a) == T_HASH) {
     for (int i = 0; i < depth; i++)
       if (ctx->left[i] == a && ctx->right[i] == b)
         return 1;
-    if (a->len != b->len || depth >= 16)
+    if (a->len != b->len || depth >= 16 ||
+        (a->len && a->identity != b->identity))
       return 0;
     ctx->left[depth] = a;
     ctx->right[depth] = b;
@@ -108,7 +129,8 @@ static inline int g_equal_depth(VALUE a, VALUE b, int depth, g_comparison *ctx) 
       for (size_t i = 0; i < a->len; i += 2) {
         size_t j = 0;
         while (j < b->len &&
-               !g_equal_depth(a->items[i], b->items[j], depth + 1, ctx))
+               !(a->identity ? g_identical(a->items[i], b->items[j])
+                             : g_equal_depth(a->items[i], b->items[j], depth + 1, ctx)))
           j += 2;
         if (j == b->len || !g_equal_depth(a->items[i + 1], b->items[j + 1],
                                           depth + 1, ctx))
@@ -130,7 +152,8 @@ static inline size_t g_position(VALUE h, VALUE key) {
   Check_Type(h, T_HASH);
   g_comparison ctx = {.remaining = 65536};
   for (size_t i = 0; i < h->len; i += 2)
-    if (g_equal_depth(h->items[i], key, 0, &ctx))
+    if (h->identity ? g_identical(h->items[i], key)
+                    : g_equal_depth(h->items[i], key, 0, &ctx))
       return i;
   return h->len;
 }

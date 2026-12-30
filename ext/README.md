@@ -212,6 +212,12 @@ the supplied text covers all third-party code.
 
 ### Managed references and method returns
 
+Protocol 10 preserves the identity comparison mode of incoming hashes
+and distinguishes non-ASCII UTF-8 strings from binary keys. The
+[parity test](../scripts/test-native-parity.sh) builds the same C source
+against host CRuby and both SDK modes and compares their Ruby output.
+User-defined hash and equality methods still require a Ruby callback.
+
 SDK protocol 5 adds guest-managed reference slots to allocated TypedData.
 Use `gruby_ref_set(self, index, object)` and `gruby_ref_get(self, index)`
 on an existing instance. Keep integer slot indices in the struct. The
