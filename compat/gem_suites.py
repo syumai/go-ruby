@@ -77,7 +77,9 @@ def loaded_all(output, name, mode, count, pattern):
     # after an exception during require. RSpec reports failed loads itself.
     if pattern.startswith("spec/"):
         result = summary(output)
-        return bool(result) and result.get("errors", 0) == 0
+        visited = f"UPSTREAM_VISITED {name} {mode} {count}"
+        return (output.splitlines().count(visited) == 1
+                and bool(result) and result.get("errors", 0) == 0)
     return output.splitlines().count(f"UPSTREAM_LOADED {name} {mode} {count}") == 1
 
 

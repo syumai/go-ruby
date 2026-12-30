@@ -37,6 +37,16 @@ class UpstreamReports(unittest.TestCase):
         self.assertFalse(loaded_all("0 examples, 0 failures, 3 errors occurred outside of examples",
                                     "nio4r", "link", 3, "spec/**/*_spec.rb"))
 
+    def test_rspec_requires_all_files_and_no_load_errors(self):
+        args = ("nio4r", "link", 8, "spec/**/*_spec.rb")
+        line = "114 examples, 5 failures, 1 pending"
+        visited = "UPSTREAM_VISITED nio4r link 8\n"
+        self.assertFalse(loaded_all(line, *args))
+        self.assertTrue(loaded_all(visited + line, *args))
+        self.assertFalse(loaded_all(visited.replace("8", "7") + line, *args))
+        self.assertFalse(loaded_all(visited * 2 + line, *args))
+        self.assertFalse(loaded_all(visited + "0 examples, 0 failures, 3 errors occurred outside of examples", *args))
+
     def test_rbs_partition(self):
         special = ["test/stdlib/" + s + "_test.rb" for s in ("CGI-escape", "Encoding", "Ractor")]
         files = special + [f"test/stdlib/socket/{n}_test.rb" for n in range(17)] + ["test/a_test.rb"]

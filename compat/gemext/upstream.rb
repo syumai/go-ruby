@@ -25,6 +25,13 @@ when "sqlite3" then SQLite3::NativeMemory.method(:open)
 end
 origin = entry.source_location.first
 abort "wrong extension" unless origin.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+if name == "nio4r"
+  %i[get << flip reset compact __native_read_from __native_write_to __native_inspect].each do |method|
+    location = NIO::ByteBuffer.instance_method(method).source_location&.first
+    abort "wrong ByteBuffer method: #{method}" unless location == origin
+  end
+  puts "UPSTREAM_NATIVE nio4r ByteBuffer #{origin}"
+end
 files = if name == "rbs" && !ARGV.empty?
   ARGV.shift(ARGV.length).map { |path| "/" + path }
 else
@@ -36,7 +43,13 @@ if pattern.start_with?("spec/")
   require "rspec/core"
   require "rspec/expectations"
   require "rspec/mocks"
-  exit RSpec::Core::Runner.run(files)
+  status = RSpec::Core::Runner.run(files.dup)
+  # RSpec also records attempted files that failed during load. The report
+  # checks its outside-example error count separately.
+  missing = files.reject { |file| RSpec.configuration.loaded_spec_files.include?(file) }
+  abort "RSpec did not visit #{missing.inspect}" unless missing.empty?
+  puts "UPSTREAM_VISITED #{name} #{mode} #{files.size}"
+  exit status
 elsif %w[sqlite3 nokogiri bootsnap].include?(name)
   require "minitest/autorun"
   files.each { |file| require file }
