@@ -18,7 +18,7 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 
 対象は下表で「部分」とした 13 件。Gem の `extconf.rb` が生成する全オブジェクトを
 ビルドし、上流の `Init_*` で登録した機能を両モードで実行する。
-`ext`、`src`、`include` の原本とビルド後の SHA-256 を比較し、パッケージ内の
+`ext`、`src`、`include`、`wasm` の原本とビルド後の SHA-256 を比較し、パッケージ内の
 `licenses/<gem-version>/UPSTREAM.sha256` に記録する。個別試験でも Gem を再展開して
 [ソース一覧とビルド対象](../scripts/check-upstream.rb)を照合する。
 SDK ヘッダーによる C API の差し替え、公開メソッドの制限、Ruby ローダーの調整はある。
@@ -29,7 +29,7 @@ SDK ヘッダーによる C API の差し替え、公開メソッドの制限、
 - [x] bootsnap 1.27.1 — `Init_bootsnap`。ゲストで列挙したディレクトリを渡し、上流の走査処理を実行。コンパイルキャッシュは非公開。
 - [x] prism 2.3.0 — `Init_prism`。33 オブジェクト。上流の dump、parse_success?、parse_failure?。AST の復元には上流 Ruby デシリアライザーを使用。
 - [x] rbs 4.4.1 — `Init_rbs_extension`。18 オブジェクト。UTF-8 の署名は MRI 用の _parse_signature_to_bytes、その他の操作とエラーは同梱の wasm/rbs_wasm.c でシリアライズ。
-- [ ] date 3.7.1
+- [x] date 3.7.1 — `Init_date_core`。4 オブジェクト。暦日・通日・ISO週・うるう年の検証は MRI のメソッドに即値整数を渡す。Date 本体は Wasm 版。
 - [ ] bigdecimal 4.1.4
 - [ ] json 3.3.2
 - [ ] msgpack 1.8.8

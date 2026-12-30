@@ -163,7 +163,9 @@ def compile(root, name, ext)
     File.open("Makefile", "a") do |file|
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
-      if name == "rbs"
+      if name == "date"
+        file.puts %Q{date_core.o: override CPPFLAGS += -include "#{SDK}/include/gruby/date_api.h"}
+      elsif name == "rbs"
         file.puts %Q{main.o ast_translation.o class_constants.o legacy_location.o rbs_string_bridging.o: override CPPFLAGS += -include "#{SDK}/include/gruby/rbs_api.h"}
       elsif name == "prism"
         file.puts %Q{extension.o api_node.o: override CPPFLAGS += -include "#{SDK}/include/gruby/prism_api.h"}
@@ -202,22 +204,31 @@ def compile(root, name, ext)
     output = File.join(DEST, "modules", entry)
     abort "duplicate extension #{feature}" if File.exist?(output)
     FileUtils.mkdir_p(output)
-    run("make", "-j4", "gruby-objects", "CFLAGS=#{CFG['CFLAGS']} -fPIC -Werror=implicit-function-declaration")
+    # Discard unregistered host-only APIs after compiling every upstream
+    # translation unit. Keep only symbols reachable from the module entry.
+    prune = %w[date].include?(name)
+    darwin = RUBY_PLATFORM.include?("darwin")
+    flags = prune ? (darwin ? ["-flto"] : %w[-ffunction-sections -fdata-sections]) : []
+    run("make", "-j4", "gruby-objects", "CFLAGS=#{CFG['CFLAGS']} -fPIC -Werror=implicit-function-declaration #{flags.join(' ')}")
     cc = Shellwords.split(ENV["CC"] || CFG["CC"])
     adapter = case name
+    when "date" then ["-include", "gruby/date.h"]
     when "io-console" then ["-include", "gruby/console.h"]
     when "rbs" then ["-include", "gruby/rbs.h", "-I#{root}/include", "-I#{root}"]
     when "prism" then ["-include", "gruby/prism.h", "-I#{root}/include"]
     else []
     end
-    run(*cc, "-fPIC", "-O2", *adapter, state, "-I#{SDK}/include", "-DGRUBY_INIT=#{symbol}",
+    run(*cc, "-fPIC", "-O2", *flags, *adapter, state, "-I#{SDK}/include", "-DGRUBY_INIT=#{symbol}",
         "-DGRUBY_ENTRY=#{entry}", "-c", "#{SDK}/entry.c", "-o", "adapter.o")
     obj = "#{output}/module.o"
     inputs = Shellwords.split(objects) + ["adapter.o"]
-    if RUBY_PLATFORM.include?("darwin")
-      run("ld", "-r", "-exported_symbol", "_#{entry}", "-o", obj, *inputs)
+    if darwin
+      combined = prune ? "combined.bc" : obj
+      run("ld", "-r", "-exported_symbol", "_#{entry}", "-o", combined, *inputs)
+      run(*cc, "-x", "ir", "-O2", "-fPIC", "-c", combined, "-o", obj) if prune
     else
-      run("ld", "-r", "-o", obj, *inputs)
+      gc = prune ? ["--gc-sections", "-u", entry] : []
+      run("ld", "-r", *gc, "-o", obj, *inputs)
       run("objcopy", "--keep-global-symbol=#{entry}", obj)
     end
     strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-pthread", "-Wl,-z,defs"]
@@ -448,18 +459,8 @@ def date_calendar(root, lib, archive)
     abort "native date calendar requires the 3.7.1 source gem"
   end
   warn "date native subset: calendar validation, other operations use Wasm date_core"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
-  source = File.read("#{root}/ext/date/date_core.c")
-  File.open("#{dir}/calendar.h", "w") do |out|
-    out.puts source[/^#define NDIV.*?^#define MOD[^\n]*/m] || abort("missing date macros")
-    out.puts source[/^#define ITALY[^\n]*/] || abort("missing calendar reform date")
-    out.puts source[/^static int c_valid_civil_p\(int,.*?^c_valid_commercial_p\(int y,.*?^\}/m] || abort("missing date functions")
-  end
-  File.write("#{dir}/bridge.c", "#include <gruby/date.h>\n")
-  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_date')\n")
   File.open("#{lib}/date.rb", "a") { |f| f.puts "\n", File.read("#{SDK}/include/gruby/date.rb") }
-  ["gruby/extconf.rb"]
+  ["ext/date/extconf.rb"]
 end
 
 def rbs_parser(root, lib, archive)
@@ -617,7 +618,7 @@ inputs(sources).each do |archive|
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     original = {}
-    if %w[nio4r io-console bootsnap prism rbs].include?(name)
+    if %w[nio4r io-console bootsnap prism rbs date].include?(name)
       Dir.glob("{ext,src,include,wasm}/**/*", base: root).sort.each do |path|
         next unless File.file?(File.join(root, path))
         original[path] = Digest::SHA256.file(File.join(root, path)).hexdigest
