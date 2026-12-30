@@ -120,19 +120,53 @@ embedded secrets. Read secrets from explicitly passed environment variables.
 Use a separately prepared `-root` tree for other layouts. These flags are
 mutually exclusive.
 
-For deferred Active Job execution add the following to config/application.rb
-after loading Rails, before initializing the application.
+### Rails runtime options
 
-```ruby
-require "wasi/active_job"
-# Inside your Rails::Application subclass
-config.active_job.queue_adapter = :wasi
+Choose the services your application uses. This example assumes an app
+with Action Cable, Active Job, Active Storage and Mail already installed.
+It selects the adapters after Rack initialization without editing the app.
+
+```sh
+gruby rack build -rails -env RAILS_ENV=production -env SECRET_KEY_BASE \
+  -cable 1 -jobs 100 -env GRUBY_ACTIVE_JOB=wasi -env GRUBY_VARIANTS=1 \
+  -o server config.ru
 ```
 
-The `-jobs` interval is in milliseconds. Use one persistent worker. Jobs
-share that worker with requests. Enqueued arguments are serialized at
-enqueue time. Restarting loses queued jobs. See the [tested flows and
-limitations](../compat/rails/README.md) before selecting this adapter.
+Set `SECRET_KEY_BASE` and `MAIL_RELAY_URL` on the host before starting.
+
+```sh
+mkdir -p data
+./server -data-dir ./data -smtp MAIL_RELAY_URL
+```
+
+* **Action Cable** uses one persistent VM and the Rails async subscription
+  adapter. Use a same-origin client with `actioncable-v1-json`. Rails routes,
+  origin checks and connection callbacks still apply. Each socket buffers up
+  to 128 frames. Text messages are limited to 64 KiB. Leave watch mode and
+  request recycling off. Broadcasts stay within this process.
+* **Active Job** uses one worker shared with HTTP. `-jobs 100` polls every
+  100 ms. `GRUBY_ACTIVE_JOB=wasi` selects the adapter for subsequent jobs.
+  For jobs queued during boot, require `wasi/active_job` and select
+  `:wasi` in the Rails application before initialization. Without
+  `-data-dir` jobs live in memory. With it, reserve a private directory for
+  one server. The guest can access this directory, including serialized job
+  arguments in `gruby-jobs.sqlite3`. A crash after execution can cause
+  redelivery. Make jobs idempotent. Jobs that raise after Rails retries
+  remain in the database with a failure class and count toward 1,024 slots.
+* **Active Storage** supports `resize_to_limit`, `resize_to_fit`,
+  `resize_to_fill` and `resize_and_pad`. Input can be PNG, JPEG, GIF
+  or WebP. It uses the first frame and emits JPEG or PNG. Limits include
+  8 MiB of input, 8,192 pixels per side and 16 megapixels. Other operations
+  may require a separate image processor.
+* **SMTP** is a runtime grant for trusted apps. `-smtp MAIL_RELAY_URL` routes
+  Mail's SMTP deliveries through the host URL, overriding the gem's relay
+  settings. The guest controls the message, sender and up to 100 recipients.
+  Keep this variable out of `-env`. Use `smtps://user:password@host:465`
+  for implicit TLS or `smtp://host:587` for STARTTLS. Credentials use
+  AUTH PLAIN over TLS. Only numeric loopback addresses without credentials
+  can use plaintext. Omit this flag to deny access to the relay.
+
+See the [executable checks](../compat/rails/README.md) for coverage.
 
 The [Rails example](https://github.com/syumai/go-ruby-examples/tree/main/rails)
 uses Rails 8.1.4.1, Action View, encrypted cookies and Active Record.

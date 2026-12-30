@@ -1,6 +1,5 @@
 ENV["RAILS_ENV"] = "production"
 require "rails/all"
-require "wasi/active_job"
 require "securerandom"
 module Inbox
   class Application < Rails::Application
@@ -9,9 +8,7 @@ module Inbox
     config.eager_load = true
     config.secret_key_base = SecureRandom.hex(64)
     config.logger = ActiveSupport::Logger.new($stderr)
-    config.active_storage.variant_processor = :disabled
     config.active_storage.service = :local
-    config.active_job.queue_adapter = :wasi
     config.action_mailer.delivery_method = :test
     config.cache_store = :memory_store
     config.action_mailbox.incinerate = false

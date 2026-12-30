@@ -8,6 +8,8 @@ import (
 
 // Config sets the guest inputs and the host capabilities granted to a session.
 type Config struct {
+	// SendMail grants trusted guest code access to a host-supplied mail delivery callback.
+	SendMail func(from string, to []string, message []byte) error
 	// MaxMemoryBytes limits Wasm linear memory. Zero uses the 256 MiB reactor ceiling.
 	MaxMemoryBytes uint64
 	// FS is copied into a private writable filesystem. Symlinks are skipped.

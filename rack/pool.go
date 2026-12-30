@@ -11,6 +11,8 @@ import (
 
 // Options controls independent, persistent Rack interpreters.
 type Options struct {
+	// Cable enables Action Cable transport on a single persistent interpreter.
+	Cable   bool
 	Workers int
 	// Snapshot reuses CRuby boot state before any Rack code runs.
 	Snapshot bool
@@ -34,6 +36,7 @@ type worker struct {
 
 // Handler lends a single interpreter to each Rack evaluation.
 type Handler struct {
+	cable     bool
 	idle      chan worker
 	done      chan struct{}
 	closeOnce sync.Once
@@ -54,6 +57,9 @@ func New(ctx context.Context, cfg ruby.Config, entry string) (*Handler, error) {
 // NewPool boots every worker before returning. Keep cfg.FS and other inputs
 // available until Close. Replacements use the same configuration.
 func NewPool(ctx context.Context, cfg ruby.Config, entry string, opts Options) (*Handler, error) {
+	if opts.Cable && (opts.Workers != 1 || opts.MaxRequests != 0) {
+		return nil, errors.New("Action Cable requires one persistent worker")
+	}
 	if opts.Workers < 1 || opts.MaxRequests < 0 || opts.MaxInflight < 0 {
 		return nil, fmt.Errorf("Rack requires workers >= 1 and nonnegative request limits")
 	}
@@ -72,7 +78,7 @@ func NewPool(ctx context.Context, cfg ruby.Config, entry string, opts Options) (
 		}
 		open = tpl.NewSession
 	}
-	h := &Handler{stream: opts.Stream, idle: make(chan worker, opts.Workers), done: make(chan struct{}), limit: opts.MaxRequests,
+	h := &Handler{cable: opts.Cable, stream: opts.Stream, idle: make(chan worker, opts.Workers), done: make(chan struct{}), limit: opts.MaxRequests,
 		start: func(ctx context.Context) (*ruby.Session, error) { return boot(ctx, open, entry) }}
 	if opts.MaxInflight > 0 {
 		h.slots = make(chan struct{}, opts.MaxInflight)

@@ -96,7 +96,14 @@ func filteredHTML(input string, attrs, tags []string) string {
 
 var textPolicy = bluemonday.StrictPolicy()
 
+func (r *Reactor) SetSendMail(send func(string, []string, []byte) error) {
+	r.files.(*guestFS).sendMail = send
+}
+
 type serviceRequest struct {
+	From                                                  string
+	Recipients                                            []string
+	Width, Height                                         int
 	Op, HTML, Format, Selector, Mode, Driver, SQL, Action string
 	Payload                                               string
 	ID                                                    int
@@ -137,6 +144,17 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 		return f.respond(name, flags, response{"value": base64.StdEncoding.EncodeToString(result)})
 	case "sql":
 		return f.respond(name, flags, f.db.run(q.Driver, q.ID, q.Action, q.SQL, q.Args))
+	case "smtp":
+		if f.sendMail == nil || len(q.Recipients) == 0 || len(q.Recipients) > 100 || len(q.Payload) > 12<<20 {
+			return f.respond(name, flags, response{"error": "SMTP disabled or message exceeds limits"})
+		}
+		message, e := base64.StdEncoding.DecodeString(q.Payload)
+		if e != nil || f.sendMail(q.From, q.Recipients, message) != nil {
+			return f.respond(name, flags, response{"error": "SMTP delivery failed"})
+		}
+		return f.respond(name, flags, response{"delivered": true})
+	case "variant":
+		return f.respond(name, flags, variant(q))
 	case "dom":
 		return f.respond(name, flags, domQuery(q.HTML, q.Format, q.Mode, q.Selector))
 	case "sanitize":

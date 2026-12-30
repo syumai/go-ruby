@@ -30,10 +30,12 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
   10,000 rows and 8 MiB of encoded row data per result. Use UTF-8 text and
   scalar parameters. Binary types, full driver-specific type conversion,
   streaming, COPY and Active Record adapter compatibility are outside this API.
-* Nokogiri.HTML and Nokogiri.XML provide read-only snapshots with text,
-  attributes, CSS queries for HTML and XPath queries for both. XML CSS supports
-  simple descendant names. Nested queries reparse serialized markup. The parser
-  uses Go HTML/XML libraries. It does not implement the mutable libxml2 DOM.
+* Nokogiri HTML CSS queries return nodes that support editing attributes,
+  content and inner HTML, replacement and removal. XML and XPath results
+  remain read-only snapshots. XML CSS supports simple descendant names.
+  Queries reparse serialized markup using Go HTML/XML libraries. Parser
+  normalization can change markup. Full libxml2 semantics and arbitrary
+  Loofah scrubbers remain unsupported.
 * NIO::Selector supports IO.pipe and StringIO readiness, polling and bounded
   waits in a single-threaded VM. With no timeout, a manually resumed
   nonblocking Fiber yields until readiness or wakeup. ByteBuffer and Monitor adapt nio4r 2.7.5

@@ -94,6 +94,7 @@ func newSession(ctx context.Context, cfg Config, img *internal.Image) (*Session,
 		return nil, err
 	}
 	s.vm.SetDatabases(cfg.Databases)
+	s.vm.SetSendMail(cfg.SendMail)
 	if cfg.DataDir != "" {
 		if err := s.vm.MountData(cfg.DataDir); err != nil {
 			s.vm.Release()

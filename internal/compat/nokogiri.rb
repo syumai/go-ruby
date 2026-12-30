@@ -28,16 +28,16 @@ module Nokogiri
         end
         result
       end
-      alias inner_text text
-      alias content text
+      def inner_text = text
+      def content = text
       def initialize(data, format)
         @name, @text, @markup, @attrs = data.values_at("Name", "Text", "Markup", "Attrs")
         @format = format
       end
       def [](key) = @attrs[key.to_s]
       def to_html(save_with: nil) = @markup
-      alias to_xml to_html
-      alias to_s to_html
+      def to_xml = to_html
+      def to_s = to_html
       def xpath(path) = query("xpath", path)
       def at_xpath(path) = xpath(path).first
       def css(selector)
@@ -52,7 +52,7 @@ module Nokogiri
       def at(selector) = search(selector).first
       private
       def query(mode, selector)
-        result = GoServices.request(op: "dom", html: @markup, format: @format, mode: mode, selector: selector)
+        result = GoServices.request(op: "dom", html: to_html, format: @format, mode: mode, selector: selector)
         raise SyntaxError, result["error"] if result["error"]
         nodes = result.fetch("nodes").map do |data|
           node = Node.new(data, @format)
@@ -87,8 +87,6 @@ module Nokogiri
       end
       def root = at_xpath("/*")
     end
-    # Read-only fragments. Tree mutation (including Loofah scrubbing)
-    # requires a mutable DOM and is intentionally unsupported.
     class DocumentFragment < Node
       def self.parse(source) = new(Document.new, source)
       def initialize(document, source)
@@ -107,19 +105,6 @@ module Nokogiri
       def fragment(source) = DocumentFragment.new(self, source)
     end
     class DocumentFragment < XML::DocumentFragment
-      def children
-        return @children if @children
-        data = GoServices.request(op: "dom", html: @markup, format: "html", mode: "fragment")
-        raise XML::SyntaxError, data["error"] if data["error"]
-        nodes = data.fetch("nodes").map { |row| XML::Node.new(row, "html") }
-        @children = XML::NodeSet.new
-        data.fetch("parents").each_with_index do |index, i|
-          node = nodes.fetch(i)
-          node.parent = index < 0 ? self : nodes.fetch(index)
-          node.parent.children << node
-        end
-        @children
-      end
       def self.parse(source) = new(Document.new, source)
     end
     def self.parse(...) = Document.parse(...)
@@ -132,3 +117,5 @@ module Nokogiri
   def self.HTML5(...) = HTML.parse(...)
   def self.parse(...) = XML.parse(...)
 end
+
+require "gruby_html"

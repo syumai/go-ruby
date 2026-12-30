@@ -28,6 +28,7 @@ type guestFS struct {
 	linked    ext.Set
 	transport *base.MemFS
 	db        dbState
+	sendMail  func(string, []string, []byte) error
 }
 
 func (f *guestFS) Close() error {

@@ -34,12 +34,32 @@ func domQuery(input, format, mode, selector string) (reply response) {
 		nodes = append(nodes, n)
 		return true
 	}
-	if mode == "fragment" && format == "html" {
+	if (mode == "fragment" || mode == "tree") && format == "html" {
 		// Keep indexes rather than recursively encoding a potentially deep tree.
 		root := &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div}
-		children, err := html.ParseFragment(strings.NewReader(input), root)
-		if err != nil {
-			return fail
+		if mode == "tree" {
+			var err error
+			root, err = html.Parse(strings.NewReader(input))
+			if err != nil {
+				return fail
+			}
+		} else {
+			children, err := html.ParseFragment(strings.NewReader(input), root)
+			if err != nil {
+				return fail
+			}
+			for _, v := range children {
+				root.AppendChild(v)
+			}
+		}
+		matches := []int{}
+		var sel cascadia.Selector
+		if selector != "" {
+			var err error
+			sel, err = cascadia.Compile(selector)
+			if err != nil {
+				return fail
+			}
 		}
 		parents := []int{}
 		var visit func(*html.Node, int) bool
@@ -55,6 +75,9 @@ func domQuery(input, format, mode, selector string) (reply response) {
 				n.Attrs[a.Key] = a.Val
 			}
 			index := len(nodes)
+			if sel != nil && v.Type == html.ElementNode && sel.Match(v) {
+				matches = append(matches, index)
+			}
 			if !appendNode(n) {
 				return false
 			}
@@ -66,12 +89,12 @@ func domQuery(input, format, mode, selector string) (reply response) {
 			}
 			return true
 		}
-		for _, v := range children {
+		for v := root.FirstChild; v != nil; v = v.NextSibling {
 			if !visit(v, -1) {
 				return fail
 			}
 		}
-		return response{"nodes": nodes, "parents": parents}
+		return response{"nodes": nodes, "parents": parents, "matches": matches}
 	}
 	if format == "xml" {
 		root, err := xmlquery.Parse(strings.NewReader(input))

@@ -177,7 +177,10 @@ five attempts outside the VM lock. No other guest network access is granted.
 The adapter buffers requests up to 8 MiB and stops collecting response
 chunks before exceeding 16 MiB. It supports enumerable response bodies
 and repeated headers. Use `-stream 1` for synchronous chunked output without
-the buffered response limit. Hijacking and WebSockets are unsupported.
+the buffered response limit. Use `-cable 1` for Action Cable WebSockets.
+General Rack hijacking remains unsupported. The [Rails runtime options](docs/packaging.md#rails-runtime-options)
+also cover persistent Active Job scheduling, Active Storage image variants
+and delivery through a host SMTP relay.
 See [worker settings](docs/packaging.md#serve-a-rack-application).
 
 See the [runtime limits](docs/runtime.md) for filesystem, socket, native

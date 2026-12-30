@@ -29,7 +29,7 @@ func boot(ctx context.Context, open func(context.Context) (*ruby.Session, error)
 	if err != nil {
 		return nil, err
 	}
-	code := bridge + fmt.Sprintf("\nGoRack.boot(['%x'].pack('H*'))", path.Join("/", entry))
+	code := bridge + "\n" + cableBridge + fmt.Sprintf("\nGoRack.boot(['%x'].pack('H*'))", path.Join("/", entry))
 	r, err := s.Exec(ctx, code, "(rack)")
 	if err != nil || r.Status != 0 || r.Exited {
 		s.Close(ctx)
@@ -77,6 +77,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		env["CONTENT_LENGTH"] = fmt.Sprint(len(body))
 	}
 	input, _ := json.Marshal(env)
+	if h.cable && strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
+		h.serveCable(w, req, input)
+		return
+	}
 	response := &responseWriter{w: w, head: req.Method == "HEAD", stream: h.stream}
 	ctx := req.Context()
 	if h.stream {

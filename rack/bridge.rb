@@ -9,6 +9,12 @@ module GoRack
   def self.boot(path)
     Dir.chdir(File.dirname(path))
     @app = Rack::Builder.parse_file(File.absolute_path(path))
+    if ENV["GRUBY_ACTIVE_JOB"] == "wasi"
+      require "wasi/active_job"
+      ActiveJob::Base.queue_adapter = :wasi
+    end
+    require "gruby_smtp" if ENV["GRUBY_SMTP"] == "1"
+    require "gruby_variants" if ENV["GRUBY_VARIANTS"] == "1"
     nil
   end
 

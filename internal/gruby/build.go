@@ -22,6 +22,9 @@ import (
 	ruby "github.com/syumai/go-ruby"
 )
 
+//go:embed smtp.go
+var smtpSource []byte
+
 //go:embed jobs.go
 var jobsSource []byte
 
@@ -102,7 +105,7 @@ func buildProgram(ctx context.Context, tree fs.FS, server bool, args []string, o
 		for _, name := range rackLimits {
 			f.Func(name, "default Rack worker setting", func(value string) error {
 				n, err := strconv.Atoi(value)
-				if err != nil || n < 0 || name == "workers" && n == 0 || name == "max-memory" && n > 256<<20 || name == "snapshot" && n > 2 || (name == "prewarm" || name == "stream") && n > 1 || name == "shutdown-timeout" && n > 86400 || name == "jobs" && n > 60000 {
+				if err != nil || n < 0 || name == "workers" && n == 0 || name == "max-memory" && n > 256<<20 || name == "snapshot" && n > 2 || (name == "prewarm" || name == "stream" || name == "cable") && n > 1 || name == "shutdown-timeout" && n > 86400 || name == "jobs" && n > 60000 {
 					return fmt.Errorf("invalid %s", name)
 				}
 				defaults = append(defaults, "-"+name, value)
@@ -272,7 +275,7 @@ func buildProgram(ctx context.Context, tree fs.FS, server bool, args []string, o
 	for _, item := range []struct {
 		name string
 		data []byte
-	}{{"main.go", []byte(main)}, {"serve.go", serverSource}, {"jobs.go", jobsSource}, {"licenses.go", noticesSource}} {
+	}{{"main.go", []byte(main)}, {"serve.go", serverSource}, {"jobs.go", jobsSource}, {"smtp.go", smtpSource}, {"licenses.go", noticesSource}} {
 		path := filepath.Join(work, item.name)
 		source := strings.Replace(string(item.data), "package gruby", "package main", 1)
 		if err := os.WriteFile(path, []byte(source), 0600); err != nil {

@@ -22,7 +22,7 @@ import (
 )
 
 // Shared by the CLI and generated servers. Explicit flags follow defaults.
-var rackLimits = []string{"workers", "jobs", "max-requests", "max-memory", "max-inflight", "stream", "prewarm", "snapshot", "shutdown-timeout"}
+var rackLimits = []string{"workers", "jobs", "cable", "max-requests", "max-memory", "max-inflight", "stream", "prewarm", "snapshot", "shutdown-timeout"}
 
 func rackEnv() []string {
 	var args []string
@@ -59,6 +59,7 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 	prewarm := f.Int("prewarm", 0, "start replacements immediately (1) or on demand (0)")
 	timeout := f.Int("shutdown-timeout", 10, "seconds to drain requests on shutdown")
 	snapshot := f.Int("snapshot", 0, "restore workers from a CRuby image (1) or verified Rack 3.2.9 image (2)")
+	cable := f.Int("cable", 0, "enable Action Cable WebSockets (1)")
 	jobs := f.Int("jobs", 0, "poll WASI::Jobs every N milliseconds (single persistent worker)")
 	port := f.Int("inbox-port", 0, "deliver job output to a loopback ActivityPub inbox using GRUBY_INBOX_TOKEN")
 	workers := f.Int("workers", 1, "independent Rack interpreters")
@@ -66,6 +67,7 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 	addr := f.String("addr", "127.0.0.1:9292", "HTTP listen address")
 	data := f.String("data-dir", "", "writable host directory mounted at /data")
 	var cfg ruby.Config
+	smtpEnv := f.String("smtp", "", "host variable with SMTP relay URL (trusted apps only)")
 	f.Uint64Var(&cfg.MaxMemoryBytes, "max-memory", 0, "linear memory limit per worker in bytes (0 uses reactor ceiling)")
 	var paths []string
 	f.Func("I", "guest load path or directory glob (repeatable)", func(s string) error { paths = append(paths, s); return nil })
@@ -124,7 +126,7 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 		fmt.Fprintln(diagnostics, "invalid job or inbox configuration")
 		return 2
 	}
-	if *snapshot < 0 || *snapshot > 2 || watch < 0 || watch > 0 && root == "" || f.NArg() > 1 || *workers < 1 || *maxRequests < 0 || *maxInflight < 0 || *stream < 0 || *stream > 1 || *prewarm < 0 || *prewarm > 1 || *timeout < 0 || *timeout > 86400 {
+	if *cable < 0 || *cable > 1 || *cable == 1 && watch != 0 || *snapshot < 0 || *snapshot > 2 || watch < 0 || watch > 0 && root == "" || f.NArg() > 1 || *workers < 1 || *maxRequests < 0 || *maxInflight < 0 || *stream < 0 || *stream > 1 || *prewarm < 0 || *prewarm > 1 || *timeout < 0 || *timeout > 86400 {
 		f.Usage()
 		return 2
 	}
@@ -135,6 +137,14 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 	fail := func(err error) int { fmt.Fprintln(diagnostics, err); return 1 }
 	if rails && root != "" {
 		return fail(errors.New("-rails and -root are mutually exclusive"))
+	}
+	if *smtpEnv != "" {
+		send, err := smtpRelay(os.Getenv(*smtpEnv))
+		if err != nil {
+			return fail(err)
+		}
+		cfg.SendMail = send
+		cfg.Env = append(cfg.Env, "GRUBY_SMTP=1")
 	}
 	cfg.FS = embedded
 	if embedded == nil {
@@ -174,7 +184,7 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 			cfg.LoadPaths = append(cfg.LoadPaths, "/"+m)
 		}
 	}
-	opts := rack.Options{PreloadRack: *snapshot == 2, Snapshot: *snapshot == 1, Workers: *workers, MaxRequests: *maxRequests, MaxInflight: *maxInflight, Stream: *stream == 1, Prewarm: *prewarm == 1}
+	opts := rack.Options{Cable: *cable == 1, PreloadRack: *snapshot == 2, Snapshot: *snapshot == 1, Workers: *workers, MaxRequests: *maxRequests, MaxInflight: *maxInflight, Stream: *stream == 1, Prewarm: *prewarm == 1}
 	var handler http.Handler
 	if watch > 0 {
 		h, closePool, err := rack.Watch(ctx, cfg, entry, opts, watch, func(err error) { fmt.Fprintln(diagnostics, "reload:", err) })
