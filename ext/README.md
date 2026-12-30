@@ -177,13 +177,23 @@ result. Network targets, recursive loading and XPointer are unsupported.
 Nokogiri's CSS parser translates selectors to XPath. The SDK reparses the
 snapshot with libxml2 for document and node queries, registers Nokogiri's
 built-in XPath functions, and uses its result conversion. String variables
-and namespace bindings are scoped to one query. Node objects keep their
+and namespace bindings are scoped to one query. XML searches default to
+the root namespace declarations. Passing an explicit hash replaces those
+bindings. XPath document results reuse the guest document and namespace
+results copy the prefix and URI before libxml2 frees the result.
+Node objects keep their
 line numbers, attributes and namespace data in Ruby. The gem supplies the
 Ruby Document, Node, NodeSet and fragment APIs. The SDK implements a subset
 of editing operations on these snapshots and uses libxml2 for element and
-attribute serialization. Moving nodes can invalidate paths and cached
+attribute serialization. When moving siblings between documents, the
+adapter materializes subsequent subtrees before their positions change.
+This can be expensive on large trees. Moving nodes can invalidate paths and cached
 objects. Namespace inheritance, formatting and node identity after edits
 remain incomplete.
+
+HTML4 uses the gem's Document and EncodingReader classes for metadata and
+encoding detection. The SDK buffers IO input in the guest before passing
+the bytes to the native memory reader.
 
 The XSD and Relax NG adapters call the upstream C schema constructors
 and document validators. Each call parses an in-memory grammar and, for

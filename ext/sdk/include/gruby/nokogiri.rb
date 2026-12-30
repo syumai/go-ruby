@@ -78,7 +78,7 @@ require_relative "nokogiri/xml/syntax_error"
 require_relative "nokogiri/xml/namespace"
 module Nokogiri::XML
   class Namespace
-    attr_reader :prefix, :href
+    attr_reader :prefix, :href, :document
     def initialize(document, prefix, href)
       @document, @prefix, @href = document, prefix, href
     end
@@ -554,7 +554,13 @@ module Nokogiri::XML
         owner.instance_variable_get(:@attrs).delete(@qualified_name || name)
         owner.instance_variable_get(:@attributes)&.delete(@qualified_name || name)
       else
-        owner.instance_variable_set(:@children, NodeSet.new(document, owner.children.reject { |n| n.equal?(self) }))
+        # A NodeSet can move siblings in sequence. Preserve the children
+        # of subsequent elements before their positional paths shift.
+        siblings = owner.children
+        if element? && @context && (index = siblings.index(self))
+          siblings.drop(index + 1).each { |n| n.retain_children if n.element? }
+        end
+        owner.instance_variable_set(:@children, NodeSet.new(document, siblings.reject { |n| n.equal?(self) }))
       end
       @parent = @tree = @context = nil
       if element?
@@ -575,18 +581,27 @@ module Nokogiri::XML
     end
 
     def add_namespace_definition(prefix, href)
-      ns = Namespace.new(document, prefix, href)
-      (@definitions ||= []) << ns
+      owner = element? ? self : parent
+      ns = namespace_scopes.find { |decl| decl.prefix == prefix }
+      unless ns
+        href = String.try_convert(href) || raise(TypeError, "expected namespace URI")
+        ns = Namespace.new(document, prefix, href)
+        owner.instance_variable_set(:@definitions, owner.namespace_definitions + [ns])
+      end
+      @namespace = ns if !prefix || !owner.equal?(self)
+      owner.refresh_markup
       ns
     end
 
     def refresh_markup
       if document? || fragment?
+        @root_namespaces = nil
         @markup = children.map(&:to_xml).join
         @nodes = {}
       elsif element?
         tag = @namespace&.prefix ? "#{@namespace.prefix}:#{name}" : name
-        @markup = Nokogiri::Native.element_xml(tag, namespaces.merge(@attrs).to_a, children.map(&:to_xml).join)
+        declarations = namespace_definitions.to_h { |n| [n.prefix ? "xmlns:#{n.prefix}" : "xmlns", n.href] }
+        @markup = Nokogiri::Native.element_xml(tag, declarations.merge(@attrs).to_a, children.map(&:to_xml).join)
       end
       @text = children.map(&:text).join
       parent&.refresh_markup if respond_to?(:parent)
@@ -677,11 +692,25 @@ module Nokogiri::XML
       end
       node.unlink
       children << node
-      node.instance_variable_set(:@parent, self)
-      node.instance_variable_set(:@document, document)
-      node.instance_variable_set(:@tree, @tree)
+      node.adopt_into(self)
       refresh_markup
       node
+    end
+
+    # Rebind retained descendants too, including names qualified before
+    # their prefix was in scope (e.g. a subtree created by XML::Builder).
+    def adopt_into(owner)
+      @parent, @document = owner, owner.document
+      @tree = owner.instance_variable_get(:@tree)
+      return unless element?
+      unless @namespace || document.html?
+        prefix, sep, local = @name.partition(":")
+        prefix = nil if sep.empty?
+        @namespace = namespace_scopes.find { |ns| ns.prefix == prefix }
+        @namespace ||= owner.namespace if !prefix && owner.element? && document.namespace_inheritance
+        @name = local if @namespace && prefix
+      end
+      @children&.each { |child| child.adopt_into(self) }
     end
 
     def add_next_sibling_node(node) = insert_relative(node, 1)
@@ -711,9 +740,7 @@ module Nokogiri::XML
       index = siblings.index(self)
       raise ArgumentError, "detached sibling" unless index
       siblings.insert(index + offset, node)
-      node.instance_variable_set(:@parent, parent)
-      node.instance_variable_set(:@document, document)
-      node.instance_variable_set(:@tree, @tree)
+      node.adopt_into(owner)
       parent.refresh_markup
       node
     end
@@ -747,6 +774,12 @@ require_relative "nokogiri/xml/document"
 
 module Nokogiri
   class XML::NodeSet
+    def [](*args)
+      value = super
+      Array === value ? XML::NodeSet.new(document, value) : value
+    end
+    alias slice []
+
     def xpath(...) = XML::NodeSet.new(document, flat_map { |node| node.xpath(...) })
     def css(...) = XML::NodeSet.new(document, flat_map { |node| node.css(...) })
     def search(...) = XML::NodeSet.new(document, flat_map { |node| node.search(...) })
@@ -787,9 +820,15 @@ module Nokogiri
       @parent = path.count("/") == 1 ? (@tree || document) : at_xpath("..")
     end
 
+    def query_namespaces(args)
+      ns = args.pop if Hash === args.last || args.last.nil?
+      ns || document.root_namespaces
+    end
+    private :query_namespaces
+
     def xpath(*paths)
-      vars = paths.pop if paths.size >= 3 && Hash === paths[-2] && Hash === paths.last
-      ns = Hash === paths.last ? paths.pop : {}
+      vars = paths.pop if paths.size >= 3 && (Hash === paths[-2] || paths[-2].nil?) && (Hash === paths.last || paths.last.nil?)
+      ns = query_namespaces(paths)
       return XML::NodeSet.new(document) if paths.empty?
       results = paths.map do |expression|
         raise ArgumentError, "expected XPath string" unless String === expression
@@ -799,12 +838,12 @@ module Nokogiri
     end
 
     def css(*selectors)
-      ns = Hash === selectors.last ? selectors.pop : {}
+      ns = query_namespaces(selectors)
       paths = selectors.flat_map { |selector| CSS.xpath_for(selector.to_s, prefix: ".//", ns: ns) }
       xpath(*paths, ns)
     end
     def search(*queries)
-      ns = Hash === queries.last ? queries.pop : {}
+      ns = query_namespaces(queries)
       paths = queries.flat_map do |query|
         query.to_s.start_with?("/", "./", "..") ? [query.to_s] : CSS.xpath_for(query.to_s, prefix: ".//", ns: ns)
       end
@@ -821,7 +860,15 @@ module Nokogiri
     def first_element_child = element_children.first
     def last_element_child = element_children.last
     def child = children.first
-    def namespaces = namespace_definitions.to_h { |n| [n.prefix ? "xmlns:#{n.prefix}" : "xmlns", n.href] }
+    def namespace_scopes
+      scopes = namespace_definitions.dup
+      owner = parent
+      while owner&.element?
+        scopes.concat(owner.namespace_definitions)
+        owner = owner.parent
+      end
+      scopes.uniq(&:prefix)
+    end
   end
 
   class XML::Document
@@ -833,7 +880,11 @@ module Nokogiri
       format = "html" if HTML4::Document === self
       snapshot_init(Hash === data ? data : {"Markup" => "", "Text" => "", "Attrs" => {}}, format)
     end
-    def root = @children ? children.find(&:element?) : at_xpath("/*")
+    def root = @children ? children.find(&:element?) : at_xpath("/*", {})
+    def root_namespaces
+      return {} if html? || !@markup.include?("xmlns")
+      @root_namespaces ||= root&.namespaces || {}
+    end
     def root=(node)
       if node
         raise ArgumentError, "expected Nokogiri::XML::Node but received #{node.class}" unless XML::Node === node
@@ -884,6 +935,8 @@ module Nokogiri
       cache = tree.instance_variable_get(:@nodes) || tree.instance_variable_set(:@nodes, {})
       detached = !tree.equal?(self)
       nodes = result.map do |name, text, markup, attrs, ns, definitions, line, type, location, position|
+        next self if type == 9 || type == 13
+        next XML::Namespace.new(self, *ns) if type == 18
         wrapper = tree.fragment? ? (@format == "html" ? "/html/body/div" : "/root") : nil
         next tree if wrapper && location == wrapper
         next tree if detached && !wrapper && type == 1 && location && location.count("/") == 1
@@ -919,7 +972,17 @@ module Nokogiri
     end
 
     def self.read_io(source, url, encoding, options)
-      read_memory(source.read, url, encoding, options)
+      # EncodingReader requires a size and keeps its first chunk across
+      # Document.parse's retry when it detects a charset declaration.
+      if HTML4::EncodingReader === source
+        bytes = "".b
+        while (chunk = source.read(8192))
+          bytes << chunk.b
+        end
+        read_memory(bytes, url, encoding, options)
+      else
+        read_memory(source.read, url, encoding, options)
+      end
     end
 
     def self.read_memory(source, url, encoding, options)
@@ -969,6 +1032,7 @@ module Nokogiri::XML
   end
 end
 require_relative "nokogiri/xml/document_fragment"
+require_relative "nokogiri/html4/document"
 require_relative "nokogiri/html4/document_fragment"
 
 

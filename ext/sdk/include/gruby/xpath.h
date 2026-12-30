@@ -108,6 +108,15 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
   g_xpath_state *s = g_xpath_data();
   for (int i = 0; nodes && i < nodes->nodeNr; i++) {
     xmlNodePtr node = nodes->nodeTab[i];
+    // Namespace entries are xmlNs, not xmlNode. Copy their values before
+    // releasing the XPath result. Document entries reuse the guest wrapper.
+    if (node->type == XML_NAMESPACE_DECL || node->type == XML_DOCUMENT_NODE ||
+        node->type == XML_HTML_DOCUMENT_NODE) {
+      VALUE ns = node->type == XML_NAMESPACE_DECL ? g_xpath_namespace((xmlNsPtr)node) : Qnil;
+      rb_ary_push(list, rb_ary_new_from_args(10, Qnil, Qnil, Qnil, Qnil, ns,
+                                             Qnil, Qnil, INT2NUM(node->type), Qnil, Qnil));
+      continue;
+    }
     if (node->type != XML_ELEMENT_NODE && node->type != XML_ATTRIBUTE_NODE &&
         node->type != XML_TEXT_NODE && node->type != XML_CDATA_SECTION_NODE &&
         node->type != XML_COMMENT_NODE && node->type != XML_PI_NODE)

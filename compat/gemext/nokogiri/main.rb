@@ -195,6 +195,25 @@ moving = Nokogiri.XML("<r><src><x/></src><dst><y/></dst></r>")
 moving.at_xpath("//y").add_previous_sibling(moving.at_xpath("//x"))
 raise unless moving.xpath("//dst/*").map(&:name) == %w[x y]
 raise unless moving.xpath("//src/*").empty?
+scoped = Nokogiri.XML('<r xmlns:p="urn:p"><p:a id="x"/></r>')
+raise unless scoped.at_xpath("/").equal?(scoped)
+raise unless scoped.at_xpath("//p:a[@id=$id]", nil, id: "x").namespace.href == "urn:p"
+raise unless scoped.xpath("//p:a", "p" => "urn:other").empty?
+raise unless scoped.at_css("p|a").namespaces["xmlns:p"] == "urn:p"
+binding = scoped.root.xpath("namespace::*").find { |ns| ns.prefix == "p" }
+raise unless binding.href == "urn:p" && binding.document.equal?(scoped)
+source = Nokogiri.XML("<r><a>one</a><a>two</a></r>")
+target = Nokogiri.XML('<r xmlns="urn:dest"/>')
+source.xpath("//a").each { |node| target.root.add_child(node) }
+raise unless target.root.children.map { |child| child.namespace.href } == ["urn:dest"] * 2
+raise unless target.xpath("//xmlns:a").map(&:text) == %w[one two]
+raise unless source.xpath("//a").empty?
+slice = target.xpath("//xmlns:a")[0..0]
+raise unless slice.document.equal?(target) && slice.first.text == "one"
+require "stringio"
+html_io = StringIO.new('<html><head><meta charset="UTF-8"><title>Tea</title></head></html>'.b)
+html_doc = Nokogiri.HTML4(html_io)
+raise unless html_doc.meta_encoding == "UTF-8" && html_doc.title == "Tea"
 large = Nokogiri::HTML4("<p>" + "x" * 70000 + "</p>")
 raise unless large.text.size == 70000
 
