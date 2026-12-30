@@ -17,7 +17,9 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 ## ネイティブ SDK の検証状況
 
 標準同梱の Wasm 版とは別に、明示的に `-ext` を指定した場合を集計する。
-両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 12 件、未対応 1 件。
+**標準アプリの 19 件すべてで、対象 API の一部または全部を link と load で確認した。**
+6 件はロックファイルから自動選択する。残る 13 件は部分対応のため明示指定する。
+表の ✅ は記載した API の試験合格を表す。例えば Puma の確認範囲は HTTP パーサーに限られる。
 各チェックは対象 API を実行し、`wasm32-wasi`、実行モード、Gem バージョン、
 SDK が生成したメソッドの定義元を確認する。Gem 全体の互換性は別途検証する。
 
@@ -33,7 +35,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | date 3.7.1 | 部分 | 部分 | 上流 date_core.c の暦日・通日・ISO 週日・うるう年判定。Date の生成、解析、特殊な引数は上流 Wasm 版 |
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。復号、IO、拡張型は上流 Wasm 版 |
-| sqlite3 | 未 | 未 | timespec、DB ハンドルの寿命管理 |
+| sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクションと制約違反。ファイル DB は Wasm の VFS で再読込 |
 | nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込みと実体参照。CSS・XPath・DOM は互換層。HTML5・XSLT は未対応 |
 | openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、HMAC、AES、乱数、固定長比較に上流 C と libcrypto を使用。TLS、証明書、ストリーミングは対象外 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、GC と例外。Selector は上流 Ruby、libev と FD 操作は未対応 |
@@ -62,12 +64,18 @@ sh scripts/test-bigdecimal.sh
 sh scripts/test-io-console.sh
 sh scripts/test-bootsnap.sh
 sh scripts/test-ffi.sh
+sh scripts/test-sqlite3.sh
 sh scripts/test-locked-subsets.sh
 # 新規 Rails アプリの Gemfile と Gemfile.lock を一時ディレクトリにコピーして検証
 GRUBY_GEM_PLATFORM=arm64-darwin \
 GRUBY_BUNDLER_SHA256=06422046a19bb67b046795d744a662f01d03a7c5e8ef44afbc3431f31c8dee2f \
 sh scripts/test-rails-extensions.sh /path/to/rails-app
 ```
+
+統合試験では同じアプリに 19 件を組み込み、モードごとに Gem 名・バージョンをロックファイルと照合する。
+Active Support の署名と暗号化、Active Record のテーブル作成・登録・検索・ロールバックも実行する。
+接続には SQLite の `:memory:` と `pool: 1, reaping_frequency: 0` を指定する。Wasm で接続回収用スレッドを起動できないため。
+Rails サーバーの起動試験と各 Gem の上流全テストは含まない。
 
 上記の SHA-256 は Bundler 4.1.4 用。他の環境では [Bundler とプラットフォームの指定](packaging.md) を参照。
 部分対応の Gem は自動選択から除外し、明示的に追加する。[必要なライブラリと制約](../ext/README.md) を参照。
@@ -154,7 +162,7 @@ sh scripts/test-rails-extensions.sh /path/to/rails-app
 | puma | あり、SSL 除外 | 8.2.1 の HTTP パーサー |
 | nokogiri、openssl、nio4r、pg、mysql2 | なし | 対象外 |
 
-部分対応の 12 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs date msgpack json bigdecimal io-console bootsnap ffi` で指定する。
+部分対応の 13 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs date msgpack json bigdecimal io-console bootsnap ffi sqlite3` で指定する。
 ロックファイルから指定した Gem のみをビルドし、対象外バージョンやハッシュの不一致で停止する。
 Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers) で検証。ビルド時と実行時にシステムの libxml2 が必要。
 
@@ -188,5 +196,6 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 | 2026-12-30 | bigdecimal 4.1.4 | 6b11681 link / load | 121 組の比較・乗算、15 拡張の統合試験 | 有限値のみ |
 | 2026-12-30 | io-console 0.9.6 | a3864d3 link / load | 16 拡張の統合試験、GC を含む ANSI 出力 | 実端末の入力なし |
 | 2026-12-30 | bootsnap 1.27.1 | fe99e26 link / load | ロードパスのキャッシュ再読込と require、17 拡張の走査試験 | ISeq と YAML は除外 |
+| 2026-12-30 | ffi 1.17.4 | 9313aca link / load | 18 拡張の統合試験、バッファ長・シグネチャの拒否 | 許可した libc 4 関数のみ |
 
 関連資料は [Rails 全体の互換性](rails-coverage.md) と [ランタイムの制約](runtime.md) を参照。

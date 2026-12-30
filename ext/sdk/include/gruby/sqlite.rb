@@ -1,0 +1,88 @@
+require "gruby_sqlite"
+
+module SQLite3
+  class MemoryDatabase < Database
+    attr_reader :native_id
+    def open_v2(*)
+      @native_id = NativeMemory.open
+    end
+    def close
+      NativeMemory.disconnect(@native_id) if @native_id
+      @native_id = nil
+      self
+    end
+    def closed? = @native_id.nil?
+    def transaction_active? = NativeMemory.transaction_active_p(@native_id)
+    def changes = NativeMemory.changes(@native_id)
+    def total_changes = NativeMemory.total_changes(@native_id)
+    def last_insert_row_id = NativeMemory.last_insert_row_id(@native_id)
+    def filename(*) = ""
+    private :open_v2
+  end
+
+  class MemoryStatement < Statement
+    def prepare(db, sql)
+      @native_id, rest = NativeMemory.prepare(db.native_id, sql)
+      rest
+    end
+    private :prepare
+    def close
+      NativeMemory.close_stmt(@native_id) unless closed?
+      @native_id = nil
+      self
+    end
+    def closed? = !@native_id || @connection.closed?
+    def step
+      row = NativeMemory.step(handle)
+      row&.each { |item| item.freeze }&.freeze
+    end
+    def done? = NativeMemory.done_p(handle)
+    def reset!
+      NativeMemory.reset_bang(handle)
+      self
+    end
+    def clear_bindings!
+      NativeMemory.clear_bindings_bang(handle)
+      self
+    end
+    def bind_param(key, value)
+      key = ":" + key.to_s.delete_prefix(":") if Symbol === key || String === key
+      if String === value
+        value = value.b if SQLite3::Blob === value
+        value = value.encode("UTF-8") unless value.encoding == Encoding::BINARY
+      end
+      NativeMemory.bind(handle, key, value)
+      self
+    end
+    def column_count = NativeMemory.column_count(handle)
+    def column_name(i) = NativeMemory.column_name(handle, i)
+    def column_decltype(i) = NativeMemory.column_decltype(handle, i)
+    def column_decltype_downcased(i) = column_decltype(i)&.downcase
+    def bind_parameter_count = NativeMemory.bind_parameter_count(handle)
+    def to_a = map { |row| row }
+    def to_a_hash = map { |row| columns.zip(row).to_h.freeze }
+    private
+    def handle
+      raise SQLite3::Exception, "closed statement" if closed?
+      @native_id
+    end
+  end
+
+  # Preserve the Wasm VFS for files and non-default connection options.
+  class << Database
+    def new(file, options = {}, vfs = nil, &block)
+      if self == Database && file == ":memory:" && !vfs && options.is_a?(Hash) &&
+          !options[:strict] && Array(options[:extensions]).empty? &&
+          (options.keys - %i[adapter database pool reaping_frequency strict extensions pragmas results_as_hash default_transaction_mode]).empty?
+        return MemoryDatabase.new(file, options, vfs, &block)
+      end
+      super
+    end
+  end
+  class << Statement
+    def new(db, sql)
+      return MemoryStatement.new(db, sql) if self == Statement && MemoryDatabase === db
+      super
+    end
+  end
+end

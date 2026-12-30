@@ -17,6 +17,7 @@ DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
 BOOTSNAP_SOURCE_SHA = "edb8a9b07cec3f0ae9471035a2ec9309abddaa2cbe68d65bf6f2a9701bce4676"
 FFI_SOURCE_SHA = "bcd1642e06f0d16fc9e09ac6d49c3a7298b9789bcb58127302f934e437d60acf"
+SQLITE_SOURCE_SHA = "7ab9cba9abd35ad1348d0c7f873041f2a7867c1f46dda295218556e75063207c"
 CONSOLE_SOURCE_SHA = "1df4aee1622ab6666cd0a5ae5ad9ccc77bddd32d6c3a325fa452011ef1e4b9c1"
 DECIMAL_SOURCE_SHA = "786b23cdc1f7d300c68400d618781cf8c812a5eceb657e7792774569a8cae593"
 JSON_SOURCE_SHA = "c0bb984ea82012f44b89384d10769b0898030c1068acc5f1cd1b4f2d7ff17759"
@@ -28,6 +29,7 @@ NIO_SOURCE_SHA = "7ca970108771a5e390395774201714678765f8f7d887dfdc460c517cad4657
 OPENSSL_SOURCE_SHA = "b5e2d34361ff57a5d8d66ca998da106c07810af57c95b840a470edd65bf2f207"
 NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
 SUBSETS = {
+  "sqlite3" => ["2.12.0", SQLITE_SOURCE_SHA],
   "ffi" => ["1.17.4", FFI_SOURCE_SHA],
   "bootsnap" => ["1.27.1", BOOTSNAP_SOURCE_SHA],
   "io-console" => ["0.9.6", CONSOLE_SOURCE_SHA],
@@ -117,7 +119,10 @@ def inputs(sources)
     end
     return selected.map { |args| fetch(*args) }
   end
-  other = specs.map(&:first).uniq & (KNOWN - SDK_GEMS)
+  available = specs.map(&:first).uniq
+  explicit = available & SUBSETS.keys
+  warn "Partial native support (select explicitly after -lock FILE -o DIR): #{explicit.join(' ')}" unless explicit.empty?
+  other = available & (KNOWN - SDK_GEMS - SUBSETS.keys)
   warn "Outside the native SDK subset (not packaged): #{other.join(', ')}" unless other.empty?
   specs.uniq.select do |n,v|
     if %w[puma racc].include?(n) && v != DEFAULTS.fetch(n).first
@@ -192,6 +197,7 @@ def compile(root, name, ext)
     end
     strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-pthread", "-Wl,-z,defs"]
     libs = name == "nokogiri" ? ["-lxml2"] : []
+    libs = ["-lsqlite3"] if name == "sqlite3"
     if %w[openssl ffi].include?(name)
       dep = name == "ffi" ? "libffi" : "libcrypto"
       libs = Shellwords.split(IO.popen(["pkg-config", "--libs", dep], &:read))
@@ -300,6 +306,28 @@ def ffi_calls(root, lib, archive)
   library = File.read(path).sub("require 'ffi/dynamic_library'", "")
   library.sub!(/^    FlagsMap = .*?^    end$/m, "") or abort "missing library flags"
   File.write(path, library)
+  ["gruby/extconf.rb"]
+end
+
+def sqlite_memory(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == SQLITE_SOURCE_SHA
+    abort "native SQLite requires the 2.12.0 source gem"
+  end
+  warn "SQLite native subset: memory databases with system SQLite, files use Wasm"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  {"database" => %w[rb_sqlite3_open_v2 changes total_changes last_insert_row_id transaction_active_p],
+   "statement" => %w[prepare sqlite3_rb_close step bind_param reset_bang clear_bindings_bang done_p column_count column_name column_decltype bind_parameter_count]}.each do |part, names|
+    src = File.read("#{root}/ext/sqlite3/#{part}.c")
+    File.open("#{dir}/#{part}_ops.h", "w") do |out|
+      names.each do |fn|
+        out.puts src[/^static VALUE\n#{fn}\(.*?^\}/m] || abort("missing SQLite #{fn}")
+      end
+    end
+  end
+  File.write("#{dir}/bridge.c", "#include <gruby/sqlite.h>\n")
+  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_sqlite')\n")
+  File.open("#{lib}/sqlite3.rb", "a") { |f| f.puts "\n", File.read("#{SDK}/include/gruby/sqlite.rb") }
   ["gruby/extconf.rb"]
 end
 
@@ -632,6 +660,7 @@ inputs(sources).each do |archive|
     when "nokogiri" then nokogiri_readers(root, lib, archive)
     when "bootsnap" then bootsnap_scanner(root, lib, archive)
     when "ffi" then ffi_calls(root, lib, archive)
+    when "sqlite3" then sqlite_memory(root, lib, archive)
     when "io-console" then console_output(root, lib, archive)
     when "bigdecimal" then decimal_ops(root, lib, archive)
     when "json" then json_generator(root, lib, archive)

@@ -264,6 +264,26 @@ No addresses, external library paths or function pointers cross the API.
 This restriction applies only to this adapter. Native extensions still
 run as trusted host code. Run `sh scripts/test-ffi.sh` to verify both modes.
 
+### SQLite in memory
+
+`gruby ext build -o db.grubyext sqlite3@2.12.0` requires system SQLite
+headers and libraries. The adapter compiles selected upstream database and
+statement functions. The guest owns Ruby objects and uses per-VM IDs to
+reference host SQLite connections and statements. Closing the database
+invalidates all associated statements. VM shutdown closes any remaining
+handles. Explicitly close unused connections and statements. The adapter
+allows 16 live connections and 64 live statements per VM.
+
+Default `:memory:` connections and the tested Active Record configuration
+use this path. Files, custom VFS, extensions, strict mode and unrecognized
+options retain the Wasm VFS. Native queries are limited to 30000 SQL bytes,
+256 columns and one SDK frame per row. ATTACH, DETACH and virtual tables
+are disabled. User-defined SQL functions and busy callbacks are unsupported.
+The host library version can differ from SQLite in Wasm.
+
+Run `sh scripts/test-sqlite3.sh` for binding, GC, constraints, transaction
+rollback, handle invalidation and reopening a guest database file.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),
