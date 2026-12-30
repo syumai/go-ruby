@@ -623,8 +623,12 @@ limits per VM are 16 connections, 64 statements and 16 backups.
 
 Default `:memory:` connections and the tested Active Record configuration
 use this path. Files, custom VFS, extensions, strict mode and unrecognized
-options retain the Wasm VFS. A backup requires both databases to use the
-same runtime. Native queries are limited to 30,000 SQL bytes, 256 columns
+options retain the Wasm VFS. Mixed backups use a temporary Wasm memory
+database and the original SQLite backup API for file locking and busy
+handlers. A native source is snapshotted at backup creation and must fit
+the serialization limit. A native destination is replaced only on DONE,
+requires deserialization support and accepts the main schema only.
+Native queries are limited to 30,000 SQL bytes, 256 columns
 and one SDK frame per row. ATTACH, DETACH and virtual tables are disabled.
 
 Scalar functions, aggregates, collations, trace and authorization use the

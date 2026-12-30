@@ -67,7 +67,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | date 3.7.1 | 部分 | 部分 | 上流 date_core.c の暦日・通日・ISO 週日・うるう年判定、曜日・年内通算日・ISO 週の取得。Date の生成、解析、特殊な引数は上流 Wasm 版 |
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |
-| sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間のバックアップ。ファイル DB は Wasm の VFS で再読込 |
+| sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間および Wasm ファイル DB との双方向バックアップ。ファイル DB は Wasm の VFS で再読込 |
 | nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性取得、HTML4 実体参照と要素情報。DTD の属性・要素・実体宣言には上流 C の取得関数を、検証には libxml2 を使用。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。DOM 編集は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5・XSLT は未対応 |
 | openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、scrypt、HMAC、AES（GCM・GCM-SIV・CBC・CTR・ECB・CFB・OFB・鍵ラップ）、乱数、固定長比較、Digest、鍵の読み込みと署名・検証、ASN.1、X.509 証明書と署名要求、Config に上流 C または libcrypto を使用。TLS、証明書チェーンの検証は未対応 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby。VM 内の TCP・UDP とパイプの監視に対応。libev とホスト FD 操作は未対応 |
@@ -332,6 +332,13 @@ RBS は各 74,363 アサーション、4,409 件成功。前回の `c08fe37` か
 `python3 compat/gem_report.py --compare-cases 前回の結果ディレクトリ` で OpenSSL と Bootsnap の
 テスト名と成否を前回およびモード間で照合できる。
 
+sqlite3 は `0c0feb5` で seed 60866 の全 22 ファイルを両モードで再実行した。
+上流 14 ファイルの一致を検証し、各 815 アサーション、412 件成功。ファイル DB のロックと
+busy ハンドラを Wasm 側の SQLite に任せ、両ランタイムをまたぐバックアップ 6 件が成功した。
+ネイティブ DB をコピー元にする場合は開始時のスナップショットを使い、直列化に 64,000 バイトの
+制限がある。コピー先にする場合は完了時に main を置換する。非対応ビルドで子 Ractor が
+DB を開いた際の `UnsafeError` も親 VM が `RemoteError` の原因として受け取れるようになった。
+
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
 両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
@@ -351,7 +358,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] ffi 1.17.4 | 5051 / 1 / 0 / 0 / 1 | 5051 / 1 / 0 / 0 / 1 |
 | [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
 | [ ] nokogiri 1.20.0 | 2358 / 151 / 397 / 132 / 0 | 2358 / 151 / 397 / 132 / 0 |
-| [ ] sqlite3 2.12.0 | 465 / 7 / 9 / 44 / 0 | 465 / 7 / 9 / 44 / 0 |
+| [ ] sqlite3 2.12.0 | 465 / 5 / 4 / 44 / 0 | 465 / 5 / 4 / 44 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
 個々の呼び出しでは上表の範囲で Wasm・Ruby・Go への委譲がある。
@@ -392,7 +399,7 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
   ByteBuffer の 8 メソッドのネイティブ登録も確認した。Selector と Monitor は上流 Ruby 版。
   失敗 5 件は TLS 1.2 で、`OpenSSL::SSL::SSLContext` が未実装。TLS 1.3 は上流の条件により未実行。
   保留 1 件は上流の UDP 書き込み不能時の試験。いずれも成功に含めていない。
-- **sqlite3** ではファイル DB とメモリ DB をまたぐバックアップ、巨大な関数引数、例外後の集約オブジェクトの回収などが残る。ホストファイルを開く ATTACH は禁止している。
+- **sqlite3** ではWAL、トランザクションのロック、巨大な関数引数、例外後の集約オブジェクトの回収などが残る。ホストファイルを開く ATTACH は禁止している。
 - **bootsnap** は fork、所有者判定、YJIT、**openssl** は BN、RSA 鍵生成、X509 ストア、TLS、**nokogiri** は SAX と DOM 操作などに未対応部分がある。
 
 再現手順は [テストランナーの説明](../compat/README.md) を参照。
