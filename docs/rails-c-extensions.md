@@ -17,7 +17,7 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 ## ネイティブ SDK の検証状況
 
 標準同梱の Wasm 版とは別に、明示的に `-ext` を指定した場合を集計する。
-両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 1 件、未対応 12 件。
+両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 2 件、未対応 11 件。
 各チェックは対象 API を実行し、`wasm32-wasi`、実行モード、Gem バージョン、
 SDK が生成したメソッドの定義元を確認する。Gem 全体の互換性は別途検証する。
 
@@ -35,7 +35,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | msgpack | 未 | 未 | 文字列バッファ API |
 | sqlite3 | 未 | 未 | timespec、DB ハンドルの寿命管理 |
 | nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込みと実体参照。CSS・XPath・DOM は互換層。HTML5・XSLT は未対応 |
-| openssl | 未 | 未 | ruby/io.h、libcrypto、libssl |
+| openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、HMAC、AES、乱数、固定長比較に上流 C と libcrypto を使用。TLS、証明書、ストリーミングは対象外 |
 | nio4r | 未 | 未 | ruby/io.h、ruby/thread.h |
 | bootsnap | 未 | 未 | ファイルパスとシステム例外の API |
 | ffi | 未 | 未 | ffi.h と libffi |
@@ -51,7 +51,15 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 make gruby
 sh scripts/test-gem-extensions.sh
 sh scripts/test-nokogiri.sh
+sh scripts/test-openssl.sh
+# 新規 Rails アプリの Gemfile と Gemfile.lock を一時ディレクトリにコピーして検証
+GRUBY_GEM_PLATFORM=arm64-darwin \
+GRUBY_BUNDLER_SHA256=06422046a19bb67b046795d744a662f01d03a7c5e8ef44afbc3431f31c8dee2f \
+sh scripts/test-rails-extensions.sh /path/to/rails-app
 ```
+
+上記の SHA-256 は Bundler 4.1.4 用。他の環境では [Bundler とプラットフォームの指定](packaging.md) を参照。
+部分対応の Gem は自動選択から除外し、明示的に追加する。[必要なライブラリと制約](../ext/README.md) を参照。
 
 [固定バージョン](../compat/gemext/sdk/Gemfile.lock) と
 [テスト本体](../compat/gemext/sdk/test/extension_test.rb) も参照。
@@ -154,6 +162,8 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 
 | 日付 | Gem とバージョン | コミット・実行方式 | 実行した試験と結果 | 残る制約 |
 | --- | --- | --- | --- | --- |
-|  |  |  |  |  |
+| 2026-12-30 | erb、websocket-driver、ed25519、bcrypt_pbkdf、puma | 690941e link / load | SDK メソッドの出所と上表の API を確認 | Puma はパーサーのみ |
+| 2026-12-30 | racc 1.8.1 | b94d8cd link / load | 解析、エラー、早期終了 | フレームサイズ制限 |
+| 2026-12-30 | nokogiri 1.20.0 | 2a9a5c8 link / load | XML、HTML4 の読み込みとライセンス確認 | DOM は互換層 |
 
 関連資料は [Rails 全体の互換性](rails-coverage.md) と [ランタイムの制約](runtime.md) を参照。

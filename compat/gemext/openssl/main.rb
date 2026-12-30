@@ -1,0 +1,50 @@
+require "openssl"
+raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
+raise unless GRUBY_NATIVE_GEMS.fetch("openssl") == "4.1.0"
+[OpenSSL.method(:fixed_length_secure_compare), OpenSSL::Random.method(:random_bytes),
+ OpenSSL::KDF.method(:__native_pbkdf2_hmac), OpenSSL::KDF.method(:__native_hkdf),
+ OpenSSL::HMAC.method(:__native_digest)].each do |m|
+  raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+end
+raise unless OpenSSL::Random.random_bytes(31).bytesize == 31
+raise unless OpenSSL.fixed_length_secure_compare("abc", "abc")
+raise if OpenSSL.fixed_length_secure_compare("abc", "abd")
+begin
+  OpenSSL.fixed_length_secure_compare("abc", "")
+  raise "expected length error"
+rescue ArgumentError
+end
+raise unless OpenSSL::PKCS5.pbkdf2_hmac("password","salt",1,32,OpenSSL::Digest::SHA256.new).unpack1("H*") ==
+  "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+key = OpenSSL::KDF.hkdf("\x0b"*22, salt: (0..12).to_a.pack("C*"), info: (240..249).to_a.pack("C*"), length: 42, hash: "SHA256")
+raise unless key.unpack1("H*") == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+raise unless OpenSSL::HMAC.hexdigest("SHA256", "key", "data") ==
+  "5031fe3d989c6d1537a013fa6e739da23463fdaec3b70137d828e36ace221bd0"
+raise unless OpenSSL::HMAC.digest(OpenSSL::Digest::SHA1.new, "a", "b").bytesize == 20
+raise unless OpenSSL::Cipher.method(:__native_crypt).source_location.first.include?("gruby_entry_")
+%w[aes-128-gcm aes-256-gcm aes-256-cbc aes-256-ctr].each do |name|
+  cipher = OpenSSL::Cipher.new(name)
+  key = OpenSSL::Random.random_bytes(cipher.key_len)
+  cipher.encrypt
+  cipher.key = key
+  iv = cipher.random_iv
+  cipher.auth_data = "context"
+  encrypted = cipher.update("sample") + cipher.final
+  tag = cipher.auth_tag if cipher.authenticated?
+  decode = lambda do |aad|
+    cipher.decrypt
+    cipher.key = key
+    cipher.iv = iv
+    cipher.auth_tag = tag if tag
+    cipher.auth_data = aad
+    cipher.update(encrypted) + cipher.final
+  end
+  raise name unless decode.call("context") == "sample"
+  next unless tag
+  begin
+    decode.call("different context")
+    raise "unexpected success"
+  rescue OpenSSL::Cipher::CipherError
+  end
+end
+puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} openssl 4.1.0 kdf hmac aes"

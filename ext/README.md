@@ -124,6 +124,31 @@ parsing with Gumbo, XSLT and full Nokogiri API compatibility are outstanding.
 Run `sh scripts/test-nokogiri.sh` from the repository root after `make gruby`.
 The script validates both modes and checks the license reports.
 
+### OpenSSL primitives
+
+Build the checksum-pinned source gem explicitly with OpenSSL 3 development
+headers and pkg-config. Both modes require compatible libcrypto on the target.
+Include any separately distributed system libraries in your license review.
+
+```sh
+gruby ext build -o crypto.grubyext openssl@4.1.0
+GRUBYNATIVE=link gruby build -ext crypto.grubyext -o linked main.rb
+GRUBYNATIVE=load gruby build -ext crypto.grubyext -o shared main.rb
+```
+
+The adapter compiles upstream KDF code and selected HMAC, cipher, random
+and comparison functions. It supports PBKDF2, HKDF, HMAC.digest, random
+bytes, fixed-length comparison and one-shot AES-128-GCM, AES-256-GCM,
+AES-256-CBC and AES-256-CTR within the SDK frame limit. GCM decryption
+requires a 16-byte tag. The Ruby wrapper normalizes digest names and
+finishes authentication before returning plaintext. Other APIs retain
+the built-in compatibility layer. This package does not provide native TLS,
+certificate handling or streaming and is excluded from lockfile auto-selection.
+
+After `make gruby`, run `sh scripts/test-openssl.sh` for both modes.
+The [Rails integration test](../docs/rails-c-extensions.md) also exercises
+Active Support key generation, message signing and encrypted messages.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),

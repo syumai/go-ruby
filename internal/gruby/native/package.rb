@@ -15,6 +15,7 @@ SDK, DEST, LOCK, PINS, RESOLVE, CACHE, *sources = ARGV
 OFFLINE = ENV["GRUBY_OFFLINE"] == "1"
 DEFAULTS = DEFAULT_PINS.lines.to_h { |l| n,v,d = l.split; [n,[v,d]] }
 SDK_GEMS = DEFAULTS.keys
+OPENSSL_SOURCE_SHA = "b5e2d34361ff57a5d8d66ca998da106c07810af57c95b840a470edd65bf2f207"
 NOKOGIRI_SOURCE_SHA = "7bf9df9f77579df2bb055b9dbf047ab1cdf3a5bc5e4d344f88c0b525959aea9e"
 KNOWN = %w[
   bcrypt bigdecimal bootsnap date debug erb json msgpack prism puma racc rbs
@@ -54,6 +55,7 @@ def inputs(sources)
       next File.absolute_path(source) if source.end_with?(".gem")
       name, version = source.split("@", 2)
       pinned, sha = DEFAULTS[name]
+      pinned, sha = "4.1.0", OPENSSL_SOURCE_SHA if name == "openssl"
       pinned, sha = "1.20.0", NOKOGIRI_SOURCE_SHA if name == "nokogiri"
       version ||= pinned
       abort "specify #{name}@VERSION" unless version
@@ -150,6 +152,10 @@ def compile(root, name, ext)
     end
     strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-pthread", "-Wl,-z,defs"]
     libs = name == "nokogiri" ? ["-lxml2"] : []
+    if name == "openssl"
+      libs = Shellwords.split(IO.popen(["pkg-config", "--libs", "libcrypto"], &:read))
+      abort "libcrypto required" unless $?.success?
+    end
     run(*cc, "-shared", *strict, obj, *libs, "-o", "#{output}/module.so")
     {feature: feature, entry: entry}
   end
@@ -185,6 +191,42 @@ def nokogiri_readers(root, lib, archive)
     end
     abort "libxml2 headers required" unless have_header("libxml/HTMLparser.h")
     create_makefile("gruby_nokogiri")
+  RUBY
+  ["gruby/extconf.rb"]
+end
+
+def openssl_subset(root, lib, archive)
+  unless Digest::SHA256.file(archive).hexdigest == OPENSSL_SOURCE_SHA
+    abort "native OpenSSL subset requires the 4.1.0 source gem"
+  end
+  warn "OpenSSL native subset: KDF, HMAC, AES, random bytes and fixed length comparison (system libcrypto)"
+  dir = File.join(root, "gruby")
+  FileUtils.mkdir_p(dir)
+  FileUtils.cp("#{SDK}/include/gruby/openssl.rb", "#{lib}/openssl.rb")
+  File.write("#{dir}/ossl.h", "#include <gruby/openssl.h>\n")
+  File.open("#{dir}/loader.c", "w") do |out|
+    out.puts File.read("#{root}/ext/openssl/ossl_kdf.c")
+    {"ossl" => "ossl_crypto_fixed_length_secure_compare", "ossl_rand" => "ossl_rand_bytes"}.each do |file, method|
+      source = File.read("#{root}/ext/openssl/#{file}.c")
+      out.puts source[/^static VALUE\n#{method}\(.*?^\}/m] || abort("missing #{method}")
+    end
+    source = File.read("#{root}/ext/openssl/ossl_hmac.c")
+    %w[initialize update digest].each do |method|
+      out.puts source[/^static VALUE\nossl_hmac_#{method}\(.*?^\}/m] || abort("missing HMAC #{method}")
+    end
+    out.puts '#include <gruby/openssl_cipher.h>'
+    source = File.read("#{root}/ext/openssl/ossl_cipher.c")
+    # SDK VALUE is a pointer. The upstream IV length round-trips through void *.
+    source.sub!("(int)(VALUE)EVP_CIPHER_CTX_get_app_data", "(int)(intptr_t)EVP_CIPHER_CTX_get_app_data")
+    %w[initialize init update_long set_key set_iv set_auth_data set_auth_tag get_auth_tag update final].each do |method|
+      out.puts source[/^static (?:VALUE|int)\nossl_cipher_#{method}\(.*?^\}/m] || abort("missing cipher #{method}")
+    end
+    out.puts '#include <gruby/openssl_init.h>'
+  end
+  File.write("#{dir}/extconf.rb", <<~'RUBY')
+    require "mkmf"
+    abort "libcrypto with pkg-config required" unless pkg_config("libcrypto")
+    create_makefile("gruby_openssl")
   RUBY
   ["gruby/extconf.rb"]
 end
@@ -233,7 +275,11 @@ inputs(sources).each do |archive|
       FileUtils.cp(path, notices) if File.file?(path)
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
-    extensions = name == "nokogiri" ? nokogiri_readers(root, lib, archive) : spec.extensions
+    extensions = case name
+    when "nokogiri" then nokogiri_readers(root, lib, archive)
+    when "openssl" then openssl_subset(root, lib, archive)
+    else spec.extensions
+    end
     features = extensions.map { |ext| compile(root, name, ext) }
     gems[name] = {version: spec.version.to_s, sha: Digest::SHA256.file(archive).hexdigest, features: features}
   end
