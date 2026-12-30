@@ -18,6 +18,24 @@ done
 cat >"$tmp/probe.c" <<'C'
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdarg.h>
+void probe_pack(int64_t *out, const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  while (*fmt) {
+    if (*fmt++ == 'i') *out++ = va_arg(args, int);
+    else *out++ = (int64_t)va_arg(args, double);
+  }
+  va_end(args);
+}
+int probe_combine(int x, ...) {
+  va_list args;
+  va_start(args, x);
+  int (*a)(int) = va_arg(args, int (*)(int));
+  int (*b)(int) = va_arg(args, int (*)(int));
+  va_end(args);
+  return a(x) - b(x);
+}
 #include <string.h>
 int32_t probe_twice(int32_t x, int32_t (*fn)(int32_t)) {
   return fn(fn(x));
@@ -44,12 +62,15 @@ if [ "$(uname)" = Darwin ]; then set -- "$@" -flto; fi
 "${CC:-cc}" "$@" -c "$tmp/probe.c" -o "$tmp/probe.o"
 cat >"$tmp/bindings.json" <<JSON
 {"library":"probe","objects":["$tmp/probe.o"],"license":"$PWD/LICENSE","records":{"vec":["double",2]},
-  "callbacks":{"unary":[["int"],"int"]},
+  "callbacks":{"unary":[["int"],"int"],"second":[["int"],"int"]},
+  "format_outputs":{"probe_pack":[["buffer_out","string"],"void","id"]},
+  "variadic_callbacks":{"probe_combine":1},
   "accessors":{"probe_read":["read","int"]},"functions":{
   "probe_flip":[["bool"],"bool"], "probe_pair":[["int","buffer_out"],"void",16],
   "probe_swap":[["vec"],"vec"], "probe_sum":[["ref:vec"],"double"],
   "probe_equal":[["bytes","cstring","length"],"int"],
-  "probe_twice":[["int","unary"],"int"]}}
+  "probe_twice":[["int","unary"],"int"],
+  "probe_combine":[["int","unary","second"],"int"]}}
 JSON
 GRUBY_FFI_BINDINGS="$tmp/bindings.json" "$gruby" ext build -o "$tmp/probe.grubyext" ffi@1.17.4
 mkdir "$tmp/app"
@@ -61,7 +82,9 @@ module Probe
   class Vector < FFI::Struct
     layout :x, :double, :y, :double
   end
+  attach_function :probe_pack, [:buffer_out, :string, :varargs], :void
   callback :unary, [:int], :int
+  attach_function :probe_combine, [:int, :varargs], :int
   attach_function :probe_twice, [:int, :unary], :int
   attach_function :probe_swap, [Vector.by_value], Vector.by_value
   attach_function :probe_sum, [:pointer], :double
@@ -70,6 +93,10 @@ module Probe
   attach_function :probe_flip, [:bool], :bool
   attach_function :probe_pair, [:int, :buffer_out], :void
 end
+buf = FFI::Buffer.new(:long_long, 2)
+Probe.probe_pack(buf, "id", :int, -17, :double, 2.25)
+raise unless buf.read_array_of_int64(2) == [-17, 2]
+raise unless Probe.probe_combine(3, :unary, ->(i) { i + 2 }, :unary, ->(i) { i * 3 }) == -4
 raise unless Probe.probe_twice(1) { |x| Probe.probe_twice(x) { |y| y + 1 } } == 5
 begin
   Probe.probe_twice(0) { raise RangeError, "callback aborted" }
@@ -93,7 +120,10 @@ begin
   raise "out of bounds read"
 rescue IndexError
 end
-[-> { FFI.__bound_call(5, [1].pack("l")) },
+[-> { Probe.probe_pack(buf, "i", :double, 1.0) },
+ -> { Probe.probe_pack(buf, "iii", :int, 1, :int, 2, :int, 3) },
+ -> { FFI.__extra_call(1, "p" + "x" * 8) }, -> { FFI.__extra_call(1, "i") },
+ -> { FFI.__bound_call(5, [1].pack("l")) },
  -> { Probe.probe_equal("a", "abc", 2) }, -> { Probe.probe_equal("abc", "a", 3) },
  -> { Probe.probe_equal("", "a\0b", 0) }, -> { FFI.__bound_call(4, "\xff\xff") },
  -> { FFI.__bound_call(-1, "") }, -> { FFI.__bound_call(0, "\x02") },

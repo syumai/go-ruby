@@ -125,6 +125,7 @@ void Init_gruby_ffi(void) {
   Init_ffi_c();
   rb_define_singleton_method(rb_define_module("FFI"), "__memory", g_ffi_memory, 2);
 #ifdef GR_FFI_BINDINGS
+  rb_define_singleton_method(rb_define_module("FFI"), "__extra_call", g_ffi_extra, 2);
   gruby_define_callback_method(rb_define_module("FFI"), "__callback_call", g_ffi_callback, 3);
   rb_define_singleton_method(rb_define_module("FFI"), "__bound_call", g_ffi_bound, 2);
 #endif

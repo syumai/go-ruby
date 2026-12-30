@@ -29,13 +29,21 @@ typedef struct {
   unsigned refs[5]; // width of a copied result followed by up to four inputs
   unsigned strings, buffers, has_length, string_result;
   unsigned extended;
+  unsigned fixed;
   void *callback;
   unsigned callback_index, callback_field;
+  void *second_callback;
+  unsigned second_index;
 } gr_ffi_binding;
 // Each resumable call has its own worker, including reentrant calls.
 static _Thread_local VALUE g_ffi_receiver;
+typedef struct {
+  void *function;
+  unsigned kind, group;
+  const char *codes;
+} gr_ffi_extra;
 #include "ffi_bindings.h"
-int gr_ffi_invoke(unsigned, ffi_type **, ffi_type *, void *, void **, void *);
+int gr_ffi_invoke(unsigned, unsigned, ffi_type **, ffi_type *, void *, void **, void *);
 
 static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
   if (!RB_INTEGER_TYPE_P(id) ||
@@ -43,7 +51,7 @@ static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
     rb_raise(rb_eArgError, "invalid binding");
   Check_Type(data, T_STRING);
   gr_ffi_binding binding = gr_ffi_bindings[NUM2ULL(id)];
-  if (!!binding.callback != !!receiver)
+  if (!binding.function || !!binding.callback != !!receiver)
     rb_raise(rb_eArgError, "wrong FFI invocation method");
   union cell { long double extended; ffi_arg word; uint64_t bits; double real; void *ptr; uint64_t record[8]; };
   union cell args[4] = {0}, result = {0};
@@ -60,6 +68,8 @@ static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
       if (length - offset < 64) gr_ffi_error();
       args[i].extended = gr_ffi_ld_decode(RSTRING_PTR(data) + offset, 64);
       offset += 64;
+    } else if (binding.second_callback && i == binding.second_index) {
+      args[i].ptr = binding.second_callback;
     } else if (binding.callback && i == binding.callback_index) {
       if (binding.callback_field) {
         table[binding.callback_field - 1] = binding.callback;
@@ -114,7 +124,7 @@ static VALUE g_ffi_apply(VALUE id, VALUE data, VALUE receiver) {
   int saved = errno;
   errno = 0;
   g_ffi_receiver = receiver;
-  int ok = gr_ffi_invoke(binding.count, binding.args, binding.result,
+  int ok = gr_ffi_invoke(binding.fixed, binding.count, binding.args, binding.result,
                          binding.function, values, &result);
   g_ffi_receiver = NULL;
   int error = errno;
@@ -165,3 +175,4 @@ static VALUE g_ffi_callback(VALUE self, VALUE id, VALUE data, VALUE receiver) {
     rb_raise(rb_eArgError, "missing FFI callback");
   return g_ffi_apply(id, data, receiver);
 }
+#include "ffi_variadic.h"

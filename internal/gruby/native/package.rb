@@ -369,7 +369,7 @@ def ffi_bindings(lib, notices)
     widths[name] = widths["ref:#{name}"] = count * width
   end
   # Static, typed thunks avoid executable guest memory and ffi_closure_alloc.
-  # A bound function may borrow a single callback for the current call.
+  # A bound function may borrow distinct callbacks for the current call.
   callbacks = {}
   spec.fetch("callbacks", {}).each_with_index do |(key, (params, result)), i|
     scalar = %w[char uchar short ushort int uint long ulong long_long ulong_long float double longdouble bool]
@@ -387,7 +387,7 @@ def ffi_bindings(lib, notices)
       arg = params[j] == "longdouble" ? "gr_ffi_ld_encode(v#{j})" : "rb_str_new((char *)&v#{j}, sizeof(v#{j}))"
       declarations << "  rb_ary_push(values, #{arg});"
     end
-    declarations << '  VALUE reply = rb_funcall(g_ffi_receiver, "__ffi_dispatch", 1, values);'
+    declarations << %Q{  VALUE reply = rb_funcall(g_ffi_receiver, "__ffi_dispatch", 2, INT2NUM(#{i}), values);}
     if result == "void"
       declarations << "  (void)reply;"
     elsif result == "longdouble"
@@ -403,7 +403,7 @@ def ffi_bindings(lib, notices)
     end
     declarations << "}"
     types[key] = ["#{name}_t", "pointer"]
-    callbacks[key] = [name, [:callback, params.map(&:to_sym), result.to_sym], 0]
+    callbacks[key] = [name, [:callback, params.map(&:to_sym), result.to_sym, nil, i], 0]
   end
   # A callback table is native scratch storage. Only the selected slot is
   # populated, never a pointer-sized word copied from guest memory.
@@ -412,18 +412,27 @@ def ffi_bindings(lib, notices)
     abort "invalid callback table" unless /\A[A-Za-z_]\w*\z/.match?(key) &&
       !types.key?(key) && nested.zero? && Integer === slot && slot.between?(0, 7)
     types[key] = ["#{thunk}_t *", "pointer"]
-    callbacks[key] = [thunk, desc + [slot], slot + 1]
+    callbacks[key] = [thunk, desc.dup.tap { |d| d[3] = slot }, slot + 1]
   end
   descriptor = lambda do |t|
     next callbacks[t][1] if callbacks.key?(t)
     widths.key?(t) ? [t.start_with?("ref:") ? :pointer : :struct, widths.fetch(t)] : t.to_sym
+  end
+  variadic_callbacks = spec.fetch("variadic_callbacks", {})
+  variadic_callbacks.each do |symbol, count|
+    abort "invalid variadic symbol" unless spec.fetch("functions").key?(symbol) &&
+      Integer === count && count.positive?
   end
   spec.fetch("functions").each do |name, signature|
     args, ret, bytes = signature
     abort "invalid FFI symbol" unless /\A[A-Za-z_]\w*\z/.match?(name)
     abort "invalid FFI arguments" unless args.is_a?(Array) && args.length <= 4 && !args.include?("void")
     slots = args.each_index.select { |i| callbacks.key?(args[i]) }
-    abort "invalid callback signature" if slots.size > 1 || callbacks.key?(ret)
+    fixed = variadic_callbacks.fetch(name, 0)
+    abort "invalid variadic callback tail" unless fixed == 0 ||
+      (Integer === fixed && fixed > 0 && fixed < args.size && slots == (fixed...args.size).to_a)
+    abort "invalid callback signature" if slots.size > 2 || callbacks.key?(ret) ||
+      (slots.size == 2 && (args[slots.first] == args[slots.last] || slots.any? { |i| callbacks.fetch(args[i]).last > 0 }))
     abort "invalid FFI buffer signature" if %w[bytes length].include?(ret) ||
       (args.include?("bytes") && args.last != "length") ||
       (args.include?("length") && (args.last != "length" || args.count("length") != 1 ||
@@ -438,6 +447,7 @@ def ffi_bindings(lib, notices)
       bytes = 0
     end
     params = args.empty? ? "void" : args.map { |a| types.fetch(a).first }.join(", ")
+    params = args.take(fixed).map { |a| types.fetch(a).first }.join(", ") + ", ..." if fixed > 0
     declarations << "extern #{types.fetch(ret).first} #{name}(#{params});"
     params = args.map { |a| "&ffi_type_#{types.fetch(a).last}" }
     params << "NULL" if params.empty?
@@ -448,9 +458,12 @@ def ffi_bindings(lib, notices)
     buffers = args.each_index.sum { |i| args[i] == "bytes" ? 1 << i : 0 }
     flags = [strings, buffers, args.last == "length" ? 1 : 0, ret == "cstring" ? 1 : 0]
     flags << [ret, *args].each_with_index.sum { |t, i| t == "longdouble" ? 1 << i : 0 }
+    flags << fixed
+    functions[name][6] = [:tail, fixed] if fixed > 0
     unless slots.empty?
       thunk, _, field = callbacks.fetch(args[slots.first])
       flags += ["(void *)#{thunk}", slots.first, field]
+      flags += ["(void *)#{callbacks.fetch(args[slots.last]).first}", slots.last] if slots.size == 2
     end
     entries << "{(void *)#{name}, #{args.length}, #{bytes}, #{bools}, &ffi_type_#{types.fetch(ret).last}, {#{params.join(', ')}}, {#{refs.join(', ')}}, #{flags.join(', ')}}"
   end
@@ -483,7 +496,40 @@ def ffi_bindings(lib, notices)
     functions[name] = [entries.size, args, action == "read" ? kind.to_sym : :void, 0, false, [action.to_sym, kind.to_sym]]
     entries << "{(void *)#{shim}, 1, 0, 0, &ffi_type_uint64, {&ffi_type_uint64}, {0}}"
   end
-  abort "empty FFI table" if entries.empty?
+  extras = ["{0}"]
+  extra = lambda do |name, args, result, kind, group, proto, codes = ""|
+    abort "invalid extra function" unless /\A[A-Za-z_]\w*\z/.match?(name) && !functions.key?(name)
+    declarations << "extern #{proto.sub('@', name)};"
+    functions[name] = [extras.size, args, result, 0, nil, nil, [kind, codes]]
+    extras << %Q{{(void *)#{name}, #{kind}, #{group}, "#{codes}"}}
+  end
+  spec.fetch("format_outputs", {}).each do |name, (args, ret, codes)|
+    abort "invalid format codes" unless /\A[csiljCSILfd]+\z/.match?(codes)
+    if args == %w[buffer_out string] && ret == "void"
+      extra.call(name, args.map(&:to_sym), :void, 1, 0, "void @(int64_t *, const char *, ...)", codes)
+    elsif args == %w[buffer_out int string] && ret == "int"
+      extra.call(name, args.map(&:to_sym), :int, 2, 0, "int @(int64_t *, int, const char *, ...)", codes)
+    else
+      abort "invalid format function"
+    end
+  end
+  spec.fetch("blocking_handles", {}).each do |open, config|
+    group = extras.size
+    extra.call(open, [], :pointer, 3, group, "void *@(void)")
+    extra.call(config.fetch("close"), [:pointer], :void, 4, group, "void @(void *)")
+    config.fetch("methods").each do |name, kind|
+      case kind
+      when "char"
+        extra.call(name, [:pointer, :char], :char, 5, group, "char @(void *, char)")
+      when "terminated_ints"
+        extra.call(name, [:pointer, :int], :char, 6, group, "char @(void *, int, ...)")
+      else
+        abort "invalid blocking handle method"
+      end
+    end
+  end
+  abort "empty FFI table" if entries.empty? && extras.size == 1
+  entries << "{0}" if entries.empty?
   abort "invalid FFI library" unless String === spec["library"] && !spec["library"].empty?
   if spec["license"]
     FileUtils.cp(spec["license"], "#{notices}/FFI-BINDINGS.LICENSE")
@@ -494,6 +540,9 @@ def ffi_bindings(lib, notices)
              objects.map { |p| "#{Digest::SHA256.file(p).hexdigest}  #{File.basename(p)}\n" }.join)
   File.write("#{SDK}/include/gruby/ffi_bindings.h", <<~C)
     #{declarations.join("\n")}
+    static const gr_ffi_extra gr_ffi_extras[] = {
+      #{extras.join(",\n")}
+    };
     static const gr_ffi_binding gr_ffi_bindings[] = {
       #{entries.join(",\n")}
     };
@@ -524,6 +573,7 @@ def ffi_calls(root, lib, archive, notices)
   FileUtils.cp("#{SDK}/include/gruby/ffi_memory.rb", "#{lib}/gruby_ffi_memory.rb")
   FileUtils.cp("#{SDK}/include/gruby/ffi_guest.rb", "#{lib}/gruby_ffi_guest.rb")
   FileUtils.cp("#{SDK}/include/gruby/ffi_struct.rb", "#{lib}/gruby_ffi_struct.rb")
+  FileUtils.cp("#{SDK}/include/gruby/ffi_variadic.rb", "#{lib}/gruby_ffi_variadic.rb")
   @ffi_objects = ffi_bindings(lib, notices)
   path = "#{lib}/ffi/library.rb"
   library = File.read(path).sub("require 'ffi/dynamic_library'", "")

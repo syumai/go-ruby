@@ -426,8 +426,8 @@ struct reference to round-trip as an opaque token. The special signature
 `[["ulong_long"], "echo"]` accepts a cast to a pointer only if the
 returned bits match the input. Neither permits host dereferencing.
 
-A synchronous native function may borrow one callback on its calling
-thread. For a C function declared as
+A synchronous native function may borrow up to two distinct callbacks
+on its calling thread. For a C function declared as
 `int apply(int value, int (*fn)(int))`, add these entries to the manifest.
 
 ```json
@@ -450,10 +450,54 @@ type. This selects slot 1 (zero-based) in the guest table. The SDK
 populates only that slot in an eight-slot temporary native table.
 No function pointer bytes cross the VM boundary.
 
+#### Variadic calls and blocking handles
+
+The SDK uses the gem's `VariadicInvoker` to resolve Ruby type/value pairs
+and libffi's `ffi_prep_cif_var` for the native call. Only the following
+explicit manifest shapes can have variadic tails.
+
+* For callback arguments, include the full argument list in `functions`
+  and specify the fixed argument count in `variadic_callbacks`. For
+  example, `"variadic_callbacks": {"apply": 1}` changes the declaration
+  in the preceding example to `int apply(int value, ...)`. Each tail
+  argument must be a separately named callback.
+* For functions writing one eight-byte cell per format character, use
+  `"format_outputs": {"pack": [["buffer_out", "string"], "void", "id"]}`.
+  This declares `void pack(int64_t *, const char *, ...)` and permits
+  only `i` (int) and `d` (double). A second supported form takes an int
+  between the output and the format and returns int. Each input must
+  have at most 32 format characters. Supported codes are `csi` for
+  signed integers promoted to int, `CSI` for unsigned 32-bit slots,
+  `lL` for long and unsigned long, `j` for int64_t and `fd` for double.
+  Both sides validate the length and codes before invoking native code.
+
+For native resources with operations that may wait for each other, a
+manifest can bind a constructor, destructor and methods as a group.
+
+```json
+{
+  "blocking_handles": {
+    "channel_open": {
+      "close": "channel_close",
+      "methods": {"exchange": "char", "exchange_many": "terminated_ints"}
+    }
+  }
+}
+```
+
+The constructor takes no arguments and returns a native pointer. Only
+a VM-local token reaches the guest. The destructor takes that pointer
+and returns void. Methods return char and accept the pointer followed
+by either one char or a fixed int and up to 32 variadic ints including
+a trailing zero. Each VM holds up to eight resources with two concurrent
+operations per resource. Workers use copied arguments. Closing a busy
+handle fails, and VM teardown joins workers before releasing resources.
+Use only thread-safe native functions with bounded wait times.
+
 Bindings must match the real ABI, respect the declared bounds and never
 retain scratch pointers. Native code and the manifest are trusted. Native
 globals can be shared across sessions. Arbitrary dynamic libraries,
-asynchronous callbacks, variable arguments and general pointer arguments
+asynchronous callbacks, arbitrary variadic tails and general pointer arguments
 are unsupported.
 
 Run `sh scripts/test-ffi.sh` to verify both modes with and without bindings.

@@ -52,11 +52,14 @@ void gr_ffi_size(VALUE, const char *, int);
 #else
 void gr_ffi_error(void) __attribute__((noreturn));
 static void *call_blocking_function(void *);
-int gr_ffi_invoke(unsigned n, ffi_type **types, ffi_type *ret, void *fn,
+int gr_ffi_invoke(unsigned fixed, unsigned n, ffi_type **types, ffi_type *ret, void *fn,
                   void **values, void *result) {
   rbffi_blocking_call_t call = {
       .function = fn, .ffiValues = values, .retval = result};
-  if (ffi_prep_cif(&call.cif, FFI_DEFAULT_ABI, n, ret, types) != FFI_OK)
+  ffi_status status = fixed
+      ? ffi_prep_cif_var(&call.cif, FFI_DEFAULT_ABI, fixed, n, ret, types)
+      : ffi_prep_cif(&call.cif, FFI_DEFAULT_ABI, n, ret, types);
+  if (status != FFI_OK)
     return 0;
   call_blocking_function(&call);
   return 1;
@@ -79,7 +82,7 @@ ffi_arg gr_ffi_run(int n, VALUE *args, ffi_type **types, ffi_type *ret,
     storage[0].ptr = a;
     storage[1].ptr = b;
   }
-  if (!gr_ffi_invoke(n, types, ret, fn, values, &result))
+  if (!gr_ffi_invoke(0, n, types, ret, fn, values, &result))
     gr_ffi_error();
   return result;
 }

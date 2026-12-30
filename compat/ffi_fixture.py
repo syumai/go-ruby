@@ -88,6 +88,8 @@ def build(root, config, log, timeout):
     functions["testFunctionAdd"] = [["int", "int", "add_cb"], "int"]
     functions["struct_call_add_cb"] = [["first_cb", "int", "int"], "int"]
     functions["struct_call_sub_cb"] = [["second_cb", "int", "int"], "int"]
+    functions["testClosureVrDva"] = [["double", "cb_d"], "double"]
+    functions["testClosureVrILva"] = [["int", "long", "cb_i", "cb_l"], "long"]
     functions["testClosureVrV"] = [["void_cb"], "void"]
     functions["testClosureVrLD"] = [["ld_result"], "longdouble"]
     functions["testClosureLDrV"] = [["ld_arg", "longdouble"], "void"]
@@ -110,9 +112,18 @@ def build(root, config, log, timeout):
         "objects": [str(objects / f) for f in (
             "BoolTest.o", "NumberTest.o", "EnumTest.o", "BitmaskTest.o", "LastErrorTest.o", "UnionTest.o",
             "GlobalVariable.o", "PointerTest.o", "StringTest.o", "FunctionTest.o",
-            "PipeHelperPosix.o", "ClosureTest.o", "StructTest.o")],
+            "PipeHelperPosix.o", "ClosureTest.o", "StructTest.o", "VariadicTest.o")],
+        "variadic_callbacks": {"testClosureVrDva": 1, "testClosureVrILva": 2},
+        "blocking_handles": {"testBlockingOpen": {
+            "close": "testBlockingClose",
+            "methods": {"testBlockingWR": "char", "testBlockingRW": "char",
+                        "testBlockingWRva": "terminated_ints", "testBlockingRWva": "terminated_ints"}}},
+        "format_outputs": {
+            "pack_varargs": [["buffer_out", "string"], "void", "csiljCSILfd"],
+            "pack_varargs2": [["buffer_out", "int", "string"], "int", "csiljCSILfd"]},
         "callback_tables": {"first_cb": ["add_cb", 0], "second_cb": ["add_cb", 1]},
-        "callbacks": {"add_cb": [["int", "int"], "int"], "void_cb": [[], "void"],
+        "callbacks": {"cb_d": [[], "double"], "cb_i": [["int"], "int"],
+                      "cb_l": [["long"], "long"], "add_cb": [["int", "int"], "int"], "void_cb": [[], "void"],
                       "ld_result": [[], "longdouble"], "ld_arg": [["longdouble"], "void"],
                       "int_arg": [["uint"], "void"]},
         "accessors": {"ptr_ret_int32_t": ["read", "int"],

@@ -142,8 +142,6 @@ module FFI
     end
   end
   class Function < Pointer
-    # Only this object is sent as a reference to the resumable SDK call.
-    # Arguments and results are copies of scalar values, never code pointers.
     def self.extended_bytes(value)
       raise TypeError unless Numeric === value
       text = value.to_s
@@ -156,20 +154,23 @@ module FFI
       require "bigdecimal"
       BigDecimal(text)
     end
+    # Only this object is sent as a reference to the resumable SDK call.
+    # Arguments and results are copies of scalar values, never code pointers.
     class Invocation
-      def initialize(callback, type)
+      def register(index, callback, type)
         raise TypeError unless callback.respond_to?(:call)
-        @callback, @type = callback, type
+        (@targets ||= {})[index] = [callback, type]
       end
-      def __ffi_dispatch(values)
-        args = @type.param_types.zip(values).map do |type, bytes|
+      def __ffi_dispatch(index, values)
+        callback, signature = @targets.fetch(index)
+        args = signature.param_types.zip(values).map do |type, bytes|
           next Function.extended_value(bytes) if type.name == :longdouble
           value = bytes.unpack1(FORMATS.fetch(type.name))
           value = !value.zero? if type.name == :bool
           Type::Mapped === type ? type.from_native(value, nil) : value
         end
-        result = @callback.call(*args)
-        type = @type.return_type
+        result = callback.call(*args)
+        type = signature.return_type
         return if type == Type::VOID
         result = type.to_native(result, nil) if Type::Mapped === type
         result = result ? 1 : 0 if type.name == :bool
@@ -219,7 +220,11 @@ module FFI
       end
       raise TypeError unless Array === name || String === name
       @bound = Array === name
-      @op, expected, returns, @output, identity, @accessor = @bound ? name : SIGNATURES.fetch(name)
+      @op, expected, returns, @output, identity, @accessor, extra = @bound ? name : SIGNATURES.fetch(name)
+      if extra && extra.first != :tail
+        raise ArgumentError unless [3, 4, 5].include?(extra.first)
+        @handle = extra.first
+      end
       @args, @result = expected, returns
       @param_types, @return_type, @enums = args, result, options[:enums]
       @word_identity = identity && options[:convention] == :default &&
@@ -271,6 +276,7 @@ module FFI
         return Type::Mapped === @return_type ? @return_type.from_native(value, nil) : value
       end
       return FFI.__native_call(@op, *args) unless @bound
+      return BlockingHandle.invoke(@op, @handle, args) if @handle
       return access(*args) if @accessor
       if @word_identity
         ptr = @param_types.first.to_native(args.first, nil)
@@ -284,7 +290,7 @@ module FFI
       @args.each_with_index do |kind, i|
         value = args[i]
         type = @param_types[i]
-        if i == @callback_index
+        if Array === kind && kind.first == :callback
           if kind[3]
             value = value.to_ptr if value.respond_to?(:to_ptr)
             raise TypeError unless AbstractMemory === value
@@ -295,7 +301,7 @@ module FFI
             type = value.send(:type)
             raise ArgumentError unless type.param_types.map(&:name) == kind[1] && type.return_type.name == kind[2]
           end
-          invocation = Invocation.new(value, type)
+          (invocation ||= Invocation.new).register(kind[4], value, type)
           next
         end
         if Type::Mapped === type
@@ -418,3 +424,4 @@ module FFI
 end
 require "ffi/library"
 require "ffi/function"
+require_relative "gruby_ffi_variadic"
