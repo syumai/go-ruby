@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from gem_report import checklist, format_row
+from gem_report import checklist, format_row, regressions
 
 from gem_suites import RELEASES, loaded_all, rbs_batches, run_rbs, summary
 
@@ -91,6 +91,21 @@ class UpstreamReports(unittest.TestCase):
             path.write_text(json.dumps([row, row]))
             with self.assertRaises(ValueError):
                 list(checklist(directory))
+
+    def test_regression_report(self):
+        row = dict(native=True, loaded_all=True, tests=10, failures=1, errors=0,
+                   pending=0, skipped=0, exit=1, passed=False)
+        baseline = "| [ ] demo 1 | 10 / 1 / 0 / 0 / 0 | 10 / 1 / 0 / 0 / 0 |"
+        modes = {"link": row, "load": row.copy()}
+        with patch("gem_report.read_reports", return_value=[("demo", "1", modes)]):
+            self.assertEqual(list(regressions(None, baseline)), [])
+            modes["load"].update(tests=9, failures=2, skipped=1, loaded_all=False)
+            self.assertEqual(list(regressions(None, baseline)), [
+                "demo 1 load: incomplete suite", "demo 1 load: tests 10 -> 9",
+                "demo 1 load: failures 1 -> 2", "demo 1 load: skipped 0 -> 1",
+            ])
+            del modes["load"]
+            self.assertEqual(list(regressions(None, baseline)), ["demo 1 load: missing native result"])
 
     def test_minitest(self):
         line = "465 runs, 528 assertions, 28 failures, 135 errors, 44 skips"

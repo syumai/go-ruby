@@ -1,6 +1,7 @@
 """Print the checklist for one set of compat/gem_suites.py reports."""
 import argparse
 import json
+import re
 from pathlib import Path
 
 from gem_suites import RELEASES, REPORT, passed
@@ -24,9 +25,7 @@ def format_row(row):
     return counts
 
 
-def checklist(directory):
-    yield "| Gem | link | load |"
-    yield "| --- | --- | --- |"
+def read_reports(directory):
     for gem, (_, tag, _, sha, count) in RELEASES.items():
         path = directory / (gem + ".json")
         modes = {}
@@ -38,12 +37,58 @@ def checklist(directory):
                         mode not in ("link", "load") or mode in modes):
                     raise ValueError(f"inconsistent report: {path}")
                 modes[mode] = row
+        yield gem, tag[1:], modes
+
+
+def checklist(directory):
+    yield "| Gem | link | load |"
+    yield "| --- | --- | --- |"
+    for gem, version, modes in read_reports(directory):
         done = len(modes) == 2 and all(r["passed"] and passed(r) for r in modes.values())
         link, load = (format_row(modes.get(m)) for m in ("link", "load"))
-        yield f"| [{'x' if done else ' '}] {gem} {tag[1:]} | {link} | {load} |"
+        yield f"| [{'x' if done else ' '}] {gem} {version} | {link} | {load} |"
+
+
+def regressions(directory, baseline):
+    """Compare each mode to the last reviewed table without granting a pass."""
+    for gem, version, modes in read_reports(directory):
+        key = f"{gem} {version}"
+        rows = re.findall(r"^\| \[([x ])\] " + re.escape(key) +
+                          r" \| ([^|\n]+) \| ([^|\n]+) \|$", baseline, re.M)
+        if len(rows) != 1:
+            yield f"{key}: missing or ambiguous baseline"
+            continue
+        checked, link, load = rows[0]
+        for mode, cell in (("link", link), ("load", load)):
+            label = f"{key} {mode}"
+            row = modes.get(mode)
+            if not row or not row.get("native") or "tests" not in row or "error" in row:
+                yield f"{label}: missing native result"
+                continue
+            if checked == "x" and not (row.get("passed") and passed(row)):
+                yield f"{label}: previously passed"
+            match = re.fullmatch(r"(\d+) / (\d+) / (\d+) / (\d+) / (\d+)(（読込未完了）)?", cell)
+            if not match:
+                yield f"{label}: invalid baseline counts"
+                continue
+            if not match[6] and not row.get("loaded_all"):
+                yield f"{label}: incomplete suite"
+            if row.get("exit") not in (0, 1) or (row["exit"] and not (row.get("failures") or row.get("errors"))):
+                yield f"{label}: abnormal exit"
+            for index, field in enumerate(("tests", "failures", "errors", "skipped", "pending"), 1):
+                old, new = int(match[index]), row.get(field, 0)
+                if (new < old if field == "tests" else new > old):
+                    yield f"{label}: {field} {old} -> {new}"
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, nargs="?", default=REPORT)
-    print("\n".join(checklist(parser.parse_args().directory)))
+    parser.add_argument("--compare", action="store_true", help="check for regressions against the published table")
+    args = parser.parse_args()
+    print("\n".join(checklist(args.directory)))
+    if args.compare:
+        path = Path(__file__).resolve().parents[1] / "docs/rails-c-extensions.md"
+        problems = list(regressions(args.directory, path.read_text()))
+        if problems:
+            raise SystemExit("\n".join(problems))

@@ -144,6 +144,14 @@ Run `python3 compat/gem_report.py` to print a Markdown checklist. Use a
 fresh report directory for a single run, since targeted runs only replace
 reports for the gems selected.
 
+After a full run, `python3 -B compat/gem_report.py --compare` checks each
+mode against the [reviewed counts](../docs/rails-c-extensions.md). It flags
+missing results, newly incomplete suites, abnormal exits, fewer tests or
+more failures, errors, skips or pending cases. A zero exit from this
+comparison only means the counts did not regress. Use the checkboxes and
+the exit status of `gem_suites.py` for the full pass criterion. Review
+failures individually because unchanged counts can hide different failures.
+
 Per-mode logs, build logs and per-gem JSON reports are in `bin/gemtests`.
 The reports record suite-level native loading. Individual calls can still use
 the fallbacks documented in the [extension checklist](../docs/rails-c-extensions.md).
