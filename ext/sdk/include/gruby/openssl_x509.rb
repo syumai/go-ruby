@@ -498,3 +498,55 @@ module OpenSSL::X509
     end
   end
 end
+
+class OpenSSL::PKCS12
+  class PKCS12Error < OpenSSL::OpenSSLError; end
+  KEY_EX = 0x10
+  KEY_SIG = 0x80
+
+  attr_reader :key, :certificate, :ca_certs
+
+  def self.create(pass, name, key, cert, ca = nil, key_pbe = nil, cert_pbe = nil,
+                  key_iter = nil, mac_iter = nil, keytype = nil)
+    raise TypeError unless OpenSSL::PKey::PKey === key && OpenSSL::X509::Certificate === cert
+    raise TypeError unless ca.nil? || Array === ca
+    chain = ca&.map do |issuer|
+      raise TypeError unless OpenSSL::X509::Certificate === issuer
+      issuer.to_der
+    end
+    numbers = [key_iter, mac_iter, keytype].map { |v| v.nil? ? nil : Integer.try_convert(v) || raise(TypeError) }
+    der = OpenSSL.__pkcs12(1, nil, [pass, name, key.private_to_der, cert.to_der,
+                                   chain, key_pbe, cert_pbe, *numbers])
+    allocate.send(:install, der, key, cert, ca)
+  end
+
+  def initialize(source = nil, pass = nil)
+    return unless source
+    source = source.read if source.respond_to?(:read)
+    source = source.to_der if source.respond_to?(:to_der)
+    der = String.try_convert(source)&.b || raise(TypeError)
+    key, cert, chain = OpenSSL.__pkcs12(0, der, [pass])
+    install(der, key && OpenSSL::PKey.read(key), cert && OpenSSL::X509::Certificate.new(cert),
+            chain.map { |bytes| OpenSSL::X509::Certificate.new(bytes) })
+  rescue ArgumentError => error
+    raise PKCS12Error, error.message
+  end
+
+  def to_der = @der&.dup || raise(PKCS12Error, "empty PKCS12")
+  def set_mac(pass, salt = nil, iter = nil, digest = nil)
+    raise FrozenError if frozen?
+    iter = Integer.try_convert(iter) || raise(TypeError) unless iter.nil?
+    digest = OpenSSL.__gruby_digest_name(digest) unless digest.nil?
+    @der = OpenSSL.__pkcs12(2, to_der, [pass, salt, iter, digest]).freeze
+    nil
+  rescue ArgumentError => error
+    raise PKCS12Error, error.message
+  end
+
+  private
+
+  def install(der, key, cert, ca)
+    @der, @key, @certificate, @ca_certs = der.freeze, key, cert, ca
+    self
+  end
+end

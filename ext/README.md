@@ -300,6 +300,14 @@ The adapter accepts only `rsa_padding_mode`, `rsa_pss_saltlen`, `rsa_mgf1_md`
 and `rsa_oaep_md` as operation controls. It also supports named-curve EC key
 generation and selected raw keys, subject to the linked OpenSSL provider.
 The guest holds DER copies, including private bytes for private keys.
+
+`OpenSSL::PKCS12.create`, `.new`, `#to_der` and `#set_mac` use the
+upstream `ossl_pkcs12.c`. Creation accepts up to 64 additional certificates
+within the SDK frame limit. Import returns the private key, certificate and
+CA chain to the guest when present. The password protects the serialized
+bundle. The decoded key remains accessible to the guest. Import does not
+establish trust in the enclosed certificates.
+
 The SDK also handles ASN.1, X.509 names, attributes, selected extensions,
 certificates and signing requests. X.509 extension setters update a
 temporary native extension and return fresh DER to the guest. Verifying a signature with a supplied

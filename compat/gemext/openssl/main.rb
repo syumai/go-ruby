@@ -213,6 +213,16 @@ ca.sign(other, "SHA256")
 leaf = OpenSSL::X509::Certificate.new(cert.to_der)
 leaf.issuer = ca.subject
 leaf.sign(other, "SHA256")
+bundle = OpenSSL::PKCS12.create("secret", "client", key, leaf, [ca])
+bundle.set_mac("secret", "test-salt", 2048, "SHA256")
+decoded = OpenSSL::PKCS12.new(bundle.to_der, "secret")
+raise unless decoded.certificate == leaf && decoded.ca_certs == [ca]
+raise unless decoded.certificate.check_private_key(decoded.key)
+begin
+  OpenSSL::PKCS12.new(bundle.to_der, "wrong")
+  raise "accepted incorrect PKCS12 password"
+rescue OpenSSL::PKCS12::PKCS12Error
+end
 anchors = OpenSSL::X509::Store.new.add_cert(ca)
 raise unless anchors.verify(leaf)
 anchors.flags = OpenSSL::X509::V_FLAG_CRL_CHECK
