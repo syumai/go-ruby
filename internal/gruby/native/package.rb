@@ -145,6 +145,7 @@ end
 def compile(root, name, ext)
   Dir.chdir(File.join(root, File.dirname(ext))) do
     args = Shellwords.split(ENV["GRUBY_BUILD_#{name.upcase.tr('-', '_')}"].to_s)
+    args << "--enable-system-libraries" if name == "sqlite3"
     if name == "racc"
       # SDK VALUEs are descriptors. The upstream error shift passes the raw
       # token number instead of the VALUE used in the other error paths.
@@ -163,7 +164,10 @@ def compile(root, name, ext)
     File.open("Makefile", "a") do |file|
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
-      if name == "json"
+      if name == "sqlite3"
+        file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/sqlite_api.h"}
+        file.puts "statement.o: override CPPFLAGS += -DGR_SQL_STMT"
+      elsif name == "json"
         file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/json_api.h"}
       elsif name == "msgpack"
         file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/msgpack_api.h"}
@@ -215,12 +219,13 @@ def compile(root, name, ext)
     FileUtils.mkdir_p(output)
     # Discard unregistered host-only APIs after compiling every upstream
     # translation unit. Keep only symbols reachable from the module entry.
-    prune = %w[date bigdecimal msgpack json].include?(name)
+    prune = %w[date bigdecimal msgpack json sqlite3].include?(name)
     darwin = RUBY_PLATFORM.include?("darwin")
     flags = prune ? (darwin ? ["-flto"] : %w[-ffunction-sections -fdata-sections]) : []
     run("make", "-j4", "gruby-objects", "CFLAGS=#{CFG['CFLAGS']} -fPIC -Werror=implicit-function-declaration #{flags.join(' ')}")
     cc = Shellwords.split(ENV["CC"] || CFG["CC"])
     adapter = case name
+    when "sqlite3" then ["-include", "gruby/sqlite.h", "-I."]
     when "json" then ["-include", "gruby/json.h", *(feature.end_with?("/generator") ? ["-DGR_JSON_GENERATOR"] : [])]
     when "msgpack" then ["-include", "gruby/msgpack.h"]
     when "bigdecimal" then ["-include", "gruby/bigdecimal.h"]
@@ -352,21 +357,8 @@ def sqlite_memory(root, lib, archive)
     abort "native SQLite requires the 2.12.0 source gem"
   end
   warn "SQLite native subset: memory databases with system SQLite, files use Wasm"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
-  {"database" => %w[rb_sqlite3_open_v2 changes total_changes last_insert_row_id transaction_active_p errmsg errcode_ set_busy_timeout],
-   "statement" => %w[prepare sqlite3_rb_close step bind_param reset_bang clear_bindings_bang done_p column_count column_name column_decltype bind_parameter_count]}.each do |part, names|
-    src = File.read("#{root}/ext/sqlite3/#{part}.c")
-    File.open("#{dir}/#{part}_ops.h", "w") do |out|
-      names.each do |fn|
-        out.puts src[/^static VALUE\n#{fn}\(.*?^\}/m] || abort("missing SQLite #{fn}")
-      end
-    end
-  end
-  File.write("#{dir}/bridge.c", "#include <gruby/sqlite.h>\n")
-  File.write("#{dir}/extconf.rb", "require 'mkmf'\ncreate_makefile('gruby_sqlite')\n")
   File.open("#{lib}/sqlite3.rb", "a") { |f| f.puts "\n", File.read("#{SDK}/include/gruby/sqlite.rb") }
-  ["gruby/extconf.rb"]
+  ["ext/sqlite3/extconf.rb"]
 end
 
 def console_output(root, lib, archive)
@@ -576,7 +568,7 @@ inputs(sources).each do |archive|
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     original = {}
-    if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack json].include?(name)
+    if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack json sqlite3].include?(name)
       Dir.glob("{ext,src,include,wasm}/**/*", base: root).sort.each do |path|
         next unless File.file?(File.join(root, path))
         original[path] = Digest::SHA256.file(File.join(root, path)).hexdigest

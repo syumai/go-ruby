@@ -4,6 +4,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 gruby="$PWD/bin/gruby"
 "$gruby" ext build -o "$tmp/sqlite3.grubyext" sqlite3@2.12.0
+"${GRUBY_RUBY:-ruby}" scripts/check-upstream.rb "$tmp/sqlite3.grubyext" sqlite3 sqlite3/sqlite3_native aggregator.o backup.o database.o exception.o sqlite3.o statement.o
 for mode in link load; do
   GRUBYNATIVE=$mode "$gruby" build -root compat/gemext/sqlite3 -ext "$tmp/sqlite3.grubyext" -o "$tmp/test"
   PATH="$tmp" "$tmp/test" > "$tmp/result"

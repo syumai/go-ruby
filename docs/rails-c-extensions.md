@@ -34,7 +34,7 @@ SDK ヘッダーによる C API の差し替え、公開メソッドの制限、
 - [x] json 3.3.2 — `Init_generator` と `Init_parser`。UTF-8 の生成とオプションなしの解析。
 - [x] msgpack 1.8.8 — `Init_msgpack`。12 オブジェクト。Packer#write でゲストの値を符号化。復号と登録型は Wasm 版。
 - [ ] ffi 1.17.4
-- [ ] sqlite3 2.12.0
+- [x] sqlite3 2.12.0 — `Init_sqlite3_native`。6 オブジェクト。接続、SQL の準備・実行、バインドと結果取得。メモリ DB に限定。
 - [ ] nokogiri 1.20.0
 - [ ] openssl 4.1.0
 

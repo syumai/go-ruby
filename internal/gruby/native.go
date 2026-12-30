@@ -82,7 +82,7 @@ type sdkPackage struct {
 
 // Use only known link directives. A package manifest cannot inject cgo flags.
 var sdkLibraries = map[string]struct{ feature, library, directive string }{
-	"sqlite3":  {"gruby_sqlite", "sqlite3", "LDFLAGS: -lsqlite3"},
+	"sqlite3":  {"sqlite3/sqlite3_native", "sqlite3", "LDFLAGS: -lsqlite3"},
 	"nokogiri": {"gruby_nokogiri", "libxml2", "LDFLAGS: -lxml2"},
 	"ffi":      {"gruby_ffi", "libffi", "pkg-config: libffi"},
 	"openssl":  {"gruby_openssl", "libcrypto", "pkg-config: libcrypto"},
@@ -166,7 +166,7 @@ func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]stri
 			}
 			loader := f.Feature
 			if (name == "date" && loader == "date_core") || (name == "bigdecimal" && loader == "bigdecimal") ||
-				(name == "msgpack" && loader == "msgpack/msgpack") || name == "json" {
+				(name == "msgpack" && loader == "msgpack/msgpack") || name == "json" || name == "sqlite3" {
 				// Preserve the built-in Wasm extension and its Ruby wrapper.
 				loader = "gruby_" + name
 				if f.Feature == "json/ext/parser" {

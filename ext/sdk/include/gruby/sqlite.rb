@@ -1,4 +1,4 @@
-require "gruby_sqlite"
+require "gruby_sqlite3"
 
 module SQLite3
   class MemoryDatabase < Database
