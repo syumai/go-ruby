@@ -118,6 +118,16 @@ func TestGuestProcesses(t *testing.T) {
 		rescue Ractor::RemoteError => e
 		  p e.ractor.equal?(r), e.cause.class, e.cause.message, Ractor.main?
 		end`, "true\nArgumentError\n\"bad\"\ntrue\n"},
+		{`port = Ractor::Port.new
+ r = Ractor.new { 42 }
+ p r.monitor(port), r.unmonitor(port).equal?(r)
+ r.monitor(port)
+ r.join
+ GC.start
+ p r.monitor(port)
+ port.send(:done)
+ 2.times { actor, status = port.receive; p actor.equal?(r), status }
+ p port.receive, r.value`, "true\ntrue\nfalse\ntrue\n:exited\ntrue\n:exited\n:done\n42\n"},
 		{`r = Ractor.new { sleep }; p r.alive?`, "true\n"},
 		{`a="foo".freeze; b,c=Ractor.new(a){|s| [s,s.reverse]}.value; p a.equal?(b),c`, "true\n\"oof\"\n"},
 		{`begin; IO.popen(["sh","-c","exit"]);rescue Errno::ENOENT;puts "denied";end`, "denied\n"},

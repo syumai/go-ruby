@@ -581,26 +581,69 @@ class Ractor
       self
     end
     alias << send
+    # Ports copy mutable objects. Keep the completed result in this VM
+    # and freeze the handle before publishing it to any observers.
+    Results = ObjectSpace::WeakKeyMap.new
+    Result = Struct.new(:value, :error, :taken)
+    private_constant :Results, :Result
+
+    def monitor(port)
+      raise TypeError, "expected Ractor::Port" unless Port === port
+      if alive?
+        (@monitors ||= []) << port
+        true
+      else
+        notify(port)
+        false
+      end
+    end
+
+    def unmonitor(port)
+      raise TypeError, "expected Ractor::Port" unless Port === port
+      @monitors&.delete(port)
+      self
+    end
+
     def join
       if @run
         run, @run = @run, nil
+        result = Result.new
         begin
-          @value = run.call(@messages)
+          result.value = run.call(@messages)
         rescue Exception => error
-          error.instance_variable_set(:@ractor, self) if RemoteError === error
-          @error = error
+          result.error = error
         ensure
-          @messages.clear
+          ports, @monitors = @monitors, nil
+          @messages = nil
+          @name = @name.dup.freeze if @name
+          Results[self] = result
+          freeze
+          ports&.each { |port| notify(port) }
         end
       end
-      raise @error if @error
+      error = Results[self].error
+      if RemoteError === error
+        remote = error.dup
+        remote.instance_variable_set(:@ractor, self)
+        raise remote, cause: error.cause
+      end
+      raise error if error
       self
     end
     def value
-      raise Error, "The value was already taken" if @taken
       join
-      @taken = true
-      @value
+      result = Results[self]
+      raise Error, "The value was already taken" if result.taken
+      result.taken = true
+      value, result.value = result.value, nil
+      value
+    end
+
+    private
+    def notify(port)
+      port.send([self, Results[self].error ? :aborted : :exited])
+    rescue ClosedError
+      nil
     end
   end
 
