@@ -27,8 +27,8 @@ SDK ヘッダーによる C API の差し替え、公開メソッドの制限、
 - [x] nio4r 2.8.1 — `Init_nio4r_ext`。4 オブジェクト。ByteBuffer と libev のバックエンド一覧。イベントループは Ruby 版。
 - [x] io-console 0.9.6 — `Init_console`。ANSI 出力とゲスト IO コールバック。ホスト端末操作は非公開。
 - [x] bootsnap 1.27.1 — `Init_bootsnap`。ゲストで列挙したディレクトリを渡し、上流の走査処理を実行。コンパイルキャッシュは非公開。
-- [ ] prism 2.3.0
-- [ ] rbs 4.4.1
+- [x] prism 2.3.0 — `Init_prism`。33 オブジェクト。上流の dump、parse_success?、parse_failure?。AST の復元には上流 Ruby デシリアライザーを使用。
+- [x] rbs 4.4.1 — `Init_rbs_extension`。18 オブジェクト。UTF-8 の署名は MRI 用の _parse_signature_to_bytes、その他の操作とエラーは同梱の wasm/rbs_wasm.c でシリアライズ。
 - [ ] date 3.7.1
 - [ ] bigdecimal 4.1.4
 - [ ] json 3.3.2

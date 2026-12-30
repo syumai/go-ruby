@@ -7,6 +7,8 @@ mkdir "$tmp/app"
 cp compat/gemext/rbs/main.rb compat/gemext/rbs/LICENSE "$tmp/app/"
 "$gruby" gem install -dir "$tmp/app/vendor" compat/gemext/rbs/gems.txt
 "$gruby" ext build -o "$tmp/rbs.grubyext" rbs@4.4.1 prism@2.3.0
+"${GRUBY_RUBY:-ruby}" scripts/check-upstream.rb "$tmp/rbs.grubyext" rbs rbs_extension
+"${GRUBY_RUBY:-ruby}" scripts/check-upstream.rb "$tmp/rbs.grubyext" prism prism/prism
 for mode in link load; do
   GRUBYNATIVE=$mode "$gruby" build -root "$tmp/app" -ext "$tmp/rbs.grubyext" -o "$tmp/test"
   PATH="$tmp" "$tmp/test" > "$tmp/result"

@@ -1,4 +1,4 @@
-require "gruby_rbs"
+require "rbs_extension"
 module RBS::WASM
   module Runtime
     OK = 1
@@ -15,7 +15,12 @@ module RBS::WASM
         if [1, 2, 5, 6].include?(op)
           vars = args.shift&.map(&:to_s)&.join("\n")
         end
-        status, length = RBS.__native_parse(op, source, encoding, start, finish, vars, *args.values_at(0, 1, 2, 3))
+        length = RBS.__native_signature(source, start, finish) if op.zero? && encoding == "UTF-8"
+        if length
+          status = OK
+        else
+          status, length = RBS.__native_parse(op, source, encoding, start, finish, vars, *args.values_at(0, 1, 2, 3))
+        end
         bytes = "".b
         bytes << RBS.__native_read while bytes.bytesize < length
         [status, bytes]

@@ -163,7 +163,12 @@ def compile(root, name, ext)
     File.open("Makefile", "a") do |file|
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
-      if name == "io-console"
+      if name == "rbs"
+        file.puts %Q{main.o ast_translation.o class_constants.o legacy_location.o rbs_string_bridging.o: override CPPFLAGS += -include "#{SDK}/include/gruby/rbs_api.h"}
+      elsif name == "prism"
+        file.puts %Q{extension.o api_node.o: override CPPFLAGS += -include "#{SDK}/include/gruby/prism_api.h"}
+        file.puts "api_node.o: override CPPFLAGS += -DGRUBY_NODE"
+      elsif name == "io-console"
         file.puts %Q{console.o: override CPPFLAGS += -include "#{SDK}/include/gruby/console_api.h"}
       else
         file.puts %Q{override INCFLAGS = -I"#{SDK}/include" -I. -I$(srcdir)}
@@ -199,7 +204,12 @@ def compile(root, name, ext)
     FileUtils.mkdir_p(output)
     run("make", "-j4", "gruby-objects", "CFLAGS=#{CFG['CFLAGS']} -fPIC -Werror=implicit-function-declaration")
     cc = Shellwords.split(ENV["CC"] || CFG["CC"])
-    adapter = name == "io-console" ? ["-include", "gruby/console.h"] : []
+    adapter = case name
+    when "io-console" then ["-include", "gruby/console.h"]
+    when "rbs" then ["-include", "gruby/rbs.h", "-I#{root}/include", "-I#{root}"]
+    when "prism" then ["-include", "gruby/prism.h", "-I#{root}/include"]
+    else []
+    end
     run(*cc, "-fPIC", "-O2", *adapter, state, "-I#{SDK}/include", "-DGRUBY_INIT=#{symbol}",
         "-DGRUBY_ENTRY=#{entry}", "-c", "#{SDK}/entry.c", "-o", "adapter.o")
     obj = "#{output}/module.o"
@@ -457,25 +467,11 @@ def rbs_parser(root, lib, archive)
     abort "native RBS parser requires the 4.4.1 source gem"
   end
   warn "RBS native subset: C parser and upstream JRuby deserializer"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
-  FileUtils.cp(Dir.glob("#{root}/src/{,util/}*.c"), dir)
-  wrapper = File.read("#{root}/wasm/rbs_wasm.c")
-  wrapper.gsub!(/__attribute__\(\(export_name\("\w+"\)\)\)/, "")
-  wrapper.sub!("static char *result_buffer = NULL;", "") or abort "missing RBS buffer"
-  wrapper.sub!("static int32_t result_length = 0;", "") or abort "missing RBS length"
-  File.write("#{dir}/rbs_wasm.h", wrapper)
-  File.write("#{dir}/bridge.c", "#include <gruby/rbs.h>\n")
-  File.write("#{dir}/extconf.rb", <<~'RUBY')
-    require "mkmf"
-    $CPPFLAGS << " -I../include"
-    create_makefile("gruby_rbs")
-  RUBY
   loader = File.read("#{lib}/rbs.rb")
   loader.sub!(/^if RUBY_ENGINE == "jruby".*?^end$/m, "require 'rbs/wasm/location'\nrequire 'rbs/wasm/parser'") or abort "missing RBS loader"
   File.write("#{lib}/rbs.rb", loader)
   FileUtils.cp("#{SDK}/include/gruby/rbs.rb", "#{lib}/rbs/wasm/runtime.rb")
-  ["gruby/extconf.rb"]
+  ["ext/rbs_extension/extconf.rb"]
 end
 
 def prism_parser(root, lib, archive)
@@ -483,19 +479,10 @@ def prism_parser(root, lib, archive)
     abort "native Prism parser requires the 2.3.0 source gem"
   end
   warn "Prism native subset: libprism and the upstream Ruby deserializer"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
-  FileUtils.cp(Dir.glob("#{root}/src/*.c"), dir)
-  File.write("#{dir}/bridge.c", "#include <gruby/prism.h>\n")
-  File.write("#{dir}/extconf.rb", <<~'RUBY')
-    require "mkmf"
-    $CPPFLAGS << " -I../include"
-    create_makefile("gruby_prism")
-  RUBY
   loader = File.read("#{lib}/prism.rb")
   loader.sub!(/^# This is a Ruby implementation of the prism parser.*\z/m, "") or abort "missing Prism loader"
   File.write("#{lib}/prism.rb", loader + File.read("#{SDK}/include/gruby/prism.rb"))
-  ["gruby/extconf.rb"]
+  ["ext/prism/extconf.rb"]
 end
 
 def nio_buffer(root, lib, archive)
@@ -630,8 +617,8 @@ inputs(sources).each do |archive|
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     original = {}
-    if %w[nio4r io-console bootsnap].include?(name)
-      Dir.glob("{ext,src,include}/**/*", base: root).sort.each do |path|
+    if %w[nio4r io-console bootsnap prism rbs].include?(name)
+      Dir.glob("{ext,src,include,wasm}/**/*", base: root).sort.each do |path|
         next unless File.file?(File.join(root, path))
         original[path] = Digest::SHA256.file(File.join(root, path)).hexdigest
       end

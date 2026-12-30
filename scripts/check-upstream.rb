@@ -17,10 +17,15 @@ archive = File.join(cache, "#{id}.gem")
 abort "wrong archive for #{id}" unless Digest::SHA256.file(archive).hexdigest == gem.fetch("sha")
 mod = gem.fetch("features").fetch(0)
 abort "wrong target for #{id}" unless mod.fetch("feature") == feature
-abort "wrong object set for #{id}" unless mod.fetch("objects").sort == objects.sort
 Dir.mktmpdir do |root|
   Gem::Package.new(archive).extract_files(root)
-  expected = Dir.glob("{ext,src,include}/**/*", base: root).sort.filter_map do |file|
+  if name == "rbs"
+    objects = Dir.glob("{ext/rbs_extension,src}/**/*.c", base: root).map { |path| File.basename(path, ".c") + ".o" }
+  elsif name == "prism"
+    objects = Dir.glob("{ext/prism,src}/*.c", base: root).map { |path| File.basename(path, ".c") + ".o" }
+  end
+  abort "wrong object set for #{id}" unless mod.fetch("objects").sort == objects.sort
+  expected = Dir.glob("{ext,src,include,wasm}/**/*", base: root).sort.filter_map do |file|
     path = File.join(root, file)
     "#{Digest::SHA256.file(path).hexdigest}  #{file}\n" if File.file?(path)
   end.join

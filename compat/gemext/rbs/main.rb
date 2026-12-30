@@ -9,6 +9,9 @@ large_signature = (1..500).map { |i| "class Book#{i}\n  def name: () -> String\n
 large_decls = RBS::Parser.parse_signature(large_signature).last
 raise unless large_decls.size == 500 && large_decls.last.name.to_s == "Book500"
 signature = "class Book\n  def title: () -> String\nend"
+raise unless RBS.method(:__native_signature).source_location.first.include?("/gruby_entry_")
+size = RBS.__native_signature(signature, 0, signature.bytesize)
+raise unless size && RBS.__native_read.bytesize == size
 _, _, declarations = RBS::Parser.parse_signature(signature)
 book = declarations.fetch(0)
 raise unless book.name.to_s == "Book" && book.members.first.name == :title

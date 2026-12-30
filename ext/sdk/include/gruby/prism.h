@@ -28,14 +28,47 @@ static VALUE g_prism_serialize(VALUE self, VALUE input, VALUE operation) {
   return result;
 }
 
-static VALUE g_prism_success(VALUE self, VALUE input) {
-  Check_Type(input, T_STRING);
-  return pm_serialize_parse_success_p((const uint8_t *)RSTRING_PTR(input),
-                                      RSTRING_LEN(input), NULL) ? Qtrue : Qfalse;
+// Call the variable-arity MRI entry points with one validated string.
+// Guest VALUE descriptors and the MRI boolean constants are distinct.
+typedef uintptr_t (*gr_prism_fn)(int, uintptr_t *, uintptr_t);
+static gr_prism_fn g_success, g_failure, g_dump;
+static uintptr_t g_true_word;
+const char *gr_prism_ptr(uintptr_t v) { return RSTRING_PTR((VALUE)v); }
+long gr_prism_len(uintptr_t v) { return RSTRING_LEN((VALUE)v); }
+uintptr_t gr_prism_bytes(const char *s, long n) {
+  if (n < 0 || n > 65000 || (size_t)n >= sizeof(gruby_sdk_state.strings) - gruby_sdk_state.offset)
+    return 0; // allow dump_input to release the arena before raising
+  return (uintptr_t)rb_str_new(s, n);
 }
-
-void Init_gruby_prism(void) {
+_Noreturn void gr_prism_error(void) { rb_raise(rb_eArgError, "Prism binding error"); }
+static uintptr_t g_prism_invoke(gr_prism_fn fn, VALUE input) {
+  Check_Type(input, T_STRING);
+  uintptr_t arg = (uintptr_t)input;
+  return fn(1, &arg, 0);
+}
+static VALUE g_prism_success(VALUE self, VALUE input) {
+  return g_prism_invoke(g_success, input) == g_true_word ? Qtrue : Qfalse;
+}
+static VALUE g_prism_failure(VALUE self, VALUE input) {
+  return g_prism_invoke(g_failure, input) == g_true_word ? Qtrue : Qfalse;
+}
+static VALUE g_prism_dump(VALUE self, VALUE input) {
+  uintptr_t result = g_prism_invoke(g_dump, input);
+  if (!result) rb_raise(rb_eArgError, "Prism result exceeds SDK frame");
+  return (VALUE)result;
+}
+void gr_prism_define(const char *name, gr_prism_fn fn, uintptr_t truth) {
   VALUE mod = rb_define_module("Prism");
-  rb_define_singleton_method(mod, "parse_success?", g_prism_success, 1);
-  rb_define_singleton_method(mod, "__native_serialize", g_prism_serialize, 2);
+  g_true_word = truth;
+  if (!strcmp(name, "dump")) {
+    g_dump = fn;
+    rb_define_singleton_method(mod, name, g_prism_dump, 1);
+    rb_define_singleton_method(mod, "__native_serialize", g_prism_serialize, 2);
+  } else if (!strcmp(name, "parse_success?")) {
+    g_success = fn;
+    rb_define_singleton_method(mod, name, g_prism_success, 1);
+  } else if (!strcmp(name, "parse_failure?")) {
+    g_failure = fn;
+    rb_define_singleton_method(mod, name, g_prism_failure, 1);
+  }
 }
