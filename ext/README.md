@@ -338,7 +338,7 @@ Run `sh scripts/test-bootsnap.sh` for cache reloads and repeated require.
 `gruby ext build -o calls.grubyext ffi@1.17.4` requires libffi and
 pkg-config. The adapter uses upstream Library.attach_function, selected
 argument converters from Call.c and its libffi dispatcher. By default
-the only callable functions are libc strlen(string), strcmp(string, string),
+the host libc allowlist includes strlen(string), strcmp(string, string),
 strspn(string, string), strcspn(string, string), strncmp(string, string, size_t),
 memcmp(buffer_in, buffer_in, size_t) and abs(int). Strings must be
 NUL-free and at most 32000 bytes. The signed minimum integer is rejected.
@@ -347,6 +347,15 @@ Buffer and MemoryPointer keep storage and slices in the guest. Native
 AbstractMemory.c accessors receive an eight-byte scratch area for a single
 scalar. A pointer stored by a guest buffer can refer to another guest
 object. Integer addresses cannot be dereferenced as host memory.
+
+The SDK also exposes guest operations via the same libc lookup.
+`getpid`, `gettimeofday` (null timezone), `read`, `fopen`, `fclose` and
+`fwrite` use the VM's process, clock, descriptors and files. File writes
+require a guest stream from `fopen`. The `malloc` (up to 16 MiB per
+allocation), `strdup`, `free`, `memset` and `memcpy` adapters operate on
+guest storage. Freeing an allocation also invalidates its slices. Wasm
+memory remains GC managed. Only the VM's libc entries and explicitly
+registered libraries are visible via the loader.
 
 To add trusted functions, set `GRUBY_FFI_BINDINGS` to an absolute path to
 a JSON manifest when running `gruby ext build`. For example, a C object
@@ -375,6 +384,24 @@ single final buffer_out parameter is supported for a void function writing
 to an int64_t pointer. Specify its fixed byte count (1–4096) as a third
 field, for example `[["int", "buffer_out"], "void", 16]`. The native
 call receives zeroed scratch storage and copies that many bytes back.
+
+A `cstring` argument accepts up to 4095 bytes without embedded NUL.
+The bridge appends a terminator. A `cstring` result must be NULL or a
+stable, readable C string of at most 4095 bytes. For binary input, use
+`bytes` with a final `length` argument, for example
+`[["bytes", "cstring", "length"], "int"]`. The guest declares these
+types as `:pointer`, `:string` and `:size_t`. The native bridge checks
+the requested length against every input, including the terminator
+only for C strings. A NULL string argument requires a signature without
+`length`. All these arguments are read-only during the call.
+
+Use `"accessors": {"get_i32": ["read", "int"]}` for a function of
+the form `int32_t get_i32(void *, int byte_offset)`. A corresponding
+`write` function takes a third argument of the chosen type and returns
+void. Supported types are int, long_long and pointer. The SDK selects
+the cell at the guest byte offset. A generated wrapper calls the
+original accessor at offset zero on a local copy of just that cell.
+Pointer accessors must only copy the opaque bits.
 
 Use `"records": {"vec": ["double", 2]}` to describe the native layout
 of a pointer-free record containing one to eight elements of uchar,

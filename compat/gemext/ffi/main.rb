@@ -20,6 +20,9 @@ module LibProbe
   extend FFI::Library
   ffi_lib FFI::Library::LIBC
   attach_function :strlen, [:string], :size_t
+  attach_function :strdup, [:string], :strptr
+  attach_function :free, [:pointer], :void
+  attach_function :memcpy, [:pointer, :pointer, :ulong], :pointer
   attach_function :strcmp, [:string, :string], :int
   attach_function :compare, :memcmp, [:buffer_in, :buffer_in, :size_t], :int
   attach_function :abs, [:int], :int
@@ -56,6 +59,18 @@ begin
   LibProbe.ffi_lib("unsupported")
   raise "unlisted library accepted"
 rescue LoadError
+end
+str, allocated = LibProbe.strdup("abc")
+view = allocated.slice(1, 2)
+dest = FFI::MemoryPointer.new(:char, 4)
+LibProbe.memcpy(dest, allocated, 4)
+LibProbe.free(allocated)
+raise unless str == "abc" && dest.read_string == str
+begin
+  view.read_string
+  raise "released slice still readable"
+rescue RuntimeError => error
+  raise unless error.message == "released memory"
 end
 class ProbePair < FFI::Struct
   layout :a, :int, :b, :int

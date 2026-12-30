@@ -6,6 +6,7 @@ typedef struct {
   unsigned count, output, bools;
   ffi_type *result, *args[4];
   unsigned refs[5]; // width of a copied result followed by up to four inputs
+  unsigned strings, buffers, has_length, string_result;
 } gr_ffi_binding;
 #include "ffi_bindings.h"
 int gr_ffi_invoke(unsigned, ffi_type **, ffi_type *, void *, void **, void *);
@@ -21,11 +22,33 @@ static VALUE g_ffi_bound(VALUE self, VALUE id, VALUE data) {
   void *values[4];
   uint64_t records[4][8] = {0};
   int64_t out[512] = {0};
+  char strings[4][4096];
+  size_t limit = SIZE_MAX;
   size_t offset = 0, length = RSTRING_LEN(data);
   for (unsigned i = 0; i < binding.count; ++i) {
     ffi_type *type = binding.args[i];
     values[i] = &args[i];
-    if (type == &ffi_type_pointer) {
+    if ((binding.strings | binding.buffers) & (1u << i)) {
+      uint16_t len;
+      if (length - offset < sizeof(len))
+        rb_raise(rb_eArgError, "missing FFI buffer size");
+      memcpy(&len, RSTRING_PTR(data) + offset, sizeof(len));
+      offset += sizeof(len);
+      int string = binding.strings & (1u << i);
+      if (string && len == UINT16_MAX && !binding.has_length) {
+        args[i].ptr = NULL;
+        continue;
+      }
+      if (len >= sizeof(strings[i]) || len > length - offset ||
+          (string && memchr(RSTRING_PTR(data) + offset, 0, len)))
+        rb_raise(rb_eArgError, "invalid FFI buffer");
+      memcpy(strings[i], RSTRING_PTR(data) + offset, len);
+      strings[i][len] = 0;
+      args[i].ptr = strings[i];
+      offset += len;
+      size_t available = len + (string != 0);
+      if (available < limit) limit = available;
+    } else if (type == &ffi_type_pointer) {
       size_t width = binding.refs[i + 1];
       if (width) {
         if (width > sizeof(records[i]) || width > length - offset)
@@ -47,6 +70,8 @@ static VALUE g_ffi_bound(VALUE self, VALUE id, VALUE data) {
   }
   if (offset != length || binding.output > sizeof(out) || binding.result->size > sizeof(result))
     rb_raise(rb_eArgError, "invalid FFI call");
+  if (binding.has_length && args[binding.count - 1].word > limit)
+    rb_raise(rb_eArgError, "length exceeds FFI input");
   int saved = errno;
   errno = 0;
   int ok = gr_ffi_invoke(binding.count, binding.args, binding.result,
@@ -63,9 +88,17 @@ static VALUE g_ffi_bound(VALUE self, VALUE id, VALUE data) {
     memcpy(out, result.ptr, binding.refs[0]);
     binding.output = binding.refs[0];
   }
+  if (binding.string_result && result.ptr) {
+    size_t n = strnlen(result.ptr, sizeof(out));
+    if (n == sizeof(out)) rb_raise(rb_eArgError, "oversized FFI string");
+    memcpy(out, result.ptr, n);
+    binding.output = n;
+  }
   VALUE reply = rb_ary_new();
   VALUE bytes = Qnil;
-  if (binding.result == &ffi_type_pointer && !binding.refs[0]) {
+  if (binding.string_result) {
+    if (result.ptr) bytes = rb_str_new((char *)out, binding.output);
+  } else if (binding.result == &ffi_type_pointer && !binding.refs[0]) {
     // An explicit echo binding can only confirm the guest's own opaque
     // integer token. Never copy an unrecognized native address back.
     if ((uintptr_t)result.ptr != args[0].bits)

@@ -1,4 +1,5 @@
 module FFI
+  class NullPointerError < RuntimeError; end
   # A view owns a range of guest bytes. Only a single scalar at a time
   # crosses the native boundary. References never resolve host addresses.
   class AbstractMemory
@@ -47,7 +48,7 @@ module FFI
       raise ArgumentError unless args.size == 1
       value = args.first
       value = :big if value == :network
-      value = NATIVE_ORDER unless [:little, :big].include?(value)
+      raise ArgumentError unless [:little, :big].include?(value)
       return self if value == @order
       slice(0).tap { |view| view.instance_variable_set(:@order, value) }
     end
@@ -55,12 +56,16 @@ module FFI
     def clear = put_bytes(0, "\0".b * size)
 
     def bounds(offset, length)
-      raise IndexError if offset < 0 || length < 0 || offset + length > size
+      raise NullPointerError if length > 0 && @opaque && null?
+      raise ArgumentError, "opaque pointer" if length > 0 && @opaque
+      raise RuntimeError, "released memory" if @bytes.frozen?
+      raise IndexError, "memory access out of bounds" if offset < 0 || length < 0 || offset + length > size
     end
     private :bounds
 
     def put_bytes(offset, data, start = 0, length = nil)
-      raise FrozenError if frozen?
+      raise NullPointerError if @opaque && null?
+      raise FrozenError, "memory write to frozen buffer" if frozen?
       raise RangeError if start < 0
       raise IndexError if start > data.bytesize
       length ||= data.bytesize - start
@@ -115,6 +120,18 @@ module FFI
 
     def get_bool(offset) = !get_uint8(offset).zero?
     def put_bool(offset, value) = put_uint8(offset, value ? 1 : 0)
+    def get_array_of_string(offset, count = nil)
+      width = Type::POINTER.size
+      bounds(offset, count ? count * width : 0)
+      result = []
+      (count || (size - offset) / width).times do |i|
+        ptr = get_pointer(offset + i * width)
+        break if !count && ptr.null?
+        result << (ptr.read_string unless ptr.null?)
+      end
+      result
+    end
+    def read_array_of_string(count = nil) = get_array_of_string(0, count)
     def put_pointer(offset, ptr)
       ptr ||= Pointer::NULL
       raise TypeError unless Pointer === ptr
@@ -138,6 +155,7 @@ module FFI
         Array.new(count) { |i| public_send("get_#{name}", i * width) }
       end
       define_method("write_array_of_#{name}") do |values|
+        raise TypeError unless Array === values
         bounds(0, values.size * width)
         values.each_with_index { |v, i| public_send("put_#{name}", i * width, v) }
         self
@@ -166,15 +184,48 @@ module FFI
   end
 
   class Pointer < AbstractMemory
+    def size_limit? = !@opaque || @limited == true
+    def inspect
+      "#<#{self.class} address=0x#{address.to_s(16)}#{size_limit? ? " size=#{size}" : ""}>"
+    end
+    def ==(other)
+      other.nil? ? null? : Pointer === other && other.address == address
+    end
+    def slice(offset, length = size - offset)
+      if @opaque
+        raise IndexError if offset < 0 || length < 0 || (size_limit? && offset + length > size)
+        view = Pointer.new(type_size, address + offset)
+        view.instance_variable_set(:@size, length)
+        view.instance_variable_set(:@limited, true)
+        view.instance_variable_set(:@order, @order)
+        return view
+      end
+      super.tap { |view| view.instance_variable_set(:@address, address + offset) }
+    end
+    alias + slice
+    def initialize_copy(other)
+      super
+      @address = nil unless @opaque
+    end
+    def release_storage
+      raise FrozenError if frozen?
+      raise ArgumentError if @offset != 0 || @bytes.frozen? || size != @bytes.bytesize
+      @refs.clear
+      @bytes.clear.freeze
+      nil
+    end
+    private :release_storage
     def initialize(type_or_address, address = nil)
-      @type_size = address.nil? ? 1 : Integer(type_or_address)
+      @type_size = address.nil? ? 1 : (Symbol === type_or_address ? FFI.type_size(type_or_address) : Integer(type_or_address))
       value = address.nil? ? type_or_address : address
       if Pointer === value
+        @opaque, @limited = value.instance_variable_get(:@opaque), value.size_limit?
         @address = value.address
         @bytes, @refs, @offset, @order = %i[@bytes @refs @offset @order].map { |key| value.instance_variable_get(key) }
         @size = value.size
         return
       end
+      @opaque = true
       @address = Integer(value)
       allocate_bytes(@type_size, 0)
     end
@@ -184,6 +235,9 @@ module FFI
   end
 
   class MemoryPointer < Pointer
+    def free = release_storage
+    attr_writer :autorelease
+    def autorelease? = @autorelease != false
     def initialize(type, count = 1, clear = true)
       allocate_bytes(type, count)
       yield self if block_given?
@@ -194,3 +248,4 @@ module FFI
     end
   end
 end
+require "ffi/pointer"

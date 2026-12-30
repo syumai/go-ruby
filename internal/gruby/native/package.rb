@@ -343,6 +343,8 @@ def ffi_bindings(lib, notices)
     "long_long" => ["int64_t", "sint64"], "ulong_long" => ["uint64_t", "uint64"],
     "bool" => ["_Bool", "uint8"], "float" => ["float", "float"],
     "double" => ["double", "double"], "void" => ["void", "void"],
+    "bytes" => ["const void *", "pointer"], "cstring" => ["const char *", "pointer"],
+    "length" => ["size_t", "ulong"],
     "buffer_out" => ["int64_t *", "pointer"], "echo" => ["void *", "pointer"]
   }
   declarations = []
@@ -372,6 +374,10 @@ def ffi_bindings(lib, notices)
     args, ret, bytes = signature
     abort "invalid FFI symbol" unless /\A[A-Za-z_]\w*\z/.match?(name)
     abort "invalid FFI arguments" unless args.is_a?(Array) && args.length <= 4 && !args.include?("void")
+    abort "invalid FFI buffer signature" if %w[bytes length].include?(ret) ||
+      (args.include?("bytes") && args.last != "length") ||
+      (args.include?("length") && (args.last != "length" || args.count("length") != 1 ||
+        !args.intersect?(%w[bytes cstring])))
     abort "invalid echo signature" if args.include?("echo") ||
       (ret == "echo" && args != ["ulong_long"])
     if args.include?("buffer_out")
@@ -388,7 +394,39 @@ def ffi_bindings(lib, notices)
     functions[name] = [entries.size, args.map(&descriptor), descriptor.call(ret), bytes]
     refs = [ret, *args].map { |t| t.start_with?("ref:") ? widths.fetch(t) : 0 }
     bools = args.each_index.sum { |i| args[i] == "bool" ? 1 << i : 0 }
-    entries << "{(void *)#{name}, #{args.length}, #{bytes}, #{bools}, &ffi_type_#{types.fetch(ret).last}, {#{params.join(', ')}}, {#{refs.join(', ')}}}"
+    strings = args.each_index.sum { |i| args[i] == "cstring" ? 1 << i : 0 }
+    buffers = args.each_index.sum { |i| args[i] == "bytes" ? 1 << i : 0 }
+    flags = [strings, buffers, args.last == "length" ? 1 : 0, ret == "cstring" ? 1 : 0]
+    entries << "{(void *)#{name}, #{args.length}, #{bytes}, #{bools}, &ffi_type_#{types.fetch(ret).last}, {#{params.join(', ')}}, {#{refs.join(', ')}}, #{flags.join(', ')}}"
+  end
+  # A byte-offset accessor runs on one local cell. Offset arithmetic and
+  # reference tracking stay in the guest, even for calls made via __bound_call.
+  spec.fetch("accessors", {}).each do |name, (action, kind)|
+    abort "invalid FFI accessor" unless /\A[A-Za-z_]\w*\z/.match?(name) && !functions.key?(name) &&
+      %w[read write].include?(action) && %w[int long_long pointer].include?(kind)
+    ctype = kind == "pointer" ? "void *" : types.fetch(kind).first
+    shim = "gr_access_#{entries.size}"
+    if action == "read"
+      declarations << "extern #{ctype} #{name}(void *, int);"
+      body = "#{ctype} result = #{name}(&cell, 0);"
+    else
+      declarations << "extern void #{name}(void *, int, #{ctype});"
+      body = "#{ctype} result; #{name}(&result, 0, cell);"
+    end
+    declarations << <<~C
+      static uint64_t #{shim}(uint64_t bits) {
+        #{ctype} cell;
+        memcpy(&cell, &bits, sizeof(cell));
+        #{body}
+        uint64_t output = 0;
+        memcpy(&output, &result, sizeof(result));
+        return output;
+      }
+    C
+    args = [:pointer, :int]
+    args << kind.to_sym if action == "write"
+    functions[name] = [entries.size, args, action == "read" ? kind.to_sym : :void, 0, false, [action.to_sym, kind.to_sym]]
+    entries << "{(void *)#{shim}, 1, 0, 0, &ffi_type_uint64, {&ffi_type_uint64}, {0}}"
   end
   abort "empty FFI table" if entries.empty?
   abort "invalid FFI library" unless String === spec["library"] && !spec["library"].empty?
@@ -429,6 +467,7 @@ def ffi_calls(root, lib, archive, notices)
   warn "FFI native subset: build-time signatures, system libffi"
   FileUtils.cp("#{SDK}/include/gruby/ffi.rb", "#{lib}/ffi.rb")
   FileUtils.cp("#{SDK}/include/gruby/ffi_memory.rb", "#{lib}/gruby_ffi_memory.rb")
+  FileUtils.cp("#{SDK}/include/gruby/ffi_guest.rb", "#{lib}/gruby_ffi_guest.rb")
   FileUtils.cp("#{SDK}/include/gruby/ffi_struct.rb", "#{lib}/gruby_ffi_struct.rb")
   @ffi_objects = ffi_bindings(lib, notices)
   path = "#{lib}/ffi/library.rb"

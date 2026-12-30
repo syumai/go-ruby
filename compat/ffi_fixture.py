@@ -81,6 +81,9 @@ def build(root, config, log, timeout):
     for field in "xyzt":
         functions["union_double_get_" + field] = [[vector], "double"]
     functions["ptr_from_address"] = [["ulong_long"], "echo"]
+    functions["buffer_equals"] = [["bytes", "cstring", "length"], "int"]
+    functions["string_dummy"] = [["cstring"], "void"]
+    functions["string_null"] = [[], "cstring"]
     variables = {}
     for suffix in ("s8", "u8", "s16", "u16", "s32", "u32", "s64", "u64", "long", "ulong"):
         kind = types.get(suffix, suffix)
@@ -96,7 +99,11 @@ def build(root, config, log, timeout):
     bindings.write_text(json.dumps({
         "objects": [str(objects / f) for f in (
             "BoolTest.o", "NumberTest.o", "EnumTest.o", "BitmaskTest.o", "LastErrorTest.o", "UnionTest.o",
-            "GlobalVariable.o", "PointerTest.o")],
+            "GlobalVariable.o", "PointerTest.o", "StringTest.o")],
+        "accessors": {"ptr_ret_int32_t": ["read", "int"],
+                      "ptr_ret_int64_t": ["read", "long_long"],
+                      "ptr_ret_pointer": ["read", "pointer"],
+                      "ptr_set_pointer": ["write", "pointer"]},
         "identities": ["ret_ulong", "ret_u64"],
         "records": records, "variables": variables,
         "license": str(fixture.parent / "LICENSE.SPECS"),

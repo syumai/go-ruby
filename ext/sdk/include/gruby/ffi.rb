@@ -53,7 +53,11 @@ module FFI
     const_set("TYPE_#{key}", type)
     NativeType.const_set(key, type)
   end
-  TypeDefs = {size_t: Type::SIZE_T}
+  TypeDefs = {size_t: Type::SIZE_T, ssize_t: Type::LONG}
+  [8, 16, 32, 64].each do |width|
+    TypeDefs[:"int#{width}_t"] = Type.const_get("INT#{width}")
+    TypeDefs[:"uint#{width}_t"] = Type.const_get("UINT#{width}")
+  end
   require "ffi/data_converter"
   require "ffi/types"
   require "ffi/library_path"
@@ -68,13 +72,25 @@ module FFI
   require_relative "gruby_ffi_memory"
   require_relative "gruby_ffi_struct"
 
+  require_relative "gruby_ffi_guest"
+
   class DynamicLibrary
     @libraries = {}
     def self.register(name, functions, variables)
       @libraries[name] = new(name, functions, variables)
     end
     def self.load_library(name, _flags)
-      return new("c") if ["c", Platform::LIBC].include?(name)
+      if Array === name
+        name.each do |item|
+          begin
+            return load_library(item, _flags)
+          rescue LoadError
+            next
+          end
+        end
+        raise LoadError, "unsupported FFI libraries"
+      end
+      return new("c") if ["c", :c, Platform::LIBC, CURRENT_PROCESS].include?(name)
       @libraries.fetch(name) { raise LoadError, "unsupported FFI library" }
     end
     attr_reader :name
@@ -113,6 +129,17 @@ module FFI
   end
   class Function
     SIGNATURES = {
+      "getpid" => [:getpid, [], :uint],
+      "gettimeofday" => [:gettimeofday, [:pointer, :pointer], :int],
+      "read" => [:read, [:int, :pointer, :size_t], :long],
+      "malloc" => [:malloc, [:size_t], :pointer],
+      "free" => [:free, [:pointer], :void],
+      "strdup" => [:strdup, [:string], :pointer],
+      "memset" => [:memset, [:pointer, :int, :ulong], :pointer],
+      "memcpy" => [:memcpy, [:pointer, :pointer, :ulong], :pointer],
+      "fopen" => [:fopen, [:string, :string], :pointer],
+      "fclose" => [:fclose, [:pointer], :int],
+      "fwrite" => [:fwrite, [:pointer, :ulong, :ulong, :pointer], :ulong],
       "strlen" => [0, [:string], :size_t],
       "strcmp" => [1, [:string, :string], :int],
       "memcmp" => [2, [:buffer_in, :buffer_in, :size_t], :int],
@@ -124,7 +151,7 @@ module FFI
     def initialize(result, args, name, options)
       @type = FunctionType.new(result, args, options)
       @bound = Array === name
-      @op, expected, returns, @output, identity = @bound ? name : SIGNATURES.fetch(name)
+      @op, expected, returns, @output, identity, @accessor = @bound ? name : SIGNATURES.fetch(name)
       @args, @result = expected, returns
       @param_types, @return_type, @enums = args, result, options[:enums]
       @word_identity = identity && options[:convention] == :default &&
@@ -132,8 +159,18 @@ module FFI
         args.size == 1 && Type::Mapped === args.first && StructByReference === args.first.converter
       return if @word_identity
       matches = lambda do |type, signature|
-        if signature == :echo
+        if (@accessor&.first == :read || @op == :fwrite) && signature == :pointer && type == Type::STRING
+          true
+        elsif returns == :echo && signature == :ulong_long && type == Type::ULONG
+          type.size == Type::ULONG_LONG.size
+        elsif signature == :bytes
           type == Type::POINTER
+        elsif signature == :cstring
+          type == Type::STRING
+        elsif signature == :length
+          type == Type::SIZE_T
+        elsif signature == :echo
+          type.name == :pointer
         elsif ::Array === signature
           kind, width = signature
           kind == :pointer ? type.name == :pointer : Type::Struct === type && type.size == width
@@ -147,8 +184,13 @@ module FFI
       end
     end
     def call(*args)
-      return FFI.__native_call(@op, *args) unless @bound
       raise ArgumentError unless args.size == @args.size
+      if Symbol === @op
+        value = GuestLibC.call(@op, *args)
+        return Type::Mapped === @return_type ? @return_type.from_native(value, nil) : value
+      end
+      return FFI.__native_call(@op, *args) unless @bound
+      return access(*args) if @accessor
       if @word_identity
         ptr = @param_types.first.to_native(args.first, nil)
         token = [ptr.address].pack(FORMATS.fetch(@result))
@@ -175,6 +217,18 @@ module FFI
           packed << value.get_bytes(0, kind.last)
           next
         end
+        if kind == :bytes || kind == :cstring
+          if value.nil? && kind == :cstring
+            packed << [65535].pack("S")
+            next
+          end
+          value = value.read_bytes(args.last) if kind == :bytes && AbstractMemory === value
+          raise ArgumentError unless String === value && value.bytesize < 4096
+          raise ArgumentError if kind == :cstring && value.include?("\0")
+          packed << [value.bytesize].pack("S") << value.b
+          next
+        end
+        kind = :ulong if kind == :length
         if kind == :buffer_out
           raise TypeError unless AbstractMemory === value
           raise ArgumentError, "short output buffer" if value.size < @output
@@ -194,7 +248,11 @@ module FFI
       data, LastError.error = FFI.__bound_call(@op, packed)
       args.last.put_bytes(0, data) if @output > 0
       return if @result == :void
-      return Pointer.new(data.unpack1("Q")) if @result == :echo
+      return data if @result == :cstring
+      if @result == :echo
+        ptr = Pointer.new(data.unpack1("Q"))
+        return Type::Mapped === @return_type ? @return_type.from_native(ptr, nil) : ptr
+      end
       if ::Array === @result
         ptr = MemoryPointer.new(data.bytesize).write_bytes(data)
         return @return_type.struct_class.new(ptr) if @result.first == :struct
@@ -204,6 +262,47 @@ module FFI
       value = !value.zero? if @result == :bool
       Type::Mapped === @return_type ? @return_type.converter.from_native(value, nil) : value
     end
+    def access(memory, offset, value = nil)
+      action, kind = @accessor
+      width = FFI.type_size(kind)
+      memory = memory.to_ptr if memory.respond_to?(:to_ptr)
+      offset = @param_types[1].to_native(offset, nil) if Type::Mapped === @param_types[1]
+      raise ArgumentError unless Integer === offset && offset >= 0
+      if String === memory && action == :read
+        raise IndexError if offset + width > memory.bytesize
+        bytes = memory.byteslice(offset, width).b
+      else
+        raise ArgumentError unless AbstractMemory === memory
+        bytes = memory.get_bytes(offset, width)
+      end
+      if action == :write
+        if kind == :pointer
+          value = Pointer::NULL if value.nil?
+          raise ArgumentError unless Pointer === value
+          bytes = [value.address].pack(width == 8 ? "Q" : "L")
+        else
+          bytes = [value].pack(FORMATS.fetch(kind))
+        end
+      end
+      data, LastError.error = FFI.__bound_call(@op, bytes.ljust(8, "\0"))
+      if kind == :pointer
+        token = data.unpack1(width == 8 ? "Q" : "L")
+        if action == :write
+          raise ArgumentError unless token == value.address
+          memory.put_pointer(offset, value)
+          return
+        end
+        ptr = AbstractMemory === memory ? memory.get_pointer(offset) : Pointer.new(token)
+        raise ArgumentError unless token == ptr.address
+        return @return_type == Type::STRING ? (ptr.read_string unless ptr.null?) : ptr
+      end
+      if action == :write
+        memory.put_bytes(offset, data, 0, width)
+        return
+      end
+      data.unpack1(FORMATS.fetch(kind))
+    end
+    private :access
     private attr_reader :type
     def attach(mod, name)
       fn = self
