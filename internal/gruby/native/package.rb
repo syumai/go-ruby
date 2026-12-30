@@ -145,6 +145,7 @@ end
 def compile(root, name, ext)
   Dir.chdir(File.join(root, File.dirname(ext))) do
     args = Shellwords.split(ENV["GRUBY_BUILD_#{name.upcase.tr('-', '_')}"].to_s)
+    args << "--enable-system-libffi" if name == "ffi"
     args << "--enable-system-libraries" if name == "sqlite3"
     if name == "racc"
       # SDK VALUEs are descriptors. The upstream error shift passes the raw
@@ -164,7 +165,11 @@ def compile(root, name, ext)
     File.open("Makefile", "a") do |file|
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
-      if name == "sqlite3"
+      if name == "ffi"
+        file.puts %Q{ffi.o Call.o: override CPPFLAGS += -include "#{SDK}/include/gruby/ffi_api.h"}
+        file.puts "ffi.o: override CPPFLAGS += -DGR_FFI_INIT"
+        file.puts "Call.o: override CPPFLAGS += -DGR_FFI_CALL"
+      elsif name == "sqlite3"
         file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/sqlite_api.h"}
         file.puts "statement.o: override CPPFLAGS += -DGR_SQL_STMT"
       elsif name == "json"
@@ -219,12 +224,13 @@ def compile(root, name, ext)
     FileUtils.mkdir_p(output)
     # Discard unregistered host-only APIs after compiling every upstream
     # translation unit. Keep only symbols reachable from the module entry.
-    prune = %w[date bigdecimal msgpack json sqlite3].include?(name)
+    prune = %w[date bigdecimal msgpack json sqlite3 ffi].include?(name)
     darwin = RUBY_PLATFORM.include?("darwin")
     flags = prune ? (darwin ? ["-flto"] : %w[-ffunction-sections -fdata-sections]) : []
     run("make", "-j4", "gruby-objects", "CFLAGS=#{CFG['CFLAGS']} -fPIC -Werror=implicit-function-declaration #{flags.join(' ')}")
     cc = Shellwords.split(ENV["CC"] || CFG["CC"])
     adapter = case name
+    when "ffi" then ["-include", "gruby/ffi_call.h", *Shellwords.split(IO.popen(%w[pkg-config --cflags libffi], &:read))]
     when "sqlite3" then ["-include", "gruby/sqlite.h", "-I."]
     when "json" then ["-include", "gruby/json.h", *(feature.end_with?("/generator") ? ["-DGR_JSON_GENERATOR"] : [])]
     when "msgpack" then ["-include", "gruby/msgpack.h"]
@@ -321,35 +327,12 @@ def ffi_calls(root, lib, archive)
     abort "native FFI requires the 1.17.4 source gem"
   end
   warn "FFI native subset: fixed libc signatures only, system libffi"
-  dir = File.join(root, "gruby")
-  FileUtils.mkdir_p(dir)
-  header = File.read("#{root}/ext/ffi_c/Call.h")
-  source = File.read("#{root}/ext/ffi_c/Call.c")
-  params = source[/^VALUE\nrbffi_SetupCallParams\(.*?^\}/m] or abort "missing FFI argument converter"
-  params.sub!(/^        if \(unlikely\(paramType->nativeType == NATIVE_MAPPED.*?^        \}/m, "")
-  cases = %w[INT32 ULONG STRING].map do |type|
-    params[/^            case NATIVE_#{type}:.*?^                break;/m] || abort("missing FFI #{type}")
-  end
-  params.sub!(/^            case NATIVE_INT8:.*?(?=^            default:)/m) { cases.join("\n") + "\n" }
-  File.open("#{dir}/call.h", "w") do |out|
-    out.puts header[/^typedef union \{.*?^\} FFIStorage;/m] || abort("missing FFI storage")
-    out.puts header[/^typedef struct rbffi_blocking_call \{.*?^\} rbffi_blocking_call_t;/m] || abort("missing FFI call")
-    out.puts params
-    out.puts source[/^static void \*\ncall_blocking_function\(.*?^\}/m] || abort("missing FFI dispatch")
-  end
-  File.write("#{dir}/bridge.c", "#include <gruby/ffi_call.h>\n")
-  File.write("#{dir}/extconf.rb", <<~'RUBY')
-    require "mkmf"
-    flags = pkg_config("libffi") or abort "libffi with pkg-config required"
-    $CPPFLAGS << " " << flags.first
-    create_makefile("gruby_ffi")
-  RUBY
   FileUtils.cp("#{SDK}/include/gruby/ffi.rb", "#{lib}/ffi.rb")
   path = "#{lib}/ffi/library.rb"
   library = File.read(path).sub("require 'ffi/dynamic_library'", "")
   library.sub!(/^    FlagsMap = .*?^    end$/m, "") or abort "missing library flags"
   File.write(path, library)
-  ["gruby/extconf.rb"]
+  ["ext/ffi_c/extconf.rb"]
 end
 
 def sqlite_memory(root, lib, archive)
@@ -568,7 +551,7 @@ inputs(sources).each do |archive|
     end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     original = {}
-    if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack json sqlite3].include?(name)
+    if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack json sqlite3 ffi].include?(name)
       Dir.glob("{ext,src,include,wasm}/**/*", base: root).sort.each do |path|
         next unless File.file?(File.join(root, path))
         original[path] = Digest::SHA256.file(File.join(root, path)).hexdigest
