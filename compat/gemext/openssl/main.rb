@@ -48,7 +48,15 @@ raise unless OpenSSL::Cipher.method(:__native_crypt).source_location.first.inclu
   cipher.encrypt
   cipher.key = key
   iv = cipher.random_iv
-  cipher.auth_data = "context"
+  if cipher.authenticated?
+    cipher.auth_data = "context"
+  else
+    begin
+      cipher.auth_data = "unexpected"
+      raise "non-AEAD cipher accepted authentication data"
+    rescue OpenSSL::Cipher::CipherError
+    end
+  end
   encrypted = cipher.update("sample") + cipher.final
   tag = cipher.auth_tag if cipher.authenticated?
   decode = lambda do |aad|
@@ -56,11 +64,23 @@ raise unless OpenSSL::Cipher.method(:__native_crypt).source_location.first.inclu
     cipher.key = key
     cipher.iv = iv
     cipher.auth_tag = tag if tag
-    cipher.auth_data = aad
+    cipher.auth_data = aad if tag
     cipher.update(encrypted) + cipher.final
   end
   raise name unless decode.call("context") == "sample"
   next unless tag
+  cipher.decrypt
+  cipher.key = key
+  cipher.iv = iv
+  cipher.auth_tag = tag
+  cipher.auth_data = "wrong"
+  buffer = +"previous output"
+  raise "unverified plaintext returned" unless cipher.update(encrypted, buffer).empty? && buffer.empty?
+  begin
+    cipher.final
+    raise "invalid authentication tag accepted"
+  rescue OpenSSL::Cipher::AuthTagError
+  end
   begin
     decode.call("different context")
     raise "unexpected success"

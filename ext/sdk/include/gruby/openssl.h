@@ -7,7 +7,7 @@
 #include <openssl/conf.h>
 #include <openssl/rand.h>
 
-static VALUE mOSSL, eOSSLError, eRandomError, eHMACError, eCipherError;
+static VALUE mOSSL, eOSSLError, eRandomError, eHMACError, eCipherError, eAuthTagError;
 static inline void rb_str_set_len(VALUE str, long len) {
   if (len < 0 || (size_t)len > str->capacity || str->borrowed)
     g_fail();
@@ -54,7 +54,7 @@ static int rb_get_kwargs(VALUE hash, const ID *keys, int required, int optional,
 typedef struct {
   void *md;
   EVP_MD *fetched;
-  void *cipher;
+  void *cipher, *fetched_cipher;
   EVP_PKEY *key;
   X509_NAME *names[2];
   X509 *certs[2];
@@ -89,6 +89,7 @@ static void g_crypto_free(void *storage) {
   EVP_MD_CTX_free(state->md);
   EVP_MD_free(state->fetched);
   EVP_CIPHER_CTX_free(state->cipher);
+  EVP_CIPHER_free(state->fetched_cipher);
   memset(state, 0, sizeof(*state));
 }
 static g_crypto *g_crypto_state(void) {
@@ -102,6 +103,7 @@ void gr_ssl_reset(void) { g_crypto_free(g_crypto_state()); }
 _Noreturn void gr_ssl_fail(int cipher) {
   gr_ssl_reset();
   ERR_clear_error();
+  if (cipher == 2) rb_raise(eAuthTagError, "authentication tag verification failed");
   rb_raise(cipher ? eCipherError : rb_eArgError, "OpenSSL operation failed");
 }
 word gr_ssl_new(const char *p, long n) {
@@ -141,6 +143,7 @@ const EVP_MD *gr_ssl_md(word name, volatile word *holder) {
 }
 void **gr_ssl_slot(int cipher) {
   g_crypto *s = g_crypto_state();
+  if (cipher == 2) return &s->fetched_cipher;
   return cipher ? &s->cipher : &s->md;
 }
 void gr_ssl_set(word id, word v) {
@@ -155,15 +158,25 @@ word gr_ssl_get(word id) {
 static VALUE checked_cipher(VALUE name) {
   VALUE mode = rb_str_new(RSTRING_PTR(name), RSTRING_LEN(name));
   const char *s = StringValueCStr(mode);
-  if (strcmp(s, "aes-128-gcm") && strcmp(s, "aes-256-gcm") &&
-      strcmp(s, "aes-192-gcm") && strcmp(s, "aes-192-cbc") &&
-      strcmp(s, "aes-192-ctr") && strcmp(s, "aes-128-cbc") &&
-      strcmp(s, "aes-128-ctr") && strcmp(s, "aes-256-cbc") &&
-      strcmp(s, "aes-256-ctr"))
+  if ((strncmp(s, "aes-128-", 8) && strncmp(s, "aes-192-", 8) &&
+       strncmp(s, "aes-256-", 8)) ||
+      (strcmp(s + 8, "gcm") && strcmp(s + 8, "cbc") && strcmp(s + 8, "ctr") &&
+       strcmp(s + 8, "ecb") && strcmp(s + 8, "cfb") && strcmp(s + 8, "ofb") &&
+       strcmp(s + 8, "gcm-siv") && strcmp(s + 8, "wrap-pad")))
     rb_raise(eCipherError, "unsupported cipher");
   return mode;
 }
 typedef word (*ssl_fn1)(word);
+static VALUE g_cipher_available(VALUE owner, VALUE name) {
+  VALUE mode = checked_cipher(name);
+  EVP_CIPHER *cipher = EVP_CIPHER_fetch(NULL, StringValueCStr(mode), NULL);
+  if (!cipher) {
+    ERR_clear_error();
+    return Qfalse;
+  }
+  EVP_CIPHER_free(cipher);
+  return Qtrue;
+}
 word gr_ssl_array(void) { return (word)rb_ary_new(); }
 word gr_ssl_push(word ary, word value) {
   rb_ary_push((VALUE)ary, (VALUE)value);
@@ -190,6 +203,7 @@ static VALUE ossl_hmac_digest(VALUE a) {
   return (VALUE)call_ossl_hmac_digest((word)a);
 }
 typedef word (*ssl_fn2)(word, word);
+static ssl_fn2 call_ossl_cipher_set_padding, call_ossl_cipher_set_iv_length;
 static ssl_fn2 call_ossl_cipher_initialize;
 static VALUE ossl_cipher_initialize(VALUE a, VALUE b) {
   return (VALUE)call_ossl_cipher_initialize((word)a, (word)b);
@@ -248,6 +262,7 @@ static VALUE ossl_cipher_get_auth_tag(int n, VALUE *args, VALUE owner) {
     words[i] = (word)args[i];
   return (VALUE)call_ossl_cipher_get_auth_tag(n, words, (word)owner);
 }
+static ssl_fn0 call_ossl_cipher_pkcs5_keyivgen;
 static ssl_fn0 call_kdf_pbkdf2_hmac, call_kdf_hkdf, call_kdf_scrypt;
 _Noreturn void gr_kdf_error(const char *operation) {
   const char *reason = ERR_reason_error_string(ERR_peek_last_error());
@@ -285,6 +300,12 @@ void gr_ssl_register(const char *name, void (*fn)(void)) {
     call_ossl_hmac_digest = (ssl_fn1)fn;
   if (!strcmp(name, "ossl_cipher_initialize"))
     call_ossl_cipher_initialize = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_cipher_set_iv_length"))
+    call_ossl_cipher_set_iv_length = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_cipher_set_padding"))
+    call_ossl_cipher_set_padding = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_cipher_pkcs5_keyivgen"))
+    call_ossl_cipher_pkcs5_keyivgen = (ssl_fn0)fn;
   if (!strcmp(name, "ossl_cipher_set_key"))
     call_ossl_cipher_set_key = (ssl_fn2)fn;
   if (!strcmp(name, "ossl_cipher_set_iv"))
@@ -315,18 +336,48 @@ void gr_ssl_register(const char *name, void (*fn)(void)) {
 // Use the upstream cipher lifecycle within one invocation. Authentication
 // must finish before any decrypted output is returned to the guest.
 static VALUE g_crypt(int argc, VALUE *args, VALUE owner) {
-  if (argc != 7)
-    rb_raise(rb_eArgError, "expected seven arguments");
+  if (argc != 8)
+    rb_raise(rb_eArgError, "expected eight arguments");
   int decrypt = RTEST(args[1]);
   ossl_cipher_initialize(owner, checked_cipher(args[0]));
   if (decrypt)
     ossl_cipher_decrypt(owner);
   else
     ossl_cipher_encrypt(owner);
-  ossl_cipher_set_key(owner, args[2]);
-  ossl_cipher_set_iv(owner, args[3]);
-  int aead = EVP_CIPHER_flags(EVP_CIPHER_CTX_cipher(g_crypto_state()->cipher)) &
-             EVP_CIPH_FLAG_AEAD_CIPHER;
+  EVP_CIPHER_CTX *ctx = g_crypto_state()->cipher;
+  int aead = EVP_CIPHER_flags(EVP_CIPHER_CTX_cipher(ctx)) & EVP_CIPH_FLAG_AEAD_CIPHER;
+  if (!NIL_P(args[7]))
+    call_ossl_cipher_set_padding((word)owner, (word)args[7]);
+  if (TYPE(args[2]) == T_ARRAY) {
+    // Pass the original parameters straight to ossl_cipher_pkcs5_keyivgen.
+    // Its stack buffers are cleansed by the extension after initialization.
+    if (aead || RARRAY_LEN(args[2]) != 4)
+      gr_ssl_fail(1);
+    word params[4];
+    for (int i = 0; i < 4; ++i)
+      params[i] = (word)rb_ary_entry(args[2], i);
+    long iterations = NUM2LONG((VALUE)params[2]);
+    if (iterations < 1 || iterations > 10000000)
+      gr_ssl_fail(1);
+    Check_Type((VALUE)params[0], T_STRING);
+    if (!NIL_P((VALUE)params[1])) Check_Type((VALUE)params[1], T_STRING);
+    if (!NIL_P((VALUE)params[3])) Check_Type((VALUE)params[3], T_STRING);
+    call_ossl_cipher_pkcs5_keyivgen(4, params, (word)owner);
+  } else {
+    if (aead) {
+      long len = RSTRING_LEN(args[3]);
+      if (len < 1 || len > 128)
+        gr_ssl_fail(1);
+      if (len != EVP_CIPHER_CTX_iv_length(ctx))
+        call_ossl_cipher_set_iv_length((word)owner, (word)INT2NUM(len));
+    }
+    ossl_cipher_set_key(owner, args[2]);
+    if (!NIL_P(args[3])) {
+      ossl_cipher_set_iv(owner, args[3]);
+    } else if (EVP_CIPHER_CTX_iv_length(ctx) && EVP_CIPHER_CTX_mode(ctx) != EVP_CIPH_WRAP_MODE) {
+      gr_ssl_fail(1);
+    }
+  }
   if (aead) {
     if (decrypt) {
       if (NIL_P(args[5]) || RSTRING_LEN(args[5]) != 16)
@@ -426,6 +477,8 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(hmac, "__native_digest", g_digest, 3);
   VALUE cipher = rb_define_class_under(mOSSL, "Cipher", rb_cObject);
   eCipherError = rb_define_class_under(cipher, "CipherError", rb_cObject);
+  eAuthTagError = rb_define_class_under(cipher, "AuthTagError", eCipherError);
+  rb_define_singleton_method(cipher, "__available", g_cipher_available, 1);
   rb_define_singleton_method(cipher, "__native_crypt", g_crypt, -1);
   VALUE kdf = rb_define_module_under(mOSSL, "KDF");
   rb_define_module_function(kdf, "pbkdf2_hmac", kdf_pbkdf2_hmac, -1);

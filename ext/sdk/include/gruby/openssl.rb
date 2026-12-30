@@ -134,39 +134,98 @@ module OpenSSL
 end
 
 class OpenSSL::Cipher
-  CIPHERS = %w[aes-128-gcm aes-192-gcm aes-256-gcm aes-128-cbc aes-192-cbc aes-256-cbc aes-128-ctr aes-192-ctr aes-256-ctr].map(&:freeze).freeze
-  ALIASES = %w[128 192 256].to_h { |bits| ["aes#{bits}", "aes-#{bits}-cbc".freeze] }.freeze
+  class AuthTagError < CipherError; end unless const_defined?(:AuthTagError, false)
+  CIPHERS = %w[gcm cbc ctr ecb cfb ofb gcm-siv wrap-pad].flat_map do |mode|
+    [128, 192, 256].map { |bits| "aes-#{bits}-#{mode}".freeze }
+  end.select { |name| __available(name) }.freeze
+  ALIASES = [128, 192, 256].each_with_object({}) do |bits, aliases|
+    aliases["aes#{bits}"] = "aes-#{bits}-cbc".freeze
+    aliases["id-aes#{bits}-wrap-pad"] = "aes-#{bits}-wrap-pad".freeze
+  end.select { |_, name| CIPHERS.include?(name) }.freeze
   def self.ciphers = CIPHERS + ALIASES.keys
   def initialize(name)
     raise TypeError, "already initialized" if @mode
     normalized = name.downcase
     @mode = ALIASES.fetch(normalized, normalized).freeze
     raise CipherError unless CIPHERS.include?(@mode)
-    @size = authenticated? ? 12 : 16
+    @size = case @mode
+    when /-ecb$/ then 0
+    when /-wrap-pad$/ then 4
+    else authenticated? ? 12 : 16
+    end
     encrypt
   end
   def name = @mode.upcase
+  def key_len = @mode.split("-")[1].to_i / 8
+  def authenticated? = @mode.end_with?("-gcm", "-gcm-siv")
+  def encrypt
+    @decrypt = false
+    @key = @iv = @auth_tag = @derivation = nil
+    @auth_data = "".b
+    reset
+  end
+  def decrypt
+    encrypt
+    @decrypt = true
+    self
+  end
+  def reset
+    @tail = @auth_error = nil
+    @used = false
+    self
+  end
   def key=(bytes)
     raise ArgumentError, "key must be #{key_len} bytes" unless bytes.bytesize == key_len
+    @derivation = nil
     @key = bytes.b
   end
   def iv=(bytes)
     raise ArgumentError, "iv must be #{iv_len} bytes" unless bytes.bytesize == iv_len
+    @derivation = nil
     @iv = bytes.b
+  end
+  def auth_data=(data)
+    raise CipherError, "cipher does not support AEAD" unless authenticated?
+    @auth_data = data.b
+  end
+  def iv_len=(length)
+    length = Integer.try_convert(length) || raise(TypeError, "expected length")
+    raise CipherError, "invalid IV length" unless authenticated? && (1..128).cover?(length)
+    @size = length
+  end
+  def padding=(value)
+    @padding = Integer.try_convert(value) || raise(TypeError, "expected padding flag")
+  end
+  def pkcs5_keyivgen(password, salt = nil, iterations = 2048, digest = nil)
+    raise CipherError if authenticated?
+    raise CipherError, "invalid salt" if salt && salt.bytesize != 8
+    raise ArgumentError, "invalid iterations" unless (1..10_000_000).cover?(iterations)
+    @derivation = [password.b, salt&.b, iterations, digest && OpenSSL.__gruby_digest_name(digest)]
+    @key = @iv = nil
   end
   def random_key = self.key = OpenSSL::Random.random_bytes(key_len)
   def final
     raise RuntimeError, "cipher uninitialized" unless @mode
-    "".b
+    raise @auth_error if @auth_error
+    tail, @tail = @tail, nil
+    tail || "".b
   end
-  def key_len = @mode.split("-")[1].to_i / 8
-  def authenticated? = @mode.end_with?("-gcm")
-  def update(data)
-    raise CipherError unless @key&.bytesize == key_len && @iv&.bytesize == @size
-    iv, @iv = @iv, nil
-    part, tail, tag = OpenSSL::Cipher.__native_crypt(@mode, @decrypt, @key, iv, @auth_data, @auth_tag, data)
+  def update(data, buffer = nil)
+    raise CipherError if @used
+    valid_iv = @size.zero? || @iv&.bytesize == @size || (@iv.nil? && @mode.end_with?("-wrap-pad"))
+    raise CipherError unless @derivation || (@key&.bytesize == key_len && valid_iv)
+    raise FrozenError if buffer&.frozen?
+    part, @tail, tag = OpenSSL::Cipher.__native_crypt(@mode, @decrypt, @derivation || @key,
+      @iv, @auth_data, @auth_tag, data, @padding)
+    @used = true
     @auth_tag = tag unless @decrypt
-    part + tail
+    buffer ? buffer.replace(part) : part
+  rescue AuthTagError => error
+    # Upstream reports authentication failures at final. Withhold all
+    # plaintext and leave no stale data in a caller-provided buffer.
+    @used = true
+    @auth_error = error
+    buffer ? buffer.clear : "".b
   end
 end
 

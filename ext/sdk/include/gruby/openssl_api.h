@@ -23,6 +23,9 @@ void gr_ssl_register(const char *, void (*)(void));
         !strcmp(#f, "ossl_cipher_initialize") ||                               \
         !strcmp(#f, "ossl_cipher_encrypt") ||                                  \
         !strcmp(#f, "ossl_cipher_decrypt") ||                                  \
+        !strcmp(#f, "ossl_cipher_set_iv_length") ||                           \
+        !strcmp(#f, "ossl_cipher_pkcs5_keyivgen") ||                          \
+        !strcmp(#f, "ossl_cipher_set_padding") ||                             \
         !strcmp(#f, "ossl_cipher_set_key") ||                                  \
         !strcmp(#f, "ossl_cipher_set_iv") ||                                   \
         !strcmp(#f, "ossl_cipher_set_auth_tag") ||                             \
@@ -142,10 +145,20 @@ VALUE gr_ssl_get(ID);
 #ifdef GR_OSSL_KDF
 _Noreturn void gr_kdf_error(const char *);
 #define ossl_raise(klass, operation) gr_kdf_error(operation)
+#elif defined(GR_OSSL_CIPHER)
+#define ossl_raise(klass, ...) gr_ssl_fail(!strcmp(#klass, "eAuthTagError") ? 2 : 1)
 #else
 #define ossl_raise(...) gr_ssl_fail(GR_CIPHER)
 #endif
+#ifdef GR_OSSL_CIPHER
+// An EVP_CIPHER fetched from the provider is retained separately from
+// its EVP_CIPHER_CTX for the duration of the operation.
+#undef TypedData_Wrap_Struct
+#define TypedData_Wrap_Struct(...) ((VALUE)gr_ssl_slot(2))
+#define RTYPEDDATA_DATA(o) (*gr_ssl_slot((o) == (VALUE)gr_ssl_slot(2) ? 2 : 1))
+#else
 #define RTYPEDDATA_DATA(o) (*gr_ssl_slot(GR_CIPHER))
+#endif
 #define TypedData_Get_Struct(o, t, d, p) ((p) = (t *)RTYPEDDATA_DATA(o))
 #endif
 #endif
