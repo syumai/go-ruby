@@ -37,6 +37,9 @@ func hostRuby(ctx context.Context, log io.Writer, script string, args ...string)
 }
 
 func (opts gemBuildOptions) native(ctx context.Context, dest string, sources []string, log io.Writer) error {
+	if targetPlatform() != runtime.GOOS+"/"+runtime.GOARCH {
+		return fmt.Errorf("build native gems on %s with gruby ext build, then pass the package to -ext", targetPlatform())
+	}
 	cache := os.Getenv("GRUBY_GEM_CACHE")
 	if cache == "" {
 		home, err := os.UserCacheDir()
@@ -82,7 +85,7 @@ func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]stri
 	if err := json.Unmarshal(data, &info); err != nil {
 		return nil, err
 	}
-	if info.Target != runtime.GOOS+"/"+runtime.GOARCH || len(info.Gems) == 0 {
+	if info.Target != targetPlatform() || len(info.Gems) == 0 {
 		return nil, fmt.Errorf("incompatible gem SDK package %s", pkg)
 	}
 	var modules []string

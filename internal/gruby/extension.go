@@ -85,6 +85,43 @@ func writeAdapter(dst, mode, symbol string) error {
 	return os.WriteFile(filepath.Join(dst, "adapter.go"), b, 0644)
 }
 
+func targetPlatform() string {
+	target, arch := os.Getenv("GOOS"), os.Getenv("GOARCH")
+	if target == "" {
+		target = runtime.GOOS
+	}
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	return target + "/" + arch
+}
+
+func targetLibc() (string, error) {
+	target := targetPlatform()
+	if target == runtime.GOOS+"/"+runtime.GOARCH {
+		return hostLibc(), nil
+	}
+	if strings.HasPrefix(target, "darwin/") {
+		return "libSystem", nil
+	}
+	if strings.HasPrefix(target, "linux/") {
+		switch libc := os.Getenv("GRUBY_TARGET_LIBC"); libc {
+		case "glibc", "musl":
+			return libc, nil
+		default:
+			return "", fmt.Errorf("cross-building for %s requires GRUBY_TARGET_LIBC=glibc or musl", target)
+		}
+	}
+	return "", fmt.Errorf("unsupported native extension target %s", target)
+}
+
+func nativeTool(env, fallback string) string {
+	if path := os.Getenv(env); path != "" {
+		return path
+	}
+	return fallback
+}
+
 func compileExtension(ctx context.Context, sources []string, dst string, include ...string) error {
 	mode, err := nativeMode()
 	if err != nil {
@@ -142,20 +179,28 @@ func compileExtension(ctx context.Context, sources []string, dst string, include
 	if err := os.Mkdir(dst, 0700); err != nil {
 		return err
 	}
-	info := extensionInfo{ABI: 1, Name: name, Mode: mode, SDK: ext.SDKDigest(), Libc: hostLibc()}
-	info.Target = runtime.GOOS + "/" + runtime.GOARCH
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+	libc, err := targetLibc()
+	if err != nil {
+		return err
+	}
+	info := extensionInfo{ABI: 1, Name: name, Mode: mode, SDK: ext.SDKDigest(), Libc: libc, Target: targetPlatform()}
+	platform, _, _ := strings.Cut(info.Target, "/")
+	if platform != "darwin" && platform != "linux" {
 		return fmt.Errorf("unsupported native extension target %s", info.Target)
 	}
-	cc := os.Getenv("CC")
-	if cc == "" {
-		cc = "cc"
+	if info.Target != runtime.GOOS+"/"+runtime.GOARCH && os.Getenv("CC") == "" {
+		return fmt.Errorf("set CC to the target compiler for %s", info.Target)
 	}
+	cc := nativeTool("CC", "cc")
+	ld := nativeTool("GRUBY_LD", "ld")
 	// Compile once. Only the adapter selected by the application will
 	// be imported. _go remains the default for older gruby versions.
 	args = append(args, "-fPIC", "-fvisibility=hidden", "-c", "-o", "raw.o")
 	if err := runTool(ctx, work, cc, args...); err != nil {
 		return err
+	}
+	if _, err := inspectNative(filepath.Join(work, "raw.o"), info.Target, "link"); err != nil {
+		return fmt.Errorf("CC produced an incompatible object for %s: %w", info.Target, err)
 	}
 	linkDir, loadDir := dst, filepath.Join(packageDir, "_load")
 	other, alt := loadDir, "load"
@@ -169,24 +214,44 @@ func compileExtension(ctx context.Context, sources []string, dst string, include
 	if err := writeAdapter(other, alt, symbol); err != nil {
 		return err
 	}
-	obj := filepath.Join(linkDir, "module.o")
-	if runtime.GOOS == "darwin" {
-		err = runTool(ctx, work, "ld", append([]string{"-r", "-exported_symbol", "_" + symbol, "-o", obj, "raw.o"}, archives...)...)
+	obj := "module.o"
+	if platform == "darwin" {
+		err = runTool(ctx, work, ld, append([]string{"-r", "-exported_symbol", "_" + symbol, "-o", obj, "raw.o"}, archives...)...)
 	} else {
-		if err := runTool(ctx, work, "ld", append([]string{"-r", "-o", "merged.o", "raw.o"}, archives...)...); err != nil {
+		if err := runTool(ctx, work, ld, append([]string{"-r", "-o", "merged.o", "raw.o"}, archives...)...); err != nil {
 			return err
 		}
-		err = runTool(ctx, work, "objcopy", "--keep-global-symbol="+symbol, "merged.o", obj)
+		err = runTool(ctx, work, nativeTool("GRUBY_OBJCOPY", "objcopy"), "--keep-global-symbol="+symbol, "merged.o", obj)
 	}
 	if err != nil {
 		return err
 	}
-	shared := []string{"-shared", obj, "-o", filepath.Join(loadDir, "module.so")}
-	if runtime.GOOS == "linux" {
+	shared := []string{"-shared", obj, "-o", "module.so"}
+	if platform == "linux" {
 		shared = append(shared, "-pthread", "-Wl,-z,defs")
 	}
 	if err := runTool(ctx, work, cc, shared...); err != nil {
 		return err
+	}
+	for _, file := range []struct{ name, dest, mode string }{
+		{"module.o", linkDir, "link"},
+		{"module.so", loadDir, "load"},
+	} {
+		source := filepath.Join(work, file.name)
+		abi, err := inspectNative(source, info.Target, file.mode)
+		if err != nil {
+			return err
+		}
+		if file.mode == "load" && platform == "linux" {
+			for _, lib := range abi.Libraries {
+				if libc == "musl" && lib == "libc.so.6" || libc == "glibc" && strings.Contains(lib, "musl") {
+					return fmt.Errorf("target libc %s conflicts with %s", libc, lib)
+				}
+			}
+		}
+		if err := copyGemFile(source, filepath.Join(file.dest, file.name)); err != nil {
+			return err
+		}
 	}
 	if err := writeAdapter(dst, info.Mode, symbol); err != nil {
 		return err
@@ -262,8 +327,14 @@ func attachExtensions(ctx context.Context, dir string, paths []string, log io.Wr
 		if info.SDK != "" && info.SDK != ext.SDKDigest() {
 			return "", fmt.Errorf("%s was built against different SDK headers, rebuild it with gruby ext build", src)
 		}
-		if info.Libc != "" && info.Libc != hostLibc() {
-			return "", fmt.Errorf("%s requires %s", src, info.Libc)
+		if info.Libc != "" {
+			libc, err := targetLibc()
+			if err != nil {
+				return "", err
+			}
+			if info.Libc != libc {
+				return "", fmt.Errorf("%s requires %s", src, info.Libc)
+			}
 		}
 		if info.Mode == "cruby-native" {
 			return "", fmt.Errorf("%s bundles a host CRuby extension. Rebuild it with gruby ext build for the Wasm interpreter", src)
@@ -308,17 +379,8 @@ func attachExtensions(ctx context.Context, dir string, paths []string, log io.Wr
 		default:
 			return "", fmt.Errorf("invalid extension backend %q", info.Mode)
 		}
-		if info.Mode != "wasm" {
-			target, arch := os.Getenv("GOOS"), os.Getenv("GOARCH")
-			if target == "" {
-				target = runtime.GOOS
-			}
-			if arch == "" {
-				arch = runtime.GOARCH
-			}
-			if info.Target != target+"/"+arch {
-				return "", fmt.Errorf("%s requires %s", src, info.Target)
-			}
+		if info.Mode != "wasm" && info.Target != targetPlatform() {
+			return "", fmt.Errorf("%s requires %s, building for %s", src, info.Target, targetPlatform())
 		}
 		if err := os.CopyFS(dest, os.DirFS(adapterDir)); err != nil {
 			return "", err

@@ -26,6 +26,31 @@ on run commands. Passing a C file directly recompiles it for that invocation.
 Run and uncompiled test commands build a temporary executable.
 Standalone builds omit extension package directories from the guest filesystem.
 
+## Cross-compile native modules
+
+For a C source, set `GOOS`, `GOARCH` and `CC` to match the target.
+On Linux cross builds, specify `GRUBY_TARGET_LIBC` as `glibc` or `musl`.
+Point `GRUBY_LD` and `GRUBY_OBJCOPY` at the corresponding tools if the
+default linker and objcopy target the host. Each tool variable names
+one executable. Use a wrapper script for additional compiler options.
+
+```sh
+export GOOS=linux GOARCH=arm64 GRUBY_TARGET_LIBC=glibc
+export CC=aarch64-linux-gnu-gcc GRUBY_LD=aarch64-linux-gnu-ld
+export GRUBY_OBJCOPY=aarch64-linux-gnu-objcopy
+gruby ext build -o demo.grubyext demo.c
+GRUBYNATIVE=load gruby build -ext demo.grubyext -o app main.rb
+```
+
+gruby inspects the compiler output, relocatable object and shared library
+before publishing the package. The Go link mode also needs a working
+target cgo toolchain. Gems that run extconf.rb should be packaged on
+the target platform first. Pass the resulting SDK package to `-ext`
+when building the application elsewhere. The
+[offline cross-build test](../scripts/test-cross-load.sh) uses a local
+Debian compiler image and runs a glibc arm64 executable under Docker.
+Other libc and architecture combinations need separate runtime testing.
+
 ## Build CRuby gems from source
 
 The guest stays on wasm32-wasi, including for Rack and standalone tests.

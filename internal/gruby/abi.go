@@ -43,7 +43,7 @@ var hostSystemVersion = sync.OnceValue(func() string {
 
 func inspectNative(file, target, mode string) (*nativeABI, error) {
 	installed := ""
-	if strings.HasPrefix(target, runtime.GOOS+"/") {
+	if target == runtime.GOOS+"/"+runtime.GOARCH {
 		installed = hostSystemVersion()
 	}
 	return inspectNativeForHost(file, target, mode, installed)

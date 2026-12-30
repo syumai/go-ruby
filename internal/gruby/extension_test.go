@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -156,5 +157,44 @@ func TestRunnerKey(t *testing.T) {
 	t.Setenv("GRUBY_NOCACHE", "1")
 	if address() != "" {
 		t.Fatal("cache enabled")
+	}
+}
+
+func TestCrossTarget(t *testing.T) {
+	arch := "arm64"
+	if runtime.GOARCH == arch {
+		arch = "amd64"
+	}
+	t.Setenv("GOOS", "linux")
+	t.Setenv("GOARCH", arch)
+	t.Setenv("CC", "")
+	t.Setenv("GRUBY_TARGET_LIBC", "")
+	if _, err := targetLibc(); err == nil {
+		t.Fatal("assumed a cross libc")
+	}
+	t.Setenv("GRUBY_TARGET_LIBC", "glibc")
+	if libc, err := targetLibc(); err != nil || libc != "glibc" {
+		t.Fatal(libc, err)
+	}
+	if targetPlatform() != "linux/"+arch {
+		t.Fatal(targetPlatform())
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "demo.c")
+	if err := os.WriteFile(src, []byte("#include <ruby.h>\nvoid Init_demo(void){}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pkg := filepath.Join(dir, "demo.grubyext")
+	if err := buildPackage(t.Context(), []string{src}, pkg, nil); err == nil || !strings.Contains(err.Error(), "set CC") {
+		t.Fatal(err)
+	}
+	t.Setenv("CC", "cc")
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		if err := buildPackage(t.Context(), []string{src}, pkg, nil); err == nil || !strings.Contains(err.Error(), "incompatible object") {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(pkg); !os.IsNotExist(err) {
+		t.Fatal("published a mismatched SDK package")
 	}
 }
