@@ -56,6 +56,8 @@ typedef struct {
   EVP_MD *fetched;
   void *cipher, *fetched_cipher;
   EVP_PKEY *key;
+  EVP_PKEY *peer;
+  BIGNUM *param;
   X509_NAME *names[2];
   X509 *certs[2];
   X509_EXTENSION *extension;
@@ -73,6 +75,8 @@ typedef struct {
 static void g_crypto_free(void *storage) {
   g_crypto *state = storage;
   EVP_PKEY_free(state->key);
+  EVP_PKEY_free(state->peer);
+  BN_clear_free(state->param);
   X509_free(state->certs[0]);
   X509_free(state->certs[1]);
   X509_EXTENSION_free(state->extension);
@@ -117,7 +121,7 @@ long gr_ssl_num(word v) { return NUM2INT((VALUE)v); }
 void gr_ssl_size(word v, long n) { rb_str_set_len((VALUE)v, n); }
 int gr_ssl_scan(int n, word *args, const char *fmt, word **out) {
   int required = fmt[0] - '0',
-      total = required + (fmt[1] == ':' ? 1 : fmt[1] - '0');
+      total = required + (!fmt[1] ? 0 : fmt[1] == ':' ? 1 : fmt[1] - '0');
   if (n < required || n > total || (fmt[1] == ':' && n != total))
     gr_ssl_fail(0);
   for (int i = 0; i < total; i++)
@@ -442,6 +446,7 @@ static VALUE g_ssl_versions(VALUE self) {
 static VALUE g_fips_mode(VALUE self) {
   return EVP_default_properties_is_fips_enabled(NULL) ? Qtrue : Qfalse;
 }
+#include <gruby/openssl_bn.h>
 #include <gruby/openssl_pkey.h>
 #include <gruby/openssl_name.h>
 #include <gruby/openssl_asn1.h>
@@ -458,13 +463,17 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(mOSSL, "fips_mode", g_fips_mode, 0);
   rb_define_singleton_method(rb_define_module_under(mOSSL, "PKey"),
                              "__native_read", g_key_read, 2);
+  rb_define_singleton_method(mOSSL, "__bn", g_bn_call, 4);
   g_init_x509_name();
   g_init_asn1();
   g_init_cert();
   VALUE pkey = rb_define_module_under(mOSSL, "PKey");
+  rb_define_singleton_method(pkey, "__derive", g_key_derive, 2);
+  rb_define_singleton_method(pkey, "__param", g_key_param, 3);
   rb_define_singleton_method(pkey, "__signature", g_key_signature, 4);
   rb_define_singleton_method(pkey, "__raw_key", g_raw_key, 3);
   rb_define_singleton_method(pkey, "__generate", g_key_generate, 2);
+  gruby_define_callback_method(pkey, "__generate_progress", g_rsa_progress, 2);
   VALUE random = rb_define_module_under(mOSSL, "Random");
   eRandomError = rb_define_class_under(random, "RandomError", eOSSLError);
   rb_define_module_function(random, "random_bytes", ossl_rand_bytes, 1);

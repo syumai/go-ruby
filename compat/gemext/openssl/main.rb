@@ -105,14 +105,31 @@ raise unless OpenSSL::OPENSSL_VERSION_NUMBER >= 0x30000000
 raise unless OpenSSL::OPENSSL_LIBRARY_VERSION.include?("OpenSSL")
 [OpenSSL::X509.method(:__native_name), OpenSSL::X509.method(:__certificate),
  OpenSSL::X509.method(:__request), OpenSSL::ASN1.method(:__decode),
- OpenSSL::PKey.method(:__signature)].each do |method|
+ OpenSSL.method(:__bn), OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__derive),
+ OpenSSL::PKey.method(:__generate_progress), OpenSSL::PKey.method(:__signature)].each do |method|
   raise method.inspect unless method.source_location.first.include?("/gruby_entry_")
 end
+large = OpenSSL::BN.new(2**129 + 13)
+raise unless (large.sqr / large) == [large, 0]
+raise unless Marshal.load(Marshal.dump(-large)) == -large
+raise unless OpenSSL::BN.new((-large).to_s(0), 0) == -large
+begin
+  large / 0
+  raise "accepted zero divisor"
+rescue OpenSSL::BNError
+end
+raise unless (large + 1).to_i == 2**129 + 14
+rsa = OpenSSL::PKey::RSA.new(2048)
+raise unless rsa.n.num_bits == 2048 && rsa.e == 65537 && rsa.public_key.d.nil?
+raise unless rsa.public_key.verify("SHA256", rsa.sign("SHA256", "test"), "test")
+raise unless OpenSSL::PKey::RSA.generate(2048) { break :stopped } == :stopped
 name = OpenSSL::X509::Name.parse("/C=JP/CN=guest")
 raise unless name.to_utf8 == "CN=guest,C=JP"
 key = OpenSSL::PKey::EC.generate("prime256v1")
 other = OpenSSL::PKey::EC.generate("prime256v1")
 pub = OpenSSL::PKey.read(key.public_to_der)
+raise unless key.derive(other) == other.derive(pub)
+raise unless key.get_param("group") == "prime256v1"
 sig = key.sign("SHA256", "message")
 raise unless pub.verify("SHA256", sig, "message")
 raise if pub.verify("SHA256", sig, "modified") || other.verify("SHA256", sig, "message")

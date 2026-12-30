@@ -177,6 +177,7 @@ def compile(root, name, ext)
         file.puts "ossl_x509req.o: override CPPFLAGS += -DGR_OSSL_REQ"
         file.puts "ossl_x509cert.o: override CPPFLAGS += -DGR_OSSL_CERT"
         file.puts %Q{ossl_x509name.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_name_api.h"}
+        file.puts %Q{ossl_bn.o: override CPPFLAGS += -include "#{SDK}/include/gruby/openssl_bn_api.h"}
         file.puts %Q{ossl_pkey.o: override CPPFLAGS += -include "#{SDK}/include/gruby/openssl_pkey_api.h"}
         file.puts "ossl.o: override CPPFLAGS += -DGR_OSSL_INIT"
         file.puts "ossl_cipher.o: override CPPFLAGS += -DGR_OSSL_CIPHER"
@@ -860,7 +861,7 @@ def openssl_subset(root, lib, archive)
   end
   warn "OpenSSL native subset: KDF, HMAC, AES, random bytes, PKey, ASN.1 and X.509 (system libcrypto)"
   FileUtils.cp("#{SDK}/include/gruby/openssl.rb", "#{lib}/openssl.rb")
-  %w[asn1 config x509].each do |part|
+  %w[asn1 bn config x509].each do |part|
     FileUtils.cp("#{SDK}/include/gruby/openssl_#{part}.rb", "#{lib}/openssl/gruby_#{part}.rb")
   end
   File.write("#{lib}/openssl/openssl.cnf", "# Guest defaults. No host providers or configuration files.\n[default]\noid_section = new_oids\n[new_oids]\n")

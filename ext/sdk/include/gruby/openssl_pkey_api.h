@@ -21,9 +21,53 @@ struct gr_key_view {
 #define rb_funcallv(...) Qfalse
 VALUE gr_asn1_bytes(const char *, long, int *);
 #define ossl_str_new gr_asn1_bytes
-// Key options are never supplied to this adapter. Reject unsupported
-// protected Ruby callbacks if a future caller requests them.
-#define rb_protect(fn, arg, state) (*(state) = 1, Qnil)
+// Dispatch the protected operations used by pkey_generate. The wrapper
+// passes a host key to the snapshotter, without allocating a host Ruby
+// object. Options are validated before creating the EVP_PKEY_CTX.
+struct gr_rsa_options { int bits; unsigned long exponent; };
+static VALUE gr_key_options(VALUE arg, int *state) {
+  VALUE *args = (VALUE *)arg;
+  EVP_PKEY_CTX *ctx = (EVP_PKEY_CTX *)args[0];
+  struct gr_rsa_options *rsa = (struct gr_rsa_options *)args[1];
+  BIGNUM *e = BN_new();
+  *state = !(e && BN_set_word(e, rsa->exponent) &&
+             EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, rsa->bits) > 0 &&
+             EVP_PKEY_CTX_set1_rsa_keygen_pubexp(ctx, e) > 0);
+  BN_free(e);
+  return Qnil;
+}
+#define rb_protect(fn, arg, state) gr_protect_##fn(arg, state)
+#define gr_protect_pkey_wrap0(arg, state) (*(state) = 0, (arg))
+#define gr_protect_pkey_ctx_apply_options0 gr_key_options
+#define gr_protect_call_check_ints0(arg, state) (*(state) = 0)
+int gr_key_block_given(void);
+VALUE gr_key_info(int);
+VALUE gr_key_yield(int, const VALUE *);
+VALUE gr_key_protect(VALUE (*)(VALUE), VALUE, int *);
+// Only the protected progress callback uses ALLOCA_N in ossl_pkey.c.
+#undef ALLOCA_N
+#define ALLOCA_N(type, n) ((unsigned)(n) <= 16 ? (type[16]){0} : (gr_ssl_fail(0), (type *)0))
+#undef INT2NUM
+#define INT2NUM gr_key_info
+#define rb_yield_values2 gr_key_yield
+#define gr_protect_pkey_gen_cb_yield(arg, state) gr_key_protect(pkey_gen_cb_yield, arg, state)
+#undef rb_block_given_p
+#define rb_block_given_p() gr_key_block_given()
+#define rb_thread_call_with_gvl(fn, arg) fn(arg)
+static VALUE ossl_pkey_s_generate_key(int, VALUE *, VALUE);
+EVP_PKEY *gr_generate_rsa(VALUE name, int bits, unsigned long exponent) {
+  struct gr_rsa_options options = {bits, exponent};
+  VALUE args[] = {name, (VALUE)&options};
+  return (EVP_PKEY *)ossl_pkey_s_generate_key(2, args, Qnil);
+}
+
+static VALUE ossl_pkey_derive(int, VALUE *, VALUE);
+VALUE gr_derive(EVP_PKEY *key, EVP_PKEY *peer) {
+  struct gr_key_view local = {key, 1}, remote = {peer, 0};
+  VALUE arg = (VALUE)&remote;
+  return ossl_pkey_derive(1, &arg, (VALUE)&local);
+}
+
 static VALUE ossl_pkey_sign(int, VALUE *, VALUE);
 static VALUE ossl_pkey_verify(int, VALUE *, VALUE);
 VALUE gr_pkey_signature(EVP_PKEY *key, VALUE digest, VALUE data, VALUE signature) {
@@ -42,3 +86,22 @@ VALUE gr_raw_key(EVP_PKEY *key, int private_key) {
   return private_key ? ossl_pkey_raw_private_key((VALUE)&view)
                      : ossl_pkey_raw_public_key((VALUE)&view);
 }
+
+// ossl_pkey_get_param allocates either one BIGNUM or a string. The VM's
+// crypto state owns the BIGNUM until serialization or exception cleanup.
+#ifdef HAVE_EVP_PKEY_GET_PARAMS
+BIGNUM *gr_key_param_bn(const BIGNUM *);
+void gr_key_param_utf8(VALUE);
+#define ossl_bn_new(bn) ((VALUE)gr_key_param_bn(bn))
+#undef GetBNPtr
+#define GetBNPtr(v) ((BIGNUM *)(v))
+#undef rb_enc_associate_index
+#define rb_enc_associate_index(v, enc) gr_key_param_utf8(v)
+static VALUE ossl_pkey_get_param(VALUE, VALUE);
+VALUE gr_key_get_param(EVP_PKEY *key, VALUE name) {
+  struct gr_key_view view = {key, 0};
+  return ossl_pkey_get_param((VALUE)&view, name);
+}
+#else
+VALUE gr_key_get_param(EVP_PKEY *key, VALUE name) { gr_ssl_fail(0); }
+#endif

@@ -243,8 +243,8 @@ module OpenSSL::PKey
       raise PKeyError, error.message
     end
     def get_param(name)
-      raise PKeyError, "unsupported parameter" unless name == "seed"
-      OpenSSL::PKey.__raw_key(nil, private_to_der, 4)
+      value = OpenSSL::PKey.__param(@private_der || public_to_der, private?, name)
+      Array === value ? OpenSSL::BN.new(value.first, 2) : value
     rescue ArgumentError => error
       raise PKeyError, error.message
     end
@@ -262,6 +262,12 @@ module OpenSSL::PKey
       raise TypeError, "expected signature bytes" unless String === signature
       digest = OpenSSL.__gruby_digest_name(digest) unless digest.nil?
       OpenSSL::PKey.__signature(public_to_der, digest, data, signature)
+    rescue ArgumentError => error
+      raise PKeyError, error.message
+    end
+    def derive(peer)
+      raise TypeError, "expected PKey" unless PKey === peer
+      OpenSSL::PKey.__derive(private_to_der, peer.public_to_der)
     rescue ArgumentError => error
       raise PKeyError, error.message
     end
@@ -300,20 +306,21 @@ module OpenSSL::PKey
   remove_const(:RSA)
   remove_const(:EC)
   class RSA < PKey
-    def n = public_components[0].value
-    def e = public_components[1].value
-    def public_components
-      bits = OpenSSL::ASN1.decode(public_to_der).value.fetch(1)
-      OpenSSL::ASN1.decode(bits.value).value
+    PARAMETERS = {"n"=>"n", "e"=>"e", "d"=>"d", "p"=>"rsa-factor1", "q"=>"rsa-factor2",
+                  "dmp1"=>"rsa-exponent1", "dmq1"=>"rsa-exponent2", "iqmp"=>"rsa-coefficient1"}.freeze
+    PARAMETERS.each do |name, parameter|
+      define_method(name) { get_param(parameter) if private? || name == "n" || name == "e" }
     end
-    private :public_components
-    def public_key = OpenSSL::PKey.read(public_to_der)
   end
   class EC < PKey
     def self.generate(curve) = OpenSSL::PKey.generate_key("EC", "ec_paramgen_curve" => curve)
   end
   class DSA < PKey
-    def public_key = OpenSSL::PKey.read(public_to_der)
+    def p = get_param("p")
+    def q = get_param("q")
+    def g = get_param("g")
+    def pub_key = get_param("pub")
+    def priv_key = private? ? get_param("priv") : nil
   end
   class DH < PKey; end
 
@@ -345,8 +352,21 @@ module OpenSSL::PKey
     raise PKeyError, error.message
   end
 
-  def self.generate_key(kind, options = {})
+  def self.generate_key(kind, options = {}, &progress)
     raise PKeyError, "expected key algorithm" unless String === kind
+    if kind.upcase == "RSA"
+      raise PKeyError, "unsupported key options" unless (options.keys - %w[rsa_keygen_bits rsa_keygen_pubexp]).empty?
+      bits = Integer(options.fetch("rsa_keygen_bits", 2048))
+      exponent = Integer(options.fetch("rsa_keygen_pubexp", 65537))
+      if progress
+        fields = __generate_progress(bits, exponent) do |*info|
+          progress.call(*info)
+          nil
+        end
+        return from_fields(fields)
+      end
+      return from_fields(__generate("RSA", [bits, exponent]))
+    end
     allowed = kind.upcase == "EC" ? ["ec_paramgen_curve"] : []
     raise PKeyError, "unsupported key options" unless (options.keys - allowed).empty?
     option = options["ec_paramgen_curve"]
@@ -363,6 +383,8 @@ module OpenSSL::PKey
   private_class_method :from_fields
 end
 
+require_relative "openssl/gruby_bn"
+require_relative "openssl/pkey"
 require_relative "openssl/gruby_asn1"
 require_relative "openssl/gruby_config"
 require_relative "openssl/gruby_x509"

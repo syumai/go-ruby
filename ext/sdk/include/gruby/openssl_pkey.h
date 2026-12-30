@@ -105,6 +105,57 @@ static VALUE g_key_signature(VALUE mod, VALUE der, VALUE digest, VALUE data, VAL
   return result;
 }
 
+extern word gr_derive(EVP_PKEY *, EVP_PKEY *);
+static VALUE g_key_derive(VALUE mod, VALUE priv, VALUE pub) {
+  Check_Type(priv, T_STRING);
+  Check_Type(pub, T_STRING);
+  gr_ssl_reset();
+  ERR_clear_error();
+  g_crypto *state = g_crypto_state();
+  const unsigned char *p = (const unsigned char *)RSTRING_PTR(priv);
+  state->key = d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(priv));
+  p = (const unsigned char *)RSTRING_PTR(pub);
+  state->peer = d2i_PUBKEY(NULL, &p, RSTRING_LEN(pub));
+  if (!state->key || !state->peer) gr_ssl_fail(0);
+  VALUE secret = (VALUE)gr_derive(state->key, state->peer);
+  gr_ssl_reset();
+  ERR_clear_error();
+  return secret;
+}
+
+// A guest exception must abort through the OpenSSL generation callback.
+// Only unwind the SDK once the upstream caller has freed its EVP context.
+int gr_key_block_given(void) { return rb_block_given_p(); }
+word gr_key_info(int info) { return (word)INT2NUM(info); }
+word gr_key_yield(int count, const word *args) {
+  VALUE values[16];
+  if (count < 0 || count > 16) g_fail();
+  for (int i = 0; i < count; i++) values[i] = (VALUE)args[i];
+  return (word)rb_yield_values2(count, values);
+}
+word gr_key_protect(word (*body)(word), word arg, int *state) {
+  gruby_state *frame = &gruby_sdk_state;
+  jmp_buf guard, *previous = frame->guard;
+  frame->guard = &guard;
+  if (setjmp(guard)) {
+    frame->guard = previous;
+    *state = 1;
+    return 0;
+  }
+  size_t count = frame->count, offset = frame->offset;
+  int used = frame->used, refs = frame->nrefs;
+  body(arg);
+  if (frame->nrefs == refs) {
+    frame->count = count;
+    frame->offset = offset;
+    frame->used = used;
+  }
+  frame->guard = previous;
+  *state = 0;
+  return 0;
+}
+
+extern EVP_PKEY *gr_generate_rsa(word, int, unsigned long);
 static VALUE g_key_generate(VALUE mod, VALUE kind, VALUE option) {
   gr_ssl_reset();
   ERR_clear_error();
@@ -125,6 +176,13 @@ static VALUE g_key_generate(VALUE mod, VALUE kind, VALUE option) {
       key = NULL;
     }
     EVP_PKEY_CTX_free(ctx);
+  } else if (!strcmp(name, "RSA")) {
+    if (RARRAY_LEN(option) != 2) gr_ssl_fail(0);
+    int64_t bits = NUM2LL(rb_ary_entry(option, 0));
+    int64_t exponent = NUM2LL(rb_ary_entry(option, 1));
+    if (bits < 512 || bits > 8192 || exponent < 3 || exponent > INT_MAX || !(exponent & 1))
+      gr_ssl_fail(0);
+    key = gr_generate_rsa((word)algorithm, (int)bits, (unsigned long)exponent);
   } else if (!strcmp(name, "EC")) {
     Check_Type(option, T_STRING);
     VALUE named = rb_str_new(RSTRING_PTR(option), RSTRING_LEN(option));
@@ -134,6 +192,11 @@ static VALUE g_key_generate(VALUE mod, VALUE kind, VALUE option) {
   if (!key)
     gr_ssl_fail(0);
   return g_key_snapshot(g_crypto_state(), key);
+}
+
+// Resumable calls copy scalars but pass Ruby arrays as opaque handles.
+static VALUE g_rsa_progress(VALUE mod, VALUE bits, VALUE exponent) {
+  return g_key_generate(mod, rb_str_new_cstr("RSA"), rb_ary_new_from_args(2, bits, exponent));
 }
 
 extern word gr_raw_key(EVP_PKEY *, int);
@@ -162,16 +225,45 @@ static VALUE g_raw_key(VALUE mod, VALUE type, VALUE data, VALUE operation) {
   VALUE value;
   if (op == 2 || op == 3) {
     value = (VALUE)gr_raw_key(key, op == 3);
-  } else if (op == 4) {
-    size_t n;
-    if (!EVP_PKEY_get_octet_string_param(key, "seed", NULL, 0, &n) || n > 65535)
-      gr_ssl_fail(0);
-    value = (VALUE)gr_ssl_new(NULL, n);
-    if (!EVP_PKEY_get_octet_string_param(key, "seed", (unsigned char *)RSTRING_PTR(value), n, &n))
-      gr_ssl_fail(0);
   } else {
     gr_ssl_fail(0);
   }
   gr_ssl_reset();
   return value;
+}
+
+BIGNUM *gr_key_param_bn(const BIGNUM *source) {
+  BIGNUM *bn = g_crypto_state()->param = BN_dup(source);
+  if (!bn) gr_ssl_fail(0);
+  return bn;
+}
+void gr_key_param_utf8(word str) { ((VALUE)str)->encoding = 'u'; }
+
+extern word gr_key_get_param(EVP_PKEY *, word);
+static VALUE g_key_param(VALUE mod, VALUE der, VALUE private_key, VALUE name) {
+  Check_Type(der, T_STRING);
+  Check_Type(name, T_STRING);
+  // The upstream lookup takes a nul-terminated OSSL_PARAM key.
+  VALUE copy = rb_str_new(RSTRING_PTR(name), RSTRING_LEN(name));
+  StringValueCStr(copy);
+  gr_ssl_reset();
+  ERR_clear_error();
+  const unsigned char *p = (const unsigned char *)RSTRING_PTR(der);
+  g_crypto *state = g_crypto_state();
+  state->key = RTEST(private_key) ? d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(der))
+                                  : d2i_PUBKEY(NULL, &p, RSTRING_LEN(der));
+  if (!state->key) gr_ssl_fail(0);
+  word raw = gr_key_get_param(state->key, (word)copy);
+  VALUE result;
+  if (state->param) {
+    int n = BN_num_bytes(state->param);
+    VALUE bytes = (VALUE)gr_ssl_new(NULL, n);
+    if (BN_bn2bin(state->param, (unsigned char *)RSTRING_PTR(bytes)) != n)
+      gr_ssl_fail(0);
+    result = rb_ary_new_from_args(1, bytes);
+  } else {
+    result = (VALUE)raw;
+  }
+  gr_ssl_reset();
+  return result;
 }
