@@ -63,6 +63,15 @@ module GuestProcess
     exe = args.shift
     raise Errno::ENOENT, exe.to_s unless ["ruby", "/usr/local/bin/ruby"].include?(exe)
     preload = []
+    # Bundler propagates setup through RUBYOPT. Only honor preload
+    # options that refer to files inside the guest.
+    if env["RUBYOPT"]
+      require "shellwords"
+      options = Shellwords.split(env["RUBYOPT"])
+      options.each do |option|
+        preload << option.delete_prefix("-r") if option.start_with?("-r") && option.size > 2
+      end
+    end
     paths = []
     source = []
     setup = +"ENV.update(#{env.inspect})\n"

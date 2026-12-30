@@ -80,6 +80,10 @@ func (r *Reactor) mount(source fs.FS, application bool) error {
 	if err := mem.WriteFile("dev/null", nil, 0666); err != nil {
 		return err
 	}
+	// Provide guest loopback names without consulting the host resolver.
+	if err := mem.WriteFile("etc/hosts", []byte("127.0.0.1 localhost\n::1 localhost\n"), 0644); err != nil {
+		return err
+	}
 	for name, data := range libs {
 		if err := mem.ShareFile(name, data, 0644); err != nil {
 			return err
