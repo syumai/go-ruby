@@ -25,7 +25,7 @@ Run both applications.
 ```
 
 From the repository root, `sh scripts/test-gem-extensions.sh` checks
-all 13 [pinned SDK gems](sdk/Gemfile.lock) after `make gruby`. It removes
+all 14 [pinned SDK gems](sdk/Gemfile.lock) after `make gruby`. It removes
 Ruby from the test process's PATH. The app build also uses a nonexistent
 GRUBY_RUBY to catch any dependency on a build interpreter.
 

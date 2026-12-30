@@ -41,7 +41,7 @@ type instance struct {
 // Set owns the modules for a single reactor.
 type Set map[string]instance
 
-var method = regexp.MustCompile(`^(\+?[A-Z][A-Za-z0-9_]*(?:::\+?[A-Z][A-Za-z0-9_]*)*)([.#@~])([A-Za-z_][A-Za-z0-9_]*[!?]?)/([0-4*])$`)
+var method = regexp.MustCompile(`^(\+?[A-Z][A-Za-z0-9_]*(?:::\+?[A-Z][A-Za-z0-9_]*)*)([.#@~^])([A-Za-z_][A-Za-z0-9_]*[!?]?)/([0-4*])$`)
 
 var subclass = regexp.MustCompile(`^!([A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*)<([A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*)$`)
 
@@ -127,7 +127,7 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 		b.WriteString(classes.String())
 		for i, e := range entries {
 			match := method.FindStringSubmatch(e)
-			key, _, _ := strings.Cut(strings.NewReplacer("#", ".", "~", ".").Replace(e), "/")
+			key, _, _ := strings.Cut(strings.NewReplacer("#", ".", "~", ".", "^", "@").Replace(e), "/")
 			if match == nil || seen[key] {
 				return nil, fmt.Errorf("%s: invalid or duplicate method %q", name, e)
 			}
@@ -137,7 +137,8 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 				args = strings.Join([]string{"a", "b", "c", "d"}[:match[4][0]-'0'], ",")
 			}
 			receiver := "self."
-			if match[2] == "~" && version < 5 {
+			callback := match[2] == "~" || match[2] == "^"
+			if callback && version < 5 {
 				return nil, fmt.Errorf("invalid callback protocol")
 			}
 			if match[2] != "." && match[2] != "~" {
@@ -156,12 +157,14 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 				}
 			}
 			signature, forward := args, ""
-			if match[2] == "~" && version >= 9 {
+			if callback && version >= 9 {
 				signature = strings.TrimPrefix(args+",&block", ",")
 				forward = ",&block"
 			}
 			fmt.Fprintf(&b, "def %s%s(%s)\n", receiver, match[3], signature)
-			if match[2] == "@" {
+			if match[2] == "^" {
+				args = strings.TrimSuffix("self,"+args, ",")
+			} else if match[2] == "@" {
 				args = strings.TrimSuffix("::GrubyExtension.receiver(self),"+args, ",")
 			}
 			// ERB converts in Ruby before passing ASCII-compatible bytes into C.
@@ -179,7 +182,7 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 				} else if version >= 6 {
 					call = "graph"
 				}
-				if match[2] == "~" {
+				if callback {
 					call = "resumable"
 				}
 			}
@@ -188,6 +191,9 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 				b.WriteString(" result.equal?(a) ? a : result.force_encoding(a.encoding)\n")
 			}
 			b.WriteString("end\n")
+			if match[2] == "^" {
+				fmt.Fprintf(&b, " private :%s\n", match[3])
+			}
 			if match[2] == "#" {
 				fmt.Fprintf(&b, " module_function :%s\n", match[3])
 			}

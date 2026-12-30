@@ -12,6 +12,7 @@ GEM
     levenshtein (0.2.2)
     murmurhash3 (0.1.7)
     puma (8.2.1)
+    racc (1.8.1)
     rdiscount (2.2.7.5)
     websocket-driver (0.9.2)
 
@@ -30,6 +31,7 @@ DEPENDENCIES
   levenshtein
   murmurhash3
   puma
+  racc
   rdiscount
   websocket-driver
 
@@ -45,5 +47,6 @@ CHECKSUMS
   levenshtein (0.2.2) sha256=e2088ce4eaf4460e48c1812f43f5d89c50835830e74adcb4317cc477d4f1bf98
   murmurhash3 (0.1.7) sha256=370a2ce2e9ab0711e51554e530b5f63956927a6554a296855f42a1a4a5ed0936
   puma (8.2.1) sha256=cc7dd32aa23331099407b3337600bc6e51612e6f7a0cc7d413f0e1e1fafed7b0
+  racc (1.8.1) sha256=4a7f6929691dbec8b5209a0b373bc2614882b55fc5d2e447a21aaa691303d62f
   rdiscount (2.2.7.5) sha256=acbb9e004c15657800b928aff6bc6d32d87ffd4cdf978fbf95af845c03f1742f
   websocket-driver (0.9.2) sha256=e209b7fc987347ece48aec8ef724f6281ae8d3c540bf018f2cfb84923339f576

@@ -18,8 +18,15 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static VALUE g_callback(VALUE receiver, ID method, int n, const VALUE *args) {
   g_job *job = gruby_sdk_state.vm->top;
+  // Only the serialized request survives suspension. Reuse the temporary
+  // array and method symbol slots for the next callback in a long parse.
+  size_t count = gruby_sdk_state.count, offset = gruby_sdk_state.offset;
+  int used = gruby_sdk_state.used;
   VALUE call = gruby_return_call(receiver, method, n, args);
   job->length = 4 + g_encode(call, job->output + 4, sizeof(job->output) - 4, 0);
+  gruby_sdk_state.count = count;
+  gruby_sdk_state.offset = offset;
+  gruby_sdk_state.used = used;
   job->id = ++gruby_sdk_state.vm->sequence;
   job->output[0] = 'J';
   memcpy(job->output + 1, &job->id, 4);

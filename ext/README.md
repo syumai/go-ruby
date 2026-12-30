@@ -82,10 +82,16 @@ gruby build -ext gems.grubyext -o app main.rb
 
 The native lockfile selection covers bcrypt, bcrypt_pbkdf, ed25519, erb, escape_utils,
 fast-stemmer, fast_blank, jaro_winkler, levenshtein, murmurhash3,
-puma 8.2.1, rdiscount and websocket-driver. Puma builds the upstream HTTP
+puma 8.2.1, racc 1.8.1, rdiscount and websocket-driver. Puma builds the upstream HTTP
 parser with SSL disabled. The SDK stores its request and body as guest
 references and keeps the callback table on the host. This does not enable
-Puma worker threads or replace the Go Rack server. Other entries are not packaged. Check the selected
+Puma worker threads or replace the Go Rack server.
+
+Racc runs the upstream C parser with SDK adaptations for integer identity,
+error tokens and Ruby control flow. The parser calls back into the Wasm
+interpreter for live parse tables, lexer tokens and reductions. Large
+parses can exceed the per-call SDK descriptor and reference limits.
+Other entries are not packaged. Check the selected
 versions in gruby-extension.json. Use gems.txt for Ruby dependencies.
 Supply checksums, pass `-pins extensions.lock` or request `-resolve`.
 Explicit `name@version` inputs use RubyGems digests or [bundled pins](../internal/gruby/native/defaults.lock).

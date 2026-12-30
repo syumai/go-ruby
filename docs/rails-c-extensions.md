@@ -17,7 +17,7 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 ## ネイティブ SDK の検証状況
 
 標準同梱の Wasm 版とは別に、明示的に `-ext` を指定した場合を集計する。
-初回の両モード合格は標準アプリの **5/19 件**。残る 14 件は下の通り。
+両モードで対象の API を確認したのは標準アプリの **6/19 件**。残る 13 件も表に記載する。
 各チェックは対象 API を実行し、`wasm32-wasi`、実行モード、Gem バージョン、
 SDK が生成したメソッドの定義元を確認する。Gem 全体の互換性は別途検証する。
 
@@ -31,7 +31,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | bigdecimal | 未 | 未 | ruby/atomic.h |
 | json | 未 | 未 | json.h の型定義 |
 | date | 未 | 未 | rb_obj_is_kind_of など |
-| racc | 未 | 未 | ブロック、インスタンス変数、TypedData |
+| racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack | 未 | 未 | 文字列バッファ API |
 | sqlite3 | 未 | 未 | timespec、DB ハンドルの寿命管理 |
 | nokogiri | 未 | 未 | CRuby ヘッダー、libxml2、libxslt、Gumbo |
@@ -130,6 +130,7 @@ sh scripts/test-gem-extensions.sh
 | erb、websocket-driver | あり | あり |
 | bcrypt_pbkdf、ed25519 | なし | あり |
 | prism、bootsnap、rbs、debug | あり | 対象外 |
+| racc | あり | 1.8.1 |
 | puma | あり、SSL 除外 | 8.2.1 の HTTP パーサー |
 | nokogiri、openssl、nio4r、pg、mysql2 | なし | 対象外 |
 

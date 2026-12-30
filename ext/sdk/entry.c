@@ -53,7 +53,9 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
         return -1;
       memcpy(out + used, m.owner->ptr, owner_len);
       used += owner_len;
-      out[used++] = m.both == 3 ? '~' : m.both == 2 ? '@' : m.both ? '#' : '.';
+      if (m.both < 0 || m.both > 4)
+        return -1;
+      out[used++] = ".#@~^"[m.both];
       memcpy(out + used, m.name, name_len);
       used += name_len;
       out[used++] = '/';
@@ -80,7 +82,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
   gruby_sdk_state.count = values;
   g_method m = gruby_sdk_state.methods[index];
   VALUE argv[65];
-  int instance = m.both == 2, count = 0;
+  int instance = m.both == 2 || m.both == 4, count = 0;
   gruby_sdk_state.saved = gruby_sdk_state.used = gruby_sdk_state.nrefs = 0;
   if (gruby_sdk_state.block) {
     gruby_sdk_state.block = g_decode(&in, &n, 0);
@@ -137,7 +139,7 @@ static int g_invoke(int i, unsigned char *in, int n, unsigned char *out, int cap
   if (len > 65536 || size != 65536 || (uint64_t)src + len > (size_t)n ||
       (uint64_t)dst + size > (size_t)n)
     return -1;
-  if (i < gruby_sdk_state.method_count && gruby_sdk_state.methods[i].both == 3)
+  if (i < gruby_sdk_state.method_count && gruby_sdk_state.methods[i].both >= 3)
     return g_step(gruby_sdk_state.vm, i, in + src, len, in + dst);
   gruby_sdk_state.memory = in;
   gruby_sdk_state.memory_size = n;

@@ -76,8 +76,8 @@ def inputs(sources)
   other = specs.map(&:first).uniq & (KNOWN - SDK_GEMS)
   warn "Outside the native SDK subset (not packaged): #{other.join(', ')}" unless other.empty?
   specs.uniq.select do |n,v|
-    if n == "puma" && v != "8.2.1"
-      warn "Outside the native SDK subset (not packaged): puma #{v}"
+    if %w[puma racc].include?(n) && v != DEFAULTS.fetch(n).first
+      warn "Outside the native SDK subset (not packaged): #{n} #{v}"
       next false
     end
     SDK_GEMS.include?(n)
@@ -96,10 +96,24 @@ end
 def compile(root, name, ext)
   Dir.chdir(File.join(root, File.dirname(ext))) do
     args = Shellwords.split(ENV["GRUBY_BUILD_#{name.upcase.tr('-', '_')}"].to_s)
+    if name == "racc"
+      # SDK VALUEs are descriptors. The upstream error shift passes the raw
+      # token number instead of the VALUE used in the other error paths.
+      src = File.read("cparse.c")
+      src.sub!("SHIFT(v, act, ERROR_TOKEN, val);", "SHIFT(v, act, vERROR_TOKEN, val);")
+      # The SDK represents integers with descriptors, not immediate pointers.
+      src.gsub!("v->t != vFINAL_TOKEN", "!g_identical(v->t, vFINAL_TOKEN)")
+      src.gsub!("v->t == vFINAL_TOKEN", "g_identical(v->t, vFINAL_TOKEN)")
+      src.sub!("tmp != LONG2NUM(k1)", "!g_identical(tmp, LONG2NUM(k1))")
+      # Catch Ruby's nonlocal yyaccept/yyerror inside the live callback.
+      src.gsub!("rb_funcall(v->parser, mid,", "g_racc_action(v->parser, mid,")
+      File.write("cparse.c", src)
+    end
     env = name == "puma" ? {"PUMA_DISABLE_SSL" => "1"} : {}
     run(env, RbConfig.ruby, File.basename(ext), *args)
     File.open("Makefile", "a") do |file|
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
+      file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
       file.puts <<~MAKE
 
         override INCFLAGS = -I"#{SDK}/include" -I. -I$(srcdir)
@@ -145,7 +159,9 @@ inputs(sources).each do |archive|
   name = spec.name
   abort "expected source gem #{spec.full_name}" unless spec.platform == "ruby" && !spec.extensions.empty? && File.basename(archive) == spec.full_name + ".gem"
   abort "duplicate gem #{name}" if gems.key?(name)
-  abort "Puma SDK requires 8.2.1" if name == "puma" && spec.version.to_s != "8.2.1"
+  if %w[puma racc].include?(name) && spec.version.to_s != DEFAULTS.fetch(name).first
+    abort "#{name} SDK requires #{DEFAULTS.fetch(name).first}"
+  end
   warn "Building #{spec.full_name}"
   Dir.mktmpdir do |root|
     root = File.realpath(root)
@@ -153,6 +169,24 @@ inputs(sources).each do |archive|
     lib = File.join(DEST,"gems",spec.full_name,"lib")
     FileUtils.mkdir_p(lib)
     FileUtils.cp_r("#{root}/lib/.", lib) if File.directory?("#{root}/lib")
+    if name == "racc"
+      File.write("#{lib}/racc/cparse.rb", <<~'RUBY')
+        class Racc::Parser
+          Racc_Runtime_Core_Version_C = "1.8.1"
+          Racc_Runtime_Core_Id_C = "cparse"
+          private
+          def __gruby_racc_action(method, *args)
+            status = catch(:racc_jump) { return [0, __send__(method, *args)] }
+            [status, nil]
+          end
+          def __gruby_racc_next(iterator)
+            [iterator.next]
+          rescue StopIteration
+            nil
+          end
+        end
+      RUBY
+    end
     %w[stdlib core data].each do |dir|
       FileUtils.cp_r("#{root}/#{dir}", File.dirname(lib)) if File.directory?("#{root}/#{dir}")
     end
