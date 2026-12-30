@@ -194,6 +194,13 @@ are never loaded. Use a matching extension build where required.
 during staging. For example, `GRUBY_BUNDLE_WITHOUT=development:test gruby build main.rb`
 excludes those groups from activation. The archive still contains the
 staged gems. Explicit guest environment values take precedence.
+Set `GRUBY_BUNDLE_PRUNE=1` to remove unselected registry gems and
+their gemspecs after verification. This evaluates the Gemfile in a
+guest at staging time and checks that frozen Bundler selects the same
+versions again after pruning. Local and Git sources remain intact.
+Use this for a fixed deployment configuration. Rebuild before enabling
+groups that were removed. All downloads still need verified digests.
+
 See the [Rails lock test](https://github.com/syumai/go-ruby-examples/tree/main/rails-url-shortener).
 [The integration test](../scripts/test-lock.sh) exercises
 the supported layouts.

@@ -21,6 +21,15 @@ echo 'abort "excluded group active" if Gem.loaded_specs.key?("rack")' >excluded.
 GRUBY_BUNDLE_WITHOUT=web "$gruby" run excluded.rb
 GRUBY_BUNDLE_WITHOUT=web "$gruby" build -o excluded excluded.rb
 ./excluded
+echo 'abort "missing staged gem" if Dir["/locked/gems/rack-*"].empty?' >>excluded.rb
+GRUBY_BUNDLE_WITHOUT=web "$gruby" run excluded.rb
+cat >pruned.rb <<'RUBY'
+abort if Gem.loaded_specs.key?("rack")
+abort unless Dir["/locked/{gems,specifications}/rack-*"].empty?
+abort unless File.read("/Gemfile.lock").include?("rack (3.2.9)")
+RUBY
+GRUBY_BUNDLE_PRUNE=1 GRUBY_BUNDLE_WITHOUT=web "$gruby" build -o pruned pruned.rb
+./pruned
 echo "rack 3.2.7 93e13e1c24f93556671d85d2d79fa228c3485815c50d7e2f265b5330c6528fb7" >>candidates.txt
 "$gruby" mod lock -update rack candidates.txt >updated
 grep -q "rack (3.2.9) sha256=" updated

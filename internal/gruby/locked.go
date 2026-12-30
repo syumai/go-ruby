@@ -113,7 +113,71 @@ Gem.platforms = [Gem::Platform::RUBY, platform]
 Bundler.define_singleton_method(:local_platform) { platform }
 `, platform)
 	}
-	return s.add(".gruby-bundle.rb", []byte(groups.String()+bundleSetup))
+	setup := groups.String() + bundleSetup
+	if os.Getenv("GRUBY_BUNDLE_PRUNE") == "1" {
+		if err := s.pruneBundle(ctx, setup, pins); err != nil {
+			return err
+		}
+	}
+	return s.add(".gruby-bundle.rb", []byte(setup))
+}
+
+// Let the exact locked Bundler select the transitive closure. Only remove
+// files belonging to downloaded pins. Local sources may also be app inputs.
+func (s snapshot) pruneBundle(ctx context.Context, setup string, pins []mod.Pin) error {
+	resolve := func() (string, error) {
+		tree, err := s.filesystem()
+		if err != nil {
+			return "", err
+		}
+		result, err := ruby.Run(ctx, setup+`
+STDOUT.write("\nGRUBY_SPECS\n", (Bundler.load.specs.map(&:full_name) | ["bundler-#{Bundler::VERSION}"]).sort.join("\n"), "\nEND_SPECS\n")
+`, ruby.Config{FS: tree})
+		if err != nil {
+			return "", err
+		}
+		_, tail, ok := strings.Cut(result.Stdout, "\nGRUBY_SPECS\n")
+		names, _, end := strings.Cut(tail, "\nEND_SPECS\n")
+		if result.Status != 0 || result.Exception != "" || !ok || !end || names == "" {
+			return "", fmt.Errorf("Bundler group selection failed: %s%s", result.Stderr, result.Exception)
+		}
+		return names, nil
+	}
+	names, err := resolve()
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, key := range strings.Split(names, "\n") {
+		keep[key] = true
+	}
+	omit := map[string]bool{}
+	for _, pin := range pins {
+		if keep[pin.Key] {
+			continue
+		}
+		omit[pin.Key] = true
+		delete(s, "locked/specifications/"+pin.Key+".gemspec")
+	}
+	if len(omit) == 0 {
+		return nil
+	}
+	for file := range s {
+		if rest, ok := strings.CutPrefix(file, "locked/gems/"); ok {
+			key, _, _ := strings.Cut(rest, "/")
+			if omit[key] {
+				delete(s, file)
+			}
+		}
+	}
+	actual, err := resolve()
+	if err != nil {
+		return err
+	}
+	if actual != names {
+		return fmt.Errorf("Bundler selection changed after pruning")
+	}
+	return nil
 }
 func (s snapshot) repository(ctx context.Context, pins []mod.Pin) error {
 	cache := os.Getenv("GRUBY_GEM_CACHE")
