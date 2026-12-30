@@ -1,4 +1,4 @@
-#if defined(GR_NOKO_SAX) || defined(GR_NOKO_INIT) || defined(GR_NOKO_DOC) || defined(GR_NOKO_XPATH) || \
+#if defined(GR_NOKO_DECL) || defined(GR_NOKO_SAX) || defined(GR_NOKO_INIT) || defined(GR_NOKO_DOC) || defined(GR_NOKO_XPATH) || \
     defined(GR_NOKO_ELEMENT) || defined(GR_NOKO_ENCODING) || defined(GR_NOKO_STREAM) || defined(GR_NOKO_ENTITY)
 #include "mri.h"
 #include <nokogiri.h>
@@ -50,6 +50,27 @@ void gr_xml_fail(VALUE) __attribute__((noreturn));
 #ifdef GR_NOKO_SAX
 #include "nokogiri_sax.h"
 #endif
+#ifdef GR_NOKO_DECL
+// Receivers are borrowed libxml nodes for the duration of a getter only.
+#undef Noko_Node_Get_Struct
+#define Noko_Node_Get_Struct(obj, type, ptr) ((ptr) = (type *)(obj))
+#undef NOKOGIRI_STR_NEW
+VALUE gr_xml_bytes(const char *, long);
+#define NOKOGIRI_STR_NEW(p, n) gr_xml_bytes((const char *)(p), n)
+#undef INT2NUM
+#define INT2NUM gr_xml_num
+void gr_xml_push(VALUE, VALUE);
+#define rb_ary_push(a, b) gr_xml_push(a, b)
+#undef assert
+#define assert(expr) ((void)0)
+#undef rb_define_method
+void gr_xml_getter(const char *, VALUE (*)(VALUE));
+#define rb_define_method(c, n, f, a) gr_xml_getter(#f, f)
+#undef rb_funcall
+#define rb_funcall(...) Qnil
+VALUE gr_xml_content(xmlElementContentPtr);
+#define noko_xml_element_content_wrap(doc, ptr) gr_xml_content(ptr)
+#endif
 #ifdef GR_NOKO_INIT
 // Keep the system allocator and avoid installing global XSLT extensions.
 #define xmlMemSetup(...) 0
@@ -85,13 +106,7 @@ void gr_xml_fail(VALUE) __attribute__((noreturn));
   __VA_OPT__(noko_init_html_sax_push_parser(void))
 #define noko_init_xml_node(...) __VA_OPT__(noko_init_xml_node(void))
 #define noko_init_xml_attr(...) __VA_OPT__(noko_init_xml_attr(void))
-#define noko_init_xml_attribute_decl(...)                                      \
-  __VA_OPT__(noko_init_xml_attribute_decl(void))
 #define noko_init_xml_dtd(...) __VA_OPT__(noko_init_xml_dtd(void))
-#define noko_init_xml_element_decl(...)                                        \
-  __VA_OPT__(noko_init_xml_element_decl(void))
-#define noko_init_xml_entity_decl(...)                                         \
-  __VA_OPT__(noko_init_xml_entity_decl(void))
 #define noko_init_xml_entity_reference(...)                                    \
   __VA_OPT__(noko_init_xml_entity_reference(void))
 #define noko_init_xml_processing_instruction(...)                              \

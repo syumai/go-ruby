@@ -96,6 +96,10 @@ static int g_html_dump(xmlBufferPtr out, xmlDocPtr doc, xmlNodePtr node) {
 static VALUE g_snapshot(VALUE klass, xmlDocPtr doc) {
   (void)klass;
   xmlNodePtr root = xmlDocGetRootElement(doc);
+  if (!root && doc->intSubset) {
+    xmlFreeDoc(doc);
+    return rb_ary_new_from_args(2, rb_utf8_str_new_cstr(""), rb_utf8_str_new_cstr(""));
+  }
   xmlBufferPtr output = xmlBufferCreate();
   int html = doc->type == XML_HTML_DOCUMENT_NODE;
   int n = -1;
@@ -163,6 +167,7 @@ static VALUE g_entity(VALUE self, VALUE name) {
 }
 #define NOKOGIRI_STR_NEW2(ptr) rb_utf8_str_new_cstr((const char *)(ptr))
 #include <gruby/xpath.h>
+#include <gruby/nokogiri_dtd.h>
 #include <gruby/nokogiri_sax_adapter.h>
 
 // libxml installs handlers per OS thread. A guest may resume on another
@@ -391,6 +396,9 @@ void Init_gruby_nokogiri(void) {
                    "get", g_entity, 1);
   VALUE xml = rb_define_module_under(noko, "XML");
   VALUE native = rb_define_module_under(noko, "Native");
+  rb_define_singleton_method(native, "new_dtd", g_new_dtd, 4);
+  rb_define_singleton_method(native, "validate_subset", g_validate_subset, 2);
+  rb_define_singleton_method(native, "subset", g_subset, 2);
   rb_define_singleton_method(native, "sax_feed", g_sax_feed, 2);
   rb_define_singleton_method(native, "sax_parse", g_sax_parse, 4);
   rb_define_singleton_method(native, "sax_close", g_sax_close, 1);

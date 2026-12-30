@@ -171,16 +171,22 @@ static void g_xpath_bind(xmlXPathContextPtr ctx, VALUE bindings, int variables) 
 }
 // Keep parser diagnostics local to this reparse. No SDK calls are allowed
 // between installing and restoring the thread's structured error handler.
-static xmlDocPtr g_reparse(const char *bytes, int n, int html) {
+static xmlDocPtr g_parse_memory(const char *bytes, int n, int html, int recover) {
   xmlStructuredErrorFunc previous = xmlStructuredError;
   void *context = xmlStructuredErrorContext;
   g_diagnostic[0] = 0;
   xmlSetStructuredErrorFunc(NULL, g_xml_error);
   int flags = XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING;
+  if (recover)
+    flags |= XML_PARSE_RECOVER;
   xmlDocPtr doc = html ? htmlReadMemory(bytes, n, NULL, "UTF-8", flags)
                        : xmlReadMemory(bytes, n, NULL, "UTF-8", flags);
   xmlSetStructuredErrorFunc(context, previous);
   return doc;
+}
+
+static xmlDocPtr g_reparse(const char *bytes, int n, int html) {
+  return g_parse_memory(bytes, n, html, 0);
 }
 
 static VALUE g_xpath(VALUE owner, VALUE html, VALUE input, VALUE path) {

@@ -147,6 +147,21 @@ copies simple internal entity replacements already parsed by libxml2.
 Nested or external references are unsupported. Both the replacement budget
 and the SDK string buffer are 64 KiB.
 
+The SDK retains the guest input for HTML4 and for XML with a DOCTYPE.
+On first access to `internal_subset` it reparses the bytes in memory,
+calls the upstream element, attribute and entity declaration getters, and
+copies values into guest objects. No libxml pointers escape the call.
+`DTD#validate` uses libxml2 with an explicit in-memory subset. Validation
+of an unedited XML document preserves its original entity references.
+Validation messages share a 32 KiB buffer. Creating an entity updates the
+guest declaration table but does not rewrite the serialized subset.
+
+With explicit `DTDLOAD`, a simple sibling filename may supply declarations
+from the guest filesystem (under 64 KiB). The adapter exposes them through
+`external_subset`. It does not enable URL fetching, nested DTD loads or
+external entity expansion. The external subset is parsed separately and
+does not apply default attributes to the document.
+
 Explicit XInclude processing reads local XML or text through the guest
 filesystem. No guest path is passed to libxml2 for loading. Each included
 file must be valid UTF-8 and smaller than 64 KiB. Applications enabling

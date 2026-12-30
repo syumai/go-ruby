@@ -1,7 +1,7 @@
 require "nokogiri"
 raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
-[Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
+[Nokogiri::Native.method(:subset), Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 raise unless Nokogiri::HTML4::ElementDescription["br"].empty?
@@ -22,6 +22,27 @@ staff = Nokogiri.XML(<<~XML)
 XML
 raise staff.to_xml unless staff.root["city"] == "Dallas" && staff.at_xpath("//name").text == "Marie"
 raise unless staff.at_xpath("//address").text == "Dallas, TX"
+dtd = staff.internal_subset
+raise unless dtd.equal?(staff.root.internal_subset) && dtd.system_id == "missing.dtd"
+raise unless dtd.entities["city"].original_content == "Dallas" && staff.external_subset.nil?
+model = Nokogiri.XML(<<~XML)
+  <!DOCTYPE books [
+    <!ELEMENT books (book+)>
+    <!ELEMENT book (#PCDATA)>
+    <!ATTLIST book lang (en|ja) "ja">
+  ]>
+  <books><book lang="ja">茶</book></books>
+XML
+subset = model.internal_subset
+raise unless subset.elements["books"].content.name == "book"
+raise unless subset.elements["book"].attribute_nodes.first.enumeration == %w[en ja]
+raise unless model.validate.empty?
+raise unless subset.validate(Nokogiri.XML("<books/>")).first.is_a?(Nokogiri::XML::SyntaxError)
+raise unless model.create_entity("city", 1, nil, nil, "東京").content == "東京"
+%w[file:///etc/hosts ../staff.dtd https://example.invalid/staff.dtd].each do |url|
+  external = Nokogiri.XML(%(<!DOCTYPE r SYSTEM "#{url}"><r/>), &:dtdload)
+  raise if external.external_subset
+end
 [
   '<!ENTITY e SYSTEM "file:///nonexistent">',
   '<!ENTITY child "value"><!ENTITY e "&child;">',

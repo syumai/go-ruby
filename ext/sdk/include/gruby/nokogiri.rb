@@ -171,6 +171,189 @@ require_relative "nokogiri/xml/entity_decl"
 require_relative "nokogiri/xml/entity_reference"
 require_relative "nokogiri/xml/dtd"
 require_relative "nokogiri/xml/notation"
+
+module Nokogiri::XML
+  class Node
+    def internal_subset = document&.internal_subset
+    def external_subset = document&.external_subset
+  end
+
+  class Document
+    def internal_subset
+      return @internal_subset if defined?(@internal_subset)
+      data = @subset_source && Nokogiri::Native.subset(@subset_source, @format == "html")
+      @internal_subset = data && DTD.new(self, *data, @subset_source, @subset_root)
+    end
+
+    attr_reader :external_subset
+
+    def create_internal_subset(name, external_id, system_id)
+      raise RuntimeError, "document already has an internal subset" if internal_subset
+      @emit_subset = true
+      @internal_subset = DTD.new(self, *Nokogiri::Native.new_dtd(name, external_id, system_id, nil))
+    end
+
+    def create_external_subset(name, external_id, system_id)
+      raise RuntimeError, "document already has an external subset" if external_subset
+      @external_subset = DTD.new(self, *Nokogiri::Native.new_dtd(name, external_id, system_id, nil))
+    end
+
+    def create_entity(name, type = nil, external_id = nil, system_id = nil, content = nil)
+      [name, external_id, system_id, content].compact.each do |value|
+        raise TypeError, "expected a String" unless String === value
+        raise ArgumentError, "string contains null byte" if value.include?("\0")
+      end
+      raise TypeError, "expected an Integer" unless type.nil? || Integer === type
+      dtd = internal_subset or raise RuntimeError, "document has no internal subset"
+      args = [name, type || EntityDecl::INTERNAL_GENERAL, external_id, system_id, content]
+      data = Nokogiri::Native.new_dtd(dtd.name, dtd.external_id, dtd.system_id, args)
+      dtd.add_declaration(*data.fetch(3).fetch(0))
+    end
+
+    # Only a sibling in the guest filesystem may supply a DTD. libxml
+    # receives bytes with no base URI and no external loading flags.
+    def load_guest_subset
+      dtd = internal_subset
+      file = dtd&.system_id
+      return unless file && /\A[^:\/\\\0]+\z/.match?(file) && ![".", ".."].include?(file)
+      path = File.join(@url ? File.dirname(@url) : ".", file)
+      return unless File.file?(path)
+      declarations = File.binread(path, 65536)
+      return unless declarations && declarations.bytesize < 65536
+      source = "<!DOCTYPE #{dtd.name} [#{declarations}]><#{dtd.name}/>"
+      data = Nokogiri::Native.subset(source, false)
+      return unless data
+      data[1], data[2] = dtd.external_id, file
+      @external_subset = DTD.new(self, *data)
+    rescue SystemCallError
+      nil
+    end
+    private :load_guest_subset
+  end
+
+  class ElementContent
+    attr_reader :name, :prefix, :type, :occur
+
+    def self.from_rows(document, rows)
+      return unless rows
+      stack = []
+      rows.reverse_each do |row|
+        stack << (row && new(document, row, stack.pop, stack.pop))
+      end
+      stack.first
+    end
+
+    def initialize(document, row, left, right)
+      @document, @c1, @c2 = document, left, right
+      @name, @prefix, @type, @occur = row
+    end
+
+    private
+
+    attr_reader :c1, :c2
+  end
+
+  class ElementDecl
+    attr_reader :element_type, :prefix, :content, :attribute_nodes
+
+    def initialize(fields)
+      @element_type, @prefix, rows = fields
+      @content = ElementContent.from_rows(document, rows)
+      @attribute_nodes = []
+    end
+  end
+
+  class AttributeDecl
+    attr_reader :attribute_type, :default, :enumeration, :element_name
+
+    def initialize(fields)
+      @attribute_type, @default, @enumeration, @element_name = fields
+    end
+  end
+
+  class EntityDecl
+    INTERNAL_GENERAL = 1
+    EXTERNAL_GENERAL_PARSED = 2
+    EXTERNAL_GENERAL_UNPARSED = 3
+    INTERNAL_PARAMETER = 4
+    EXTERNAL_PARAMETER = 5
+    INTERNAL_PREDEFINED = 6
+    attr_reader :entity_type, :external_id, :system_id, :original_content, :content
+
+    def initialize(fields)
+      @entity_type, @external_id, @system_id, @original_content, @content = fields
+      @text = @content
+    end
+  end
+
+  class DTD
+    attr_reader :external_id, :system_id, :attributes, :notations, :entities, :elements
+
+    def initialize(document, name, external_id, system_id, rows, notes, markup, source = nil, root = nil)
+      @source, @original_root = source, root
+      @document, @parent, @name, @markup = document, document, name, markup
+      @node_type, @format, @attrs = DTD_NODE, "xml", {}
+      @external_id, @system_id = external_id, system_id
+      @attributes = {}
+      @notations = notes.to_h { |row| [row.first, Notation.new(*row)] } unless notes.empty?
+      @children = NodeSet.new(document)
+      rows.each { |row| add_declaration(*row) }
+      if @elements
+        @children.grep(AttributeDecl).each do |attr|
+          @elements[attr.element_name]&.attribute_nodes&.push(attr)
+        end
+      end
+    end
+
+    def unlink
+      if @parent
+        key = @parent.internal_subset.equal?(self) ? :@internal_subset : :@external_subset
+        @parent.instance_variable_set(key, nil)
+        @parent = nil
+      end
+      self
+    end
+    alias remove unlink
+
+    def validate(target)
+      raise TypeError, "expected an XML document" unless Document === target
+      # Preserve entity references while validating an unmodified document.
+      # Rebuilding the root from its expanded text changes the nodes validated.
+      root = target.root&.to_xml or raise SyntaxError, "missing root"
+      errors = if @source && document.equal?(target) && @original_root == root
+        Nokogiri::Native.validate_subset(@source, nil)
+      else
+        Nokogiri::Native.validate_subset(@markup + "<root/>", root)
+      end
+      errors.map do |message|
+        SyntaxError.new(message)
+      end
+    end
+
+    def add_declaration(type, key, xml, fields)
+      raise SyntaxError, "entity already declared" if type == ENTITY_DECL && @entities&.key?(key)
+      klass = {ELEMENT_DECL => ElementDecl, ATTRIBUTE_DECL => AttributeDecl, ENTITY_DECL => EntityDecl}.fetch(type)
+      node = klass.allocate
+      node.instance_variable_set(:@document, @document)
+      node.instance_variable_set(:@parent, self)
+      node.instance_variable_set(:@node_type, type)
+      node.instance_variable_set(:@name, key)
+      node.instance_variable_set(:@markup, xml)
+      node.instance_variable_set(:@format, "xml")
+      node.instance_variable_set(:@attrs, {})
+      node.send(:initialize, fields)
+      @children << node
+      case node
+      when ElementDecl then (@elements ||= {})[key] = node
+      when AttributeDecl then @attributes[key] = node
+      when EntityDecl
+        (@entities ||= {})[key] = node unless [EntityDecl::INTERNAL_PARAMETER, EntityDecl::EXTERNAL_PARAMETER].include?(node.entity_type)
+      end
+      node
+    end
+  end
+end
+
 require_relative "nokogiri/xml/schema"
 require_relative "nokogiri/xml/relax_ng"
 require_relative "nokogiri/xml/xpath_context"
@@ -226,6 +409,13 @@ require_relative "nokogiri/html4/element_description"
 require_relative "nokogiri/html4/encoding_reader"
 
 module Nokogiri
+  def self.parse(input, url = nil, encoding = nil, options = nil)
+    html = input.respond_to?(:read) || /^\s*<(?:!DOCTYPE\s+)?html[\s>]/i.match?(input[0, 512])
+    parser = html ? HTML4::Document : XML::Document
+    options ||= html ? XML::ParseOptions::DEFAULT_HTML : XML::ParseOptions::DEFAULT_XML
+    parser.parse(input, url, encoding, options).tap { |doc| yield doc if block_given? }
+  end
+
   def self.HTML4(...) = HTML4::Document.parse(...)
   def HTML4.fragment(...) = HTML4::DocumentFragment.parse(...)
   def XML.fragment(...) = XML::DocumentFragment.parse(...)
@@ -560,6 +750,10 @@ module Nokogiri
     end
     def root = @children ? children.find(&:element?) : at_xpath("/*")
     def root=(node)
+      if node
+        raise ArgumentError, "expected Nokogiri::XML::Node but received #{node.class}" unless XML::Node === node
+        raise TypeError, "root must be a Nokogiri::XML::Element" unless node.element?
+      end
       root&.unlink
       add_child_node(node) if node
     end
@@ -575,6 +769,12 @@ module Nokogiri
 
 
     def native_write_to(io, encoding, indent, options)
+      if @emit_subset || @subset_source&.match?(/<!DOCTYPE\s/i)
+        if (subset = internal_subset)
+          header = subset.to_xml + "\n"
+          io.write(encoding ? header.encode(encoding) : header)
+        end
+      end
       return super unless @format == "xml" && encoding && !@markup.empty?
       data = Native.save_xml(@markup, encoding.to_s)
       io.write(data) if data
@@ -640,7 +840,12 @@ module Nokogiri
       markup, text, errors = Native.read_memory(html, source, options.nil? || (Integer(options) & 1) != 0)
       doc = new({"Markup" => markup, "Text" => text, "Attrs" => {}}, html ? "html" : "xml")
       doc.encoding = encoding
+      if html || source.include?("<!DOCTYPE")
+        doc.instance_variable_set(:@subset_source, source.dup.freeze)
+        doc.instance_variable_set(:@subset_root, markup.dup.freeze) unless html
+      end
       doc.instance_variable_set(:@url, url)
+      doc.send(:load_guest_subset) if !html && options && (Integer(options) & XML::ParseOptions::DTDLOAD) != 0
       doc.instance_variable_set(:@errors, errors.map { |message| XML::SyntaxError.new(message) })
       doc
     end
@@ -845,4 +1050,9 @@ module Nokogiri::XML::SAX
 
   PushParser.include(NativePush)
   Nokogiri::HTML4::SAX::PushParser.include(NativePush)
+end
+
+
+def Nokogiri(*args, &block)
+  block ? Nokogiri::HTML4::Builder.new(&block).doc.root : Nokogiri.parse(*args)
 end
