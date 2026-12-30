@@ -17,7 +17,7 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 ## ネイティブ SDK の検証状況
 
 標準同梱の Wasm 版とは別に、明示的に `-ext` を指定した場合を集計する。
-両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 9 件、未対応 4 件。
+両モードで対象の API を確認したのは標準アプリの **6/19 件**。ほかに部分対応 10 件、未対応 3 件。
 各チェックは対象 API を実行し、`wasm32-wasi`、実行モード、Gem バージョン、
 SDK が生成したメソッドの定義元を確認する。Gem 全体の互換性は別途検証する。
 
@@ -41,7 +41,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | ffi | 未 | 未 | ffi.h と libffi |
 | prism 2.3.0 | 部分 | 部分 | 上流 libprism で構文木、トークン、コメント、エラーを生成。Gem の Ruby デシリアライザーを使用。MRI 用バインディングと詳細オプションは対象外 |
 | rbs 4.4.1 | 部分 | 部分 | 上流 C パーサーと JRuby 向け Ruby デシリアライザー。型、メソッド、クラス、位置、エラー、標準型定義を確認。MRI 用バインディングは対象外 |
-| io-console | 未 | 未 | ruby/io.h と端末操作 |
+| io-console 0.9.6 | 部分 | 部分 | カーソル移動、表示・消去、スクロールをゲスト IO に出力。実端末の入力、raw、端末状態の復元は対象外 |
 
 追加依存の bcrypt 3.1.22 も両モードで確認済み。
 再現手順はリポジトリ直下で以下を実行する。ビルドにはホスト CRuby と C コンパイラが必要。
@@ -59,6 +59,7 @@ sh scripts/test-date.sh
 sh scripts/test-msgpack.sh
 sh scripts/test-json.sh
 sh scripts/test-bigdecimal.sh
+sh scripts/test-io-console.sh
 sh scripts/test-locked-subsets.sh
 # 新規 Rails アプリの Gemfile と Gemfile.lock を一時ディレクトリにコピーして検証
 GRUBY_GEM_PLATFORM=arm64-darwin \
@@ -151,7 +152,7 @@ sh scripts/test-rails-extensions.sh /path/to/rails-app
 | puma | あり、SSL 除外 | 8.2.1 の HTTP パーサー |
 | nokogiri、openssl、nio4r、pg、mysql2 | なし | 対象外 |
 
-部分対応の 9 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs date msgpack json bigdecimal` で指定する。
+部分対応の 10 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs date msgpack json bigdecimal io-console` で指定する。
 ロックファイルから指定した Gem のみをビルドし、対象外バージョンやハッシュの不一致で停止する。
 Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers) で検証。ビルド時と実行時にシステムの libxml2 が必要。
 
@@ -182,5 +183,6 @@ Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-r
 | 2026-12-30 | date 3.7.1 | f499a8e link / load | 90 ケースを Wasm 版と照合、12 拡張の統合試験 | 既定の改暦日 |
 | 2026-12-30 | msgpack 1.8.8 | 2bae9f6 link / load | 13 拡張の統合試験、バイト列の一致と復号 | 復号は Wasm 版 |
 | 2026-12-30 | json 3.3.2 | d406f99 link / load | 14 拡張の統合試験、数値・エスケープの比較 | 解析は Wasm 版 |
+| 2026-12-30 | bigdecimal 4.1.4 | 6b11681 link / load | 121 組の比較・乗算、15 拡張の統合試験 | 有限値のみ |
 
 関連資料は [Rails 全体の互換性](rails-coverage.md) と [ランタイムの制約](runtime.md) を参照。

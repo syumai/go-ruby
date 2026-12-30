@@ -9,15 +9,15 @@ mkdir "$tmp/app"
 cp "$app/Gemfile" "$app/Gemfile.lock" "$tmp/app/"
 cat compat/gemext/sdk/test/rails_extensions.rb compat/gemext/nokogiri/main.rb \
   compat/gemext/nio4r/main.rb compat/gemext/prism/main.rb \
-  compat/gemext/bigdecimal/main.rb compat/gemext/json/main.rb compat/gemext/msgpack/main.rb compat/gemext/date/main.rb compat/gemext/rbs/main.rb compat/gemext/openssl/main.rb compat/gemext/openssl/active_support.rb > "$tmp/app/main.rb"
+  compat/gemext/io-console/main.rb compat/gemext/bigdecimal/main.rb compat/gemext/json/main.rb compat/gemext/msgpack/main.rb compat/gemext/date/main.rb compat/gemext/rbs/main.rb compat/gemext/openssl/main.rb compat/gemext/openssl/active_support.rb > "$tmp/app/main.rb"
 export GRUBY_BUNDLE_WITHOUT=development:test GRUBY_BUNDLE_PRUNE=1
 cd "$tmp/app"
 "$gruby" ext build -lock Gemfile.lock -o "$tmp/bundle.grubyext"
-"$gruby" ext build -lock Gemfile.lock -o "$tmp/subsets.grubyext" nokogiri openssl nio4r prism rbs date msgpack json bigdecimal
+"$gruby" ext build -lock Gemfile.lock -o "$tmp/subsets.grubyext" nokogiri openssl nio4r prism rbs date msgpack json bigdecimal io-console
 for mode in link load; do
   GRUBYNATIVE=$mode "$gruby" build -ext "$tmp/bundle.grubyext" -ext "$tmp/subsets.grubyext" -o "$tmp/$mode" main.rb
   "$tmp/$mode" > "$tmp/results"
   cat "$tmp/results"
-  test "$(grep -c "^ok wasm32-wasi $mode " "$tmp/results")" = 15
+  test "$(grep -c "^ok wasm32-wasi $mode " "$tmp/results")" = 16
   grep -Fxq 'PASS ActiveSupport verifier and encryptor' "$tmp/results"
 done

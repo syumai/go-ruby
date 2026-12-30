@@ -234,6 +234,15 @@ Other cases and precision-limited multiplication stay in Wasm. The
 [regression test](../scripts/test-bigdecimal.sh) compares both modes against
 Wasm, including signed zero and multi-batch carry propagation.
 
+### Console output
+
+`gruby ext build -o terminal.grubyext io-console@0.9.6` compiles the
+upstream ANSI cursor, erase and scroll methods. Resumable calls send
+output to the guest IO receiver. No host terminal descriptor is shared.
+`IO.console` returns nil and `io/console/size` uses the gem's fallback.
+Input, raw mode and restoration of terminal attributes remain unsupported.
+Run `sh scripts/test-io-console.sh` for both modes with GC in the receiver.
+
 ## Choosing a backend
 
 As in [gperl](https://github.com/goccy/go-perl/blob/98469560e8d967bddbb5c710f672078a6c3ad5ed/internal/gperl/install.go#L219-L250),
