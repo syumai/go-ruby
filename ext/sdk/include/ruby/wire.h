@@ -27,6 +27,10 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
   }
   VALUE v;
   switch (in[0]) {
+  case 'k':
+  case 'l':
+  case 'K':
+  case 'L':
   case 'a':
   case 'h':
   case 'A':
@@ -35,12 +39,22 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
     if (len < 4)
       g_fail();
     memcpy(&size, data, 4);
-    if (size > 4096 || ((in[0] & ~32) == 'H' && size % 2))
+    char kind = in[0] & ~32;
+    bool graph = kind == 'K' || kind == 'L';
+    if (graph)
+      kind = kind == 'K' ? 'H' : 'A';
+    if (size > 4096 || (kind == 'H' && size % 2))
       g_fail();
     int left = len - 4;
     data += 4;
     v = rb_ary_new2(size);
-    v->type = in[0] & ~32;
+    v->type = kind;
+    if (graph) {
+      if (gruby_sdk_state.nrefs >= 4096)
+        g_fail();
+      v->ref = gruby_sdk_state.nrefs + 1;
+      gruby_sdk_state.refs[gruby_sdk_state.nrefs++] = v;
+    }
     for (uint32_t i = 0; i < size; i++)
       g_push(v, g_decode(&data, &left, depth + 1));
     if (left || gruby_sdk_state.saved + size > 4096)
@@ -50,6 +64,8 @@ static VALUE g_decode(unsigned char **cursor, int *remaining, int depth) {
     v->original_len = size;
     memcpy(v->original, v->items, size * sizeof(VALUE));
     gruby_sdk_state.saved += size;
+    if (graph)
+      return v;
     break;
   }
   case 'u':

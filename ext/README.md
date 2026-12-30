@@ -110,8 +110,10 @@ Older packages keep the protocol they were compiled against.
 The [collection API](sdk/include/ruby/objects.h) supports array indexing,
 store, push, pop, shift, unshift and clear. Hash operations include lookup,
 assignment, delete, clear and iteration. Symbol, string and numeric keys
-are distinct. Lookup uses primitive equality or object identity. Custom
-Ruby `hash` and `eql?` callbacks and cyclic inputs are unsupported.
+are distinct. Protocol 6 preserves cycles in input arrays and hashes and
+compares container keys structurally. Lookup tracks pairs of ancestors
+and limits comparisons to 65,536 per lookup. New cyclic containers built
+entirely in C and custom Ruby `hash` and `eql?` callbacks are unsupported.
 
 The SDK presents a call-local array of native `VALUE` handles. Writes
 through `RARRAY_PTR` and the collection APIs are committed on successful

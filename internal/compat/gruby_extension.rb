@@ -29,12 +29,20 @@ module GrubyExtension
       if @refs.key?(value)
         return record("r", [@refs[value]].pack("V"))
       end
+      # Protocol 6 assigns container IDs before walking children, so a
+      # child can refer to an ancestor through a normal identity handle.
+      graph = @managed == :graph && (Array === value || Hash === value)
+      remember(value) if graph
       tag, data = encode_value(value, depth)
+      remember(value) unless graph
+      record(tag, data)
+    end
+
+    def remember(value)
       raise ArgumentError, "too many extension values" if @next >= 4096
       @roots << value if @roots
       @refs[value] = @next
       @next += 1
-      record(tag, data)
     end
 
     def encode_value(value, depth)
@@ -54,6 +62,7 @@ module GrubyExtension
         body = [values.size].pack("V")
         values.each { |item| body << encode(item, depth + 1) }
         kind = hash ? "H" : "A"
+        kind = hash ? "K" : "L" if @managed == :graph
         [@roots && value.frozen? ? kind.downcase : kind, body]
       when Symbol
         raise TypeError if !@roots && depth.zero?
@@ -108,7 +117,7 @@ module GrubyExtension
     end
 
     def record(tag, data)
-      @bytes += 6 + (%w[A H a h].include?(tag) ? 4 : data.bytesize)
+      @bytes += 6 + (%w[A H a h K L k l].include?(tag) ? 4 : data.bytesize)
       raise ArgumentError, "extension input exceeds 64 KiB" if @bytes > 65536
       tag.b + [data.bytesize].pack("V") + data + "\0"
     end
@@ -142,6 +151,10 @@ module GrubyExtension
       Thread.current[:gruby_call_depth] = depth
       __native_call(name, index, "X", []) if pending
     end
+  end
+
+  def self.graph(name, index, args)
+    objects(name, index, args, :graph)
   end
 
   def self.managed(name, index, args)

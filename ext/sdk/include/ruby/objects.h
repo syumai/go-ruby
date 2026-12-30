@@ -77,7 +77,13 @@ static inline VALUE g_symbol(const char *s) {
   v->type = T_SYMBOL;
   return v;
 }
-static inline int g_equal_depth(VALUE a, VALUE b, int depth) {
+typedef struct {
+  VALUE left[16], right[16];
+  unsigned remaining;
+} g_comparison;
+static inline int g_equal_depth(VALUE a, VALUE b, int depth, g_comparison *ctx) {
+  if (!ctx->remaining--)
+    g_fail();
   if (a == b)
     return 1;
   if (TYPE(a) != TYPE(b))
@@ -87,20 +93,25 @@ static inline int g_equal_depth(VALUE a, VALUE b, int depth) {
   if (RB_INTEGER_TYPE_P(a))
     return a->number == b->number;
   if (TYPE(a) == T_ARRAY || TYPE(a) == T_HASH) {
+    for (int i = 0; i < depth; i++)
+      if (ctx->left[i] == a && ctx->right[i] == b)
+        return 1;
     if (a->len != b->len || depth >= 16)
       return 0;
+    ctx->left[depth] = a;
+    ctx->right[depth] = b;
     if (TYPE(a) == T_ARRAY) {
       for (size_t i = 0; i < a->len; i++)
-        if (!g_equal_depth(a->items[i], b->items[i], depth + 1))
+        if (!g_equal_depth(a->items[i], b->items[i], depth + 1, ctx))
           return 0;
     } else {
       for (size_t i = 0; i < a->len; i += 2) {
         size_t j = 0;
         while (j < b->len &&
-               !g_equal_depth(a->items[i], b->items[j], depth + 1))
+               !g_equal_depth(a->items[i], b->items[j], depth + 1, ctx))
           j += 2;
         if (j == b->len || !g_equal_depth(a->items[i + 1], b->items[j + 1],
-                                          depth + 1))
+                                          depth + 1, ctx))
           return 0;
       }
     }
@@ -117,8 +128,9 @@ static inline VALUE rb_hash_new(void) {
 }
 static inline size_t g_position(VALUE h, VALUE key) {
   Check_Type(h, T_HASH);
+  g_comparison ctx = {.remaining = 65536};
   for (size_t i = 0; i < h->len; i += 2)
-    if (g_equal_depth(h->items[i], key, 0))
+    if (g_equal_depth(h->items[i], key, 0, &ctx))
       return i;
   return h->len;
 }

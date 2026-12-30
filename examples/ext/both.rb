@@ -13,7 +13,19 @@ raise unless Flags.collect(values) == values
 end
 cyclic = []
 cyclic << cyclic
-[cyclic, [nil] * 4097, Array.new(4096) { |i| i }].each do |input|
+raise unless Flags.collect(cyclic).first.equal?(cyclic)
+mirror = []
+mirror << mirror
+raise unless Flags.lookup({cyclic => 9}, mirror) == 9
+loop_hash = {}
+loop_hash[:self] = loop_hash
+raise unless Flags.lookup(loop_hash, :self).equal?(loop_hash)
+mixed = [loop_hash]
+loop_hash[:array] = mixed
+raise unless Flags.lookup(loop_hash, :array).equal?(mixed)
+Flags.direct(mixed, {7 => mixed})
+raise unless mixed.first.equal?(mixed)
+[[nil] * 4097, Array.new(4096) { |i| i }].each do |input|
   begin
     Flags.collect(input)
     raise "oversized argument accepted"
