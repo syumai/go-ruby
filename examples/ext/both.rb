@@ -184,3 +184,27 @@ end
 item = Object.new
 result = Flags.collect(NestedArray.new([item, item]))
 raise unless result.all? { |v| v.equal?(item) }
+
+pair = Flags::Pair.new
+raise unless pair.values == [nil, nil, 0]
+shared = ["saved"]
+raise unless pair.replace(shared, shared).equal?(pair)
+shared = nil
+3.times { GC.start }
+a, b, n = pair.values
+raise unless a.equal?(b) && a == ["saved"] && n == 1
+pair.replace(pair, nil)
+GC.start
+raise unless pair.values == [pair, nil, 2]
+begin
+  pair.replace(:updated, false)
+  raise "missing pair exception"
+rescue ArgumentError
+  raise unless pair.values == [:updated, false, 3]
+end
+begin
+  pair.freeze.replace(nil, nil)
+  raise "frozen pair accepted a mutation"
+rescue FrozenError
+  raise unless pair.values == [:updated, false, 3]
+end

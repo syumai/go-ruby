@@ -15,9 +15,16 @@ typedef struct g_value {
   char type;
   char *ptr;
   size_t len;
-  int64_t number;
-  double real;
-  struct g_value **items;
+  union {
+    int64_t number;
+    double real;
+    struct g_value **items;
+    struct {
+      const size_t *edges;
+      char *payload;
+      struct g_value *next_data;
+    };
+  };
   size_t capacity;
   char encoding;
   bool borrowed, frozen;
@@ -57,6 +64,7 @@ typedef struct {
   struct g_value yes, no;
   VALUE slots[4096], refs[4096];
   int used, nrefs;
+  VALUE declared;
   char error[1024];
   VALUE classes[32], bases[32];
   int nclasses;
@@ -103,7 +111,8 @@ static inline VALUE g_value_new(char type) {
   if (gruby_sdk_state.count >= 4096)
     g_fail();
   VALUE v = &gruby_sdk_state.values[gruby_sdk_state.count++];
-  *v = (struct g_value){.type = type};
+  *v = (struct g_value){.type = type, .edges = NULL, .payload = NULL,
+                        .next_data = NULL};
   return v;
 }
 #define Qnil ((VALUE)0)

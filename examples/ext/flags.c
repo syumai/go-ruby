@@ -112,6 +112,39 @@ static VALUE count_calls(VALUE self) {
   int *calls = gruby_vm_data(sizeof(int), release_count);
   return INT2NUM(++*calls);
 }
+typedef struct {
+  VALUE first;
+  long updates;
+  VALUE last;
+} pair_box;
+RUBY_REFERENCES(pair_edges) = {
+    RUBY_REF_EDGE(pair_box, first),
+    RUBY_REF_EDGE(pair_box, last),
+    RUBY_REF_END
+};
+static const rb_data_type_t pair_type = {
+    "flags/pair",
+    {RUBY_REFS_LIST_PTR(pair_edges), RUBY_TYPED_DEFAULT_FREE},
+    NULL, NULL, RUBY_TYPED_DECL_MARKING | RUBY_TYPED_WB_PROTECTED};
+static VALUE allocate_pair(VALUE klass) {
+  pair_box *p;
+  return TypedData_Make_Struct(klass, pair_box, &pair_type, p);
+}
+static VALUE pair_set(VALUE self, VALUE first, VALUE last) {
+  pair_box *p;
+  TypedData_Get_Struct(self, pair_box, &pair_type, p);
+  RB_OBJ_WRITE(self, &p->first, first);
+  p->last = last;
+  p->updates++;
+  if (last == Qfalse)
+    rb_raise(rb_eArgError, "pair changed");
+  return self;
+}
+static VALUE pair_read(VALUE self) {
+  pair_box *p;
+  TypedData_Get_Struct(self, pair_box, &pair_type, p);
+  return rb_ary_new_from_args(3, p->first, p->last, LONG2NUM(p->updates));
+}
 static void register_objects(VALUE flags) {
   gruby_define_callback_method(flags, "calculate", calculate, 2);
   rb_define_singleton_method(flags, "count_calls", count_calls, 0);
@@ -126,4 +159,8 @@ static void register_objects(VALUE flags) {
   rb_define_method(klass, "recall", recall, 0);
   rb_define_singleton_method(flags, "edit", edit, 3);
   rb_define_singleton_method(flags, "direct", direct, 2);
+  VALUE pair = rb_define_class_under(flags, "Pair", rb_cObject);
+  rb_define_alloc_func(pair, allocate_pair);
+  rb_define_method(pair, "replace", pair_set, 2);
+  rb_define_method(pair, "values", pair_read, 0);
 }

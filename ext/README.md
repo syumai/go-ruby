@@ -156,11 +156,23 @@ bytes directly in linear memory. Check `rb_check_frozen(self)` before
 writing. The SDK checks the extension, type name and struct size. Choose
 a distinct type name for each layout.
 
-The guest GC frees the payload. Never store native pointers, Ruby
+The guest GC frees the payload. Never store native pointers, undeclared
 `VALUE` handles or external resources in it. Custom mark, compact and
 free callbacks are rejected. Use a null free callback or
-`RUBY_TYPED_DEFAULT_FREE`. See [Flags::Counter](../examples/ext/flags.c)
-and its [Ruby tests](../examples/ext/both.rb).
+`RUBY_TYPED_DEFAULT_FREE`.
+
+For structs containing Ruby objects, declare each aligned `VALUE` field
+once using `RUBY_REFERENCES`, `RUBY_REF_EDGE` and `RUBY_REF_END`. Pass
+`RUBY_REFS_LIST_PTR` as the mark function with `RUBY_TYPED_DECL_MARKING`.
+Leave references nil in the allocator. Assign them from initialize or
+later methods. Use `TypedData_Get_Struct` on each call. The SDK restores
+the fields in a temporary copy, keeps references in guest-managed slots
+and writes the remaining bytes back with pointer fields zeroed. Changes
+are committed at method return or on Ruby exceptions. The copy counts
+toward the 64 KiB call workspace. Avoid direct raw payload access and
+manual reference slots for these layouts.
+See [Flags::Pair and Flags::Counter](../examples/ext/flags.c)
+and their [Ruby tests](../examples/ext/both.rb).
 
 ## Wasm prelink
 

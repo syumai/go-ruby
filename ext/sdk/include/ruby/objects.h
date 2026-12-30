@@ -201,28 +201,89 @@ typedef struct rb_data_type_struct {
   uintptr_t flags;
 } rb_data_type_t;
 #define RUBY_TYPED_FREE_IMMEDIATELY 1
+#define RUBY_TYPED_DECL_MARKING 2
+#define RUBY_TYPED_WB_PROTECTED 4
+typedef void (*RUBY_DATA_FUNC)(void *);
+#define RUBY_REF_EDGE(s, p) offsetof(s, p)
+#define RUBY_REFS_LIST_PTR(l) (RUBY_DATA_FUNC)(uintptr_t)(l)
+#define RUBY_REF_END SIZE_MAX
+#define RUBY_REFERENCES(t) static const size_t t[]
+#define RUBY_REFERENCES_START(t) RUBY_REFERENCES(t) = {
+#define RUBY_REFERENCES_END RUBY_REF_END, };
+static inline VALUE g_obj_write(VALUE obj, VALUE *slot, VALUE item) {
+  *slot = item;
+  return obj;
+}
+#define RB_OBJ_WRITE(obj, slot, item) g_obj_write(obj, (VALUE *)(slot), item)
 #define RUBY_TYPED_DEFAULT_FREE free
 #define rb_define_alloc_func(klass, fn)                                        \
   rb_define_singleton_method(klass, "__gruby_allocate", fn, 0)
-static inline VALUE g_make_data(VALUE klass, const rb_data_type_t *t,
-                                size_t size) {
-  if (t->function.dmark || t->function.dcompact ||
+static inline char *g_data_storage(size_t size) {
+  size_t alignment = _Alignof(max_align_t);
+  gruby_sdk_state.offset =
+      (gruby_sdk_state.offset + alignment - 1) & ~(alignment - 1);
+  if (gruby_sdk_state.offset + size > sizeof(gruby_sdk_state.strings))
+    g_fail();
+  char *ptr = gruby_sdk_state.strings + gruby_sdk_state.offset;
+  gruby_sdk_state.offset += size;
+  return ptr;
+}
+
+static inline const size_t *g_edges(const rb_data_type_t *t, size_t size) {
+  int declared = (t->flags & RUBY_TYPED_DECL_MARKING) != 0;
+  if (!!t->function.dmark != declared || t->function.dcompact ||
       (t->function.dfree && t->function.dfree != free))
     rb_raise(rb_eTypeError, "native callbacks cannot outlive the guest call");
+  if (!declared)
+    return NULL;
+  const size_t *edges = (const size_t *)(uintptr_t)t->function.dmark;
+  unsigned char seen[1024] = {0};
+  for (size_t i = 0; edges[i] != RUBY_REF_END; i++) {
+    size_t off = edges[i], slot = off / sizeof(VALUE);
+    if (i >= 4096 || off % sizeof(VALUE) || slot >= size / sizeof(VALUE) ||
+        slot >= sizeof(seen) * 8 || (seen[slot / 8] & (1 << (slot % 8))))
+      rb_raise(rb_eTypeError, "invalid TypedData reference offset");
+    seen[slot / 8] |= 1 << (slot % 8);
+  }
+  return edges;
+}
+
+// A declared layout uses a call-local copy. Only non-reference bytes and
+// zeroed pointer slots can cross into linear memory.
+static inline void g_flush_data(int raising) {
+  while (gruby_sdk_state.declared) {
+    VALUE v = gruby_sdk_state.declared;
+    gruby_sdk_state.declared = v->next_data;
+    if (raising && v->frozen)
+      continue;
+    for (size_t i = 0; v->edges[i] != RUBY_REF_END; i++) {
+      char *field = v->ptr + v->edges[i];
+      VALUE item;
+      memcpy(&item, field, sizeof(item));
+      if (item != rb_ary_entry(v->roots, i)) {
+        rb_check_frozen(v);
+        rb_ary_store(v->roots, i, item);
+      }
+      memset(field, 0, sizeof(item));
+    }
+    if (memcmp(v->payload, v->ptr, v->len)) {
+      rb_check_frozen(v);
+      memcpy(v->payload, v->ptr, v->len);
+    }
+  }
+}
+
+static inline VALUE g_make_data(VALUE klass, const rb_data_type_t *t,
+                                size_t size) {
   if (size > 65535 || !t->wrap_struct_name)
     g_fail();
   VALUE v = g_value_new(T_DATA);
   v->klass = klass->ptr;
   v->tag = t->wrap_struct_name;
   v->len = size;
-  size_t alignment = _Alignof(max_align_t);
-  gruby_sdk_state.offset =
-      (gruby_sdk_state.offset + alignment - 1) & ~(alignment - 1);
-  if (gruby_sdk_state.offset + size > sizeof(gruby_sdk_state.strings))
-    g_fail();
-  v->ptr = gruby_sdk_state.strings + gruby_sdk_state.offset;
+  v->edges = g_edges(t, size);
+  v->ptr = g_data_storage(size);
   memset(v->ptr, 0, size);
-  gruby_sdk_state.offset += size;
   return v;
 }
 #define TypedData_Make_Struct(klass, type, desc, var)                          \
@@ -237,6 +298,24 @@ static inline int rb_typeddata_is_kind_of(VALUE v, const rb_data_type_t *t) {
 static inline void *g_get_data(VALUE v, const rb_data_type_t *t, size_t size) {
   if (!rb_typeddata_is_kind_of(v, t) || v->len != size)
     rb_raise(rb_eTypeError, "incompatible native data");
+  const size_t *edges = g_edges(t, size);
+  if (v->edges && v->edges != edges)
+    rb_raise(rb_eTypeError, "inconsistent TypedData layout");
+  if (edges && v->borrowed && !v->payload) {
+    if (!v->roots)
+      g_fail();
+    char *scratch = g_data_storage(size);
+    memcpy(scratch, v->ptr, size);
+    for (size_t i = 0; edges[i] != RUBY_REF_END; i++) {
+      VALUE item = rb_ary_entry(v->roots, i);
+      memcpy(scratch + edges[i], &item, sizeof(item));
+    }
+    v->payload = v->ptr;
+    v->ptr = scratch;
+    v->edges = edges;
+    v->next_data = gruby_sdk_state.declared;
+    gruby_sdk_state.declared = v;
+  }
   return v->ptr;
 }
 #define TypedData_Get_Struct(v, type, t, var)                                  \

@@ -9,6 +9,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
   static int ready;
   static size_t start, values;
   gruby_sdk_state.error[0] = 0;
+  gruby_sdk_state.declared = NULL;
   volatile int entered = 0;
   if (setjmp(gruby_sdk_state.trap)) {
     size_t len = strlen(gruby_sdk_state.error);

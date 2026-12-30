@@ -192,6 +192,13 @@ static int g_encode(VALUE v, unsigned char *out, int cap, int depth) {
       memcpy(out + 1, &v->number, 8);
     return 9;
   case T_DATA: {
+    // New objects have no guest root array until allocation completes.
+    for (size_t i = 0; v->edges && v->edges[i] != RUBY_REF_END; i++) {
+      VALUE item;
+      memcpy(&item, v->ptr + v->edges[i], sizeof(item));
+      if (item)
+        rb_raise(rb_eTypeError, "assign references in initialize");
+    }
     size_t k = strlen(v->klass) + 1, t = strlen(v->tag) + 1;
     if (1 + k + t + v->len > (size_t)cap)
       g_fail();
@@ -249,6 +256,7 @@ static int g_encode(VALUE v, unsigned char *out, int cap, int depth) {
 // Return changed slot lists in the guest result buffer. Nested references
 // use the guest's identity table, never a native VALUE pointer.
 static int g_changes(unsigned char *out, int cap, int raising) {
+  g_flush_data(raising);
   int used = 0;
   for (int i = 0; i < gruby_sdk_state.nrefs; i++) {
     VALUE v = gruby_sdk_state.refs[i];
