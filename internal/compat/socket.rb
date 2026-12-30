@@ -1,12 +1,11 @@
-# Guest-local IPv4 loopback. No DNS, host descriptors or network access.
+# Guest-local streams and datagrams. No host descriptors or network access.
 class SocketError < StandardError; end
 class BasicSocket < IO
-  Address = Struct.new(:ip_address, :ip_port)
   CAPACITY = 65536
-  BINDINGS = {tcp: {}, udp: {}}
+  BINDINGS = {tcp: {}, udp: {}, unix: {}}
 
-  def self.open(*args)
-    socket = new(*args)
+  def self.open(*args, **kwargs)
+    socket = new(*args, **kwargs)
     return socket unless block_given?
     begin
       yield socket
@@ -20,7 +19,7 @@ class BasicSocket < IO
   def close
     return if closed?
     @closed = true
-    BINDINGS[@bound].delete(@local.ip_port) if @bound
+    BINDINGS[@bound].delete(@local.unix_path || @local.ip_port) if @bound
     @pending&.each(&:close)
     @pending&.clear
     nil
@@ -28,11 +27,18 @@ class BasicSocket < IO
 
   def local_address
     check_open
-    @local || Address.new("0.0.0.0", 0)
+    @local || Addrinfo.new("0.0.0.0", 0)
+  end
+
+  def remote_address
+    check_open
+    @remote || raise(Errno::ENOTCONN)
   end
 
   def closed_read? = closed?
   def closed_write? = closed?
+  def wait_readable(timeout = nil) = IO.select([self], nil, nil, timeout) && self
+  def wait_writable(timeout = nil) = IO.select(nil, [self], nil, timeout) && self
   def flush = self
   def to_io = self
   def fileno = raise(Errno::EBADF)
@@ -49,12 +55,13 @@ class BasicSocket < IO
     end
     port = Integer(port)
     raise SocketError, "invalid port" unless (0..65535).cover?(port)
-    Address.new("127.0.0.1", port).freeze
+    Addrinfo.new("127.0.0.1", port, UDPSocket === self ? Socket::SOCK_DGRAM : Socket::SOCK_STREAM)
   end
 
   def bind_guest(kind, host, port)
     check_open
     raise Errno::EINVAL if @bound
+    host = "127.0.0.1" if host == "0.0.0.0"
     address = endpoint(host, port)
     bindings = BINDINGS.fetch(kind)
     if address.ip_port.zero?
@@ -69,7 +76,11 @@ class BasicSocket < IO
   end
 end
 
+require_relative "gruby_socket/options"
+require_relative "gruby_socket/address"
+
 class IPSocket < BasicSocket
+  def self.getaddress(host) = Addrinfo.ip(host).ip_address
   def addr(reverse_lookup = nil)
     a = local_address
     ["AF_INET", a.ip_port, a.ip_address, a.ip_address]
@@ -79,14 +90,67 @@ class IPSocket < BasicSocket
     a = remote_address
     ["AF_INET", a.ip_port, a.ip_address, a.ip_address]
   end
-
-  def remote_address
-    check_open
-    @remote || @peer&.local_address || raise(Errno::ENOTCONN)
-  end
 end
 
 module GuestStreamSocket
+  def sync = true
+  def wait(*args)
+    numeric = args.length == 2 && Integer === args.first && !args.last.is_a?(Symbol)
+    if numeric
+      mask, timeout = args
+    else
+      timeout = args.shift if args.first.nil? || Numeric === args.first
+      mask = 0
+      args.each do |mode|
+        mask |= case mode
+                when :r, :read, :readable then IO::READABLE
+                when :w, :write, :writable then IO::WRITABLE
+                when :rw, :read_write then IO::READABLE | IO::WRITABLE
+                else raise ArgumentError, "invalid wait mode"
+                end
+      end
+      mask = IO::READABLE if mask.zero?
+    end
+    readers = (mask & IO::READABLE).zero? ? [] : [self]
+    writers = (mask & IO::WRITABLE).zero? ? [] : [self]
+    result = IO.select(readers, writers, nil, timeout)
+    return nil unless result
+    return self unless numeric
+    (result[0].empty? ? 0 : IO::READABLE) | (result[1].empty? ? 0 : IO::WRITABLE)
+  end
+
+  def recv_nonblock(length, flags = 0, buffer = nil, exception: true)
+    raise NotImplementedError unless flags.zero?
+    read_nonblock(length, buffer, exception: exception)
+  rescue EOFError
+    nil
+  end
+  def recvfrom_nonblock(*args, **opts)
+    data = recv_nonblock(*args, **opts)
+    String === data ? [data, remote_address] : data
+  end
+  def recvmsg_nonblock(length = 4096, flags = 0, exception: true)
+    data = recv_nonblock(length, flags, exception: exception)
+    String === data ? [data, remote_address, 0] : data
+  end
+  def sendmsg_nonblock(bytes, flags = 0, exception: true)
+    raise NotImplementedError unless flags.zero?
+    write_nonblock(bytes, exception: exception)
+  end
+
+  def self.pair(klass)
+    a, b = klass.allocate, klass.allocate
+    a.__send__(:attach, b, Addrinfo.unix(""))
+    b.__send__(:attach, a, Addrinfo.unix(""))
+    return [a, b] unless block_given?
+    begin
+      yield a, b
+    ensure
+      a.close
+      b.close
+    end
+  end
+
   attr_accessor :timeout
   def guest_readable? = @peer && (!@input.empty? || @peer.closed_write?)
   def guest_writable? = @peer && (@peer.closed? || @peer.input.bytesize < CAPACITY)
@@ -115,8 +179,6 @@ module GuestStreamSocket
     nil
   end
 
-  def wait_readable(timeout = nil) = IO.select([self], nil, nil, timeout) && self
-  def wait_writable(timeout = nil) = IO.select(nil, [self], nil, timeout) && self
 
   def readpartial(n, buf = nil)
     wait_readable if n > 0 && !guest_readable?
@@ -241,7 +303,9 @@ module GuestStreamSocket
 
   CAPACITY = BasicSocket::CAPACITY
   attr_reader :input
-  def attach(peer, address)
+  def attach(peer, address, remote = address)
+    @remote = remote
+    @family = address.afamily
     @local, @peer, @input = address, peer, +"".b
   end
 
@@ -250,44 +314,55 @@ module GuestStreamSocket
     raise Errno::EISCONN if @peer
     address = endpoint(host, port)
     server = BasicSocket::BINDINGS[:tcp][address.ip_port]
-    raise NotImplementedError, "network sockets unavailable" unless server
-    peer = TCPSocket.allocate
-    attach(peer, endpoint(host, rand(49152..65535)))
-    peer.attach(self, address)
+    raise NotImplementedError, "network sockets unavailable" unless server && server.respond_to?(:enqueue)
+    connect_pair(server, @local || endpoint(host, rand(49152..65535)), address, TCPSocket)
+  end
+
+  def connect_unix(path)
+    check_open
+    raise Errno::EISCONN if @peer
+    server = BasicSocket::BINDINGS[:unix][File.expand_path(path)]
+    raise Errno::ENOENT unless server
+    connect_pair(server, Addrinfo.unix(""), server.local_address, UNIXSocket)
+  end
+
+  def connect_pair(server, local, remote, klass)
+    peer = (Socket === server ? Socket : klass).allocate
+    peer.attach(self, remote, local)
     server.enqueue(peer)
+    attach(peer, local, remote)
     0
   end
 end
 
 class TCPSocket < IPSocket
   alias connect_address local_address
-  def sync = true
-  # Guest streams always deliver writes immediately, without a Nagle queue.
-  def setsockopt(level, option, value)
-    check_open
-    raise Errno::ENOPROTOOPT unless [:TCP, Socket::IPPROTO_TCP].include?(level) &&
-      [:NODELAY, Socket::TCP_NODELAY].include?(option) && [true, 1].include?(value)
-    0
-  end
   include GuestStreamSocket
-  def initialize(host, port, local_host = nil, local_port = nil)
-    raise NotImplementedError, "local bind unavailable" if local_host || local_port
+  def initialize(host, port, local_host = nil, local_port = nil, fast_fallback: nil,
+                 resolv_timeout: nil, connect_timeout: nil, open_timeout: nil)
+    bind_guest(:tcp, local_host || "127.0.0.1", local_port || 0) if local_host || local_port
     connect_guest(host, port)
+  rescue Exception
+    close
+    raise
   end
 end
 
-class TCPServer < TCPSocket
-  def initialize(host, port = nil)
-    host, port = "127.0.0.1", host unless port
-    @pending = []
-    bind_guest(:tcp, host, port)
+module GuestListener
+  def listen(backlog)
+    check_open
+    @backlog = backlog.to_int.clamp(1, Socket::SOMAXCONN)
+    @pending ||= []
+    0
   end
-
   def guest_readable? = !@pending.empty?
   def guest_writable? = false
   def accept_nonblock(exception: true)
     check_open
-    return @pending.shift unless @pending.empty?
+    unless @pending.empty?
+      socket = @pending.shift
+      return Socket === self ? [socket, socket.remote_address] : socket
+    end
     raise IO::EAGAINWaitReadable if exception
     :wait_readable
   end
@@ -303,8 +378,17 @@ class TCPServer < TCPSocket
 
   def enqueue(peer)
     check_open
-    raise Errno::ECONNREFUSED if @pending.size >= 128
+    raise Errno::ECONNREFUSED if @pending.size >= @backlog
     @pending << peer
+  end
+end
+
+class TCPServer < TCPSocket
+  include GuestListener
+  def initialize(host, port = nil)
+    host, port = "127.0.0.1", host unless port
+    bind_guest(:tcp, host || "127.0.0.1", port)
+    listen(Socket::SOMAXCONN)
   end
 end
 
@@ -333,7 +417,13 @@ class UDPSocket < IPSocket
     raise Errno::EDESTADDRREQ unless target
     raise Errno::EMSGSIZE if bytes.bytesize > 65507
     bind("127.0.0.1", 0) unless @bound
-    BINDINGS[:udp][target.ip_port]&.enqueue(bytes.b, @local)
+    if (recipient = BINDINGS[:udp][target.ip_port])
+      recipient.enqueue(bytes.b, @local)
+    elsif target.ip_port == 53
+      require_relative "gruby_socket/loopback_dns"
+      reply = GuestLoopbackDNS.reply(bytes.b)
+      enqueue(reply, target) if reply
+    end
     bytes.bytesize
   end
 
@@ -363,31 +453,97 @@ end
 
 class Socket < BasicSocket
   include GuestStreamSocket
-  def self.gethostname = "localhost"
-  def self.tcp(*args, &block) = TCPSocket.open(*args, &block)
-  AF_UNSPEC = 0
-  AF_INET = 2
-  AF_INET6 = 10
-  SOCK_STREAM = 1
-  IPPROTO_TCP = 6
-  TCP_NODELAY = 1
-  SOL_SOCKET = 1
-  SO_ERROR = 4
-  def initialize(family, type, protocol = 0)
-    raise NotImplementedError, "network sockets unavailable" unless [family, type, protocol] == [AF_INET, SOCK_STREAM, 0]
+  class << self
+    attr_accessor :tcp_fast_fallback
+    def gethostname = "localhost"
+    def ip_address_list = [Addrinfo.ip("127.0.0.1")]
+    def tcp(host, port, local_host = nil, local_port = nil, connect_timeout: nil,
+            resolv_timeout: nil, fast_fallback: nil, open_timeout: nil)
+      socket = new(AF_INET, SOCK_STREAM)
+      begin
+        socket.bind(Addrinfo.tcp(local_host || "127.0.0.1", local_port || 0)) if local_host || local_port
+        socket.__send__(:connect_guest, host, port)
+        return socket unless block_given?
+        # Give a waiting listener a chance to accept before a short block
+        # closes the client, as a blocking connect would do on CRuby.
+        Thread.pass if defined?(GuestProcess::Task)
+        yield socket
+      rescue Exception
+        socket.close
+        raise
+      ensure
+        socket.close if block_given?
+      end
+    end
+    def sockaddr_un(path)
+      raise ArgumentError, "invalid UNIX address" if path.include?("\0") || path.bytesize > 107
+      [AF_UNIX, path].pack("SZ108")
+    end
+    def pair(family, type, protocol = 0, &block)
+      raise NotImplementedError unless Option.number(family, "AF_") == AF_UNIX &&
+        Option.number(type, "SOCK_") == SOCK_STREAM && protocol.zero?
+      GuestStreamSocket.pair(self, &block)
+    end
   end
+  self.tcp_fast_fallback = true
+
+  def initialize(family, type, protocol = 0)
+    @family = Option.number(family, "AF_")
+    unless [AF_INET, AF_UNIX].include?(@family) && Option.number(type, "SOCK_") == SOCK_STREAM &&
+        [0, IPPROTO_TCP].include?(protocol)
+      raise NotImplementedError, "network sockets unavailable"
+    end
+  end
+
+  def bind(address)
+    raise Errno::EAFNOSUPPORT unless address.afamily == @family
+    raise NotImplementedError unless @family == AF_INET
+    bind_guest(:tcp, *address.ip_unpack)
+  end
+
+  def listen(backlog)
+    check_open
+    raise Errno::EINVAL unless @bound
+    extend GuestListener
+    listen(backlog)
+  end
+
   def connect_nonblock(address, exception: true)
+    if @family == AF_UNIX
+      family, path = address.unpack("SZ108")
+      raise Errno::EAFNOSUPPORT unless family == AF_UNIX
+      return connect_unix(path)
+    end
     connect_guest(address.ip_address, address.ip_port)
     raise Errno::EINPROGRESS if exception
     :wait_writable
   end
-  def getsockopt(level, name)
-    raise NotImplementedError unless level == SOL_SOCKET && name == SO_ERROR
-    [0].pack("i")
+end
+
+class UNIXSocket < BasicSocket
+  include GuestStreamSocket
+  def initialize(path) = connect_unix(path)
+  def addr = ["AF_UNIX", local_address.unix_path]
+  def peeraddr = ["AF_UNIX", remote_address.unix_path]
+  def path = local_address.unix_path
+  def self.pair(type = Socket::SOCK_STREAM, protocol = 0, &block)
+    raise NotImplementedError unless Socket::Option.number(type, "SOCK_") == Socket::SOCK_STREAM && protocol.zero?
+    GuestStreamSocket.pair(self, &block)
   end
 end
-class UNIXSocket < BasicSocket; end
-class UNIXServer < UNIXSocket; end
+
+class UNIXServer < UNIXSocket
+  include GuestListener
+  def initialize(path)
+    path = File.expand_path(path)
+    raise Errno::EADDRINUSE if BINDINGS[:unix].key?(path)
+    @family = Socket::AF_UNIX
+    @local = Addrinfo.unix(path)
+    @bound = :unix
+    BINDINGS[:unix][path] = self
+    listen(Socket::SOMAXCONN)
+  end
+end
 
 # Route guest endpoints through the same readiness predicate for Kernel,
 # IO.select and the upstream NIO Ruby selector.

@@ -44,3 +44,51 @@ UDPSocket.open do |receiver|
     end
   end
 end
+
+Socket.open(:INET, :STREAM) do |s|
+  keepalive = Socket::Option.bool(:INET, :SOCKET, :KEEPALIVE, true)
+  raise unless s.setsockopt(keepalive).zero?
+  raise unless s.getsockopt(Socket::SOL_SOCKET, Socket::SO_KEEPALIVE).bool
+  s.setsockopt(:SOCKET, :KEEPALIVE, false)
+  raise if s.getsockopt(:SOCKET, :KEEPALIVE).bool
+end
+raise unless Socket::Option.linger(true, 5).linger == [true, 5]
+raise unless Socket::Option.byte(:INET, :IP, :TTL, 8).byte == 8
+
+Addrinfo.tcp("127.0.0.1", 0).listen do |listener|
+  listener.local_address.connect_from("127.0.0.1", 0) do |client|
+    peer, address = listener.accept
+    raise unless address == client.local_address && peer.local_address == client.remote_address
+    client.write("guest")
+    raise unless peer.wait(IO::READABLE, 0) == IO::READABLE
+    raise unless peer.read(5) == "guest"
+    peer.close
+  end
+end
+
+UNIXSocket.pair do |a, b|
+  raise unless a.recv_nonblock(1, exception: false) == :wait_readable
+  b.sendmsg_nonblock("pair")
+  b.close_write
+  raise unless a.recv_nonblock(4) == "pair" && a.recv_nonblock(1).nil?
+end
+UNIXServer.open("/tmp/local.sock") do |listener|
+  UNIXSocket.open("/tmp/local.sock") do |client|
+    peer = listener.accept
+    peer.puts("local")
+    raise unless client.gets == "local\n"
+    peer.close
+  end
+end
+begin
+  UNIXSocket.new("/tmp/local.sock")
+  raise "closed UNIX listener remained bound"
+rescue Errno::ENOENT
+end
+
+require "resolv"
+Resolv::DNS.open(nameserver: ["127.0.0.1"]) do |resolver|
+  raise unless resolver.getaddress("localhost").to_s == "127.0.0.1"
+  raise unless resolver.getname("127.0.0.1").to_s == "localhost"
+  raise unless resolver.getaddresses("missing.invalid").empty?
+end

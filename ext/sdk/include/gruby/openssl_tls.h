@@ -4,6 +4,8 @@ word gr_tls_pending(SSL *);
 word gr_tls_number(int n) { return (word)INT2NUM(n); }
 
 word gr_tls_info(SSL *, int);
+word gr_tls_ciphers(SSL *);
+word gr_tls_export(SSL *, word, word, word);
 // Validate a context setting before storing it in Ruby. No native context
 // survives a setter call. Apply the same settings to each new connection.
 static int g_tls_set(SSL *ssl, int op, const char *value) {
@@ -195,6 +197,18 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   case 24: case 25: case 26: case 27: case 28:
     if (!g_tls_set(ssl, op, g_cert_text(arg))) gr_ssl_fail(0);
     return Qnil;
+  case 29: {
+    Check_Type(arg, T_ARRAY);
+    if (RARRAY_LEN(arg) != 3 || !SSL_is_init_finished(ssl)) gr_ssl_fail(0);
+    VALUE label = rb_ary_entry(arg, 0), length = rb_ary_entry(arg, 1);
+    VALUE context = rb_ary_entry(arg, 2);
+    Check_Type(label, T_STRING);
+    if (!NIL_P(context)) Check_Type(context, T_STRING);
+    int bytes = NUM2INT(length);
+    if (bytes < 0 || bytes > 16384) gr_ssl_fail(0);
+    return (VALUE)gr_tls_export(ssl, (word)label, (word)length, (word)context);
+  }
+  case 30: return (VALUE)gr_tls_ciphers(ssl);
   default: rb_raise(rb_eArgError, "unknown TLS operation");
   }
   if (n > 0) return INT2NUM(n);
@@ -207,6 +221,10 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
 }
 
 static VALUE g_tls_options(VALUE self) {
-  return rb_ary_new_from_args(3, LONG2NUM(SSL_OP_ALL),
-      LONG2NUM(SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS), LONG2NUM(SSL_OP_NO_COMPRESSION));
+  SSL_CTX *ctx = SSL_CTX_new(TLS_method());
+  if (!ctx) gr_ssl_fail(0);
+  long defaults = SSL_CTX_get_options(ctx);
+  SSL_CTX_free(ctx);
+  return rb_ary_new_from_args(4, LONG2NUM(SSL_OP_ALL),
+      LONG2NUM(SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS), LONG2NUM(SSL_OP_NO_COMPRESSION), LONG2NUM(defaults));
 }

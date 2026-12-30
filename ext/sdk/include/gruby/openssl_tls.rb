@@ -26,7 +26,7 @@ module OpenSSL::SSL
   VERIFY_FAIL_IF_NO_PEER_CERT = 2
   SSL2_VERSION, SSL3_VERSION = 2, 0x300
   TLS1_VERSION, TLS1_1_VERSION, TLS1_2_VERSION, TLS1_3_VERSION = (0x301..0x304).to_a
-  OP_ALL, OP_DONT_INSERT_EMPTY_FRAGMENTS, OP_NO_COMPRESSION = OpenSSL.__tls_options
+  OP_ALL, OP_DONT_INSERT_EMPTY_FRAGMENTS, OP_NO_COMPRESSION, DEFAULT_OPTIONS = OpenSSL.__tls_options
   class SSLErrorWaitReadable < SSLError
     include IO::WaitReadable
   end
@@ -35,6 +35,7 @@ module OpenSSL::SSL
   end
 
   class SSLContext
+    undef_method :initialize_copy
     attr_accessor :cert, :key, :verify_mode, :verify_hostname, :cert_store, :ca_file,
                   :extra_chain_cert
     attr_reader :ca_path, :min_version, :max_version
@@ -74,7 +75,15 @@ module OpenSSL::SSL
     end
     def each_setting(&block) = @settings&.each(&block)
 
-    def options = @options || OP_ALL
+    def ciphers
+      # Use the same libssl defaults and per-connection settings as handshake.
+      id = OpenSSL.__tls_open(false, nil, nil, VERIFY_NONE)
+      each_setting { |op, value| OpenSSL.__tls(id, op, value) }
+      OpenSSL.__tls(id, 30, nil)
+    ensure
+      OpenSSL.__tls(id, 0, nil) if id
+    end
+    def options = @options || DEFAULT_OPTIONS
     def options=(mask)
       @options = mask || OP_ALL
     end
@@ -92,6 +101,7 @@ module OpenSSL::SSL
 
   remove_const(:SSLSocket)
   class SSLSocket
+    undef_method :initialize_copy
     attr_reader :io
     # A caller may close only the transport. Reclaim those sessions before
     # allocating the next one, without native calls in GC finalizers.
@@ -121,6 +131,9 @@ module OpenSSL::SSL
     def sigalg = native(21)
     def peer_sigalg = native(22)
     def group = native(23)
+    def export_keying_material(label, length, context = nil)
+      native(29, [label.to_str, length.to_int, context&.to_str])
+    end
     def hostname=(value)
       raise SSLError, "SSL session already started" if @id
       @hostname = value

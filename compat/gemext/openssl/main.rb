@@ -219,6 +219,9 @@ end
 
 tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE) do |client, server, transport|
   raise unless client.addr == server.peeraddr && client.peeraddr == server.addr
+  material = client.export_keying_material("EXPERIMENTAL", 32, "context")
+  raise unless material.bytesize == 32 && material == server.export_keying_material("EXPERIMENTAL", 32, "context")
+  raise if material == server.export_keying_material("EXPERIMENTAL", 32, "different")
   raise unless client.cipher == server.cipher && client.cipher[2] > 0
   raise unless client.ssl_version.start_with?("TLS") && client.ssl_version == server.ssl_version
   raise unless server.read_nonblock(1, exception: false) == :wait_readable

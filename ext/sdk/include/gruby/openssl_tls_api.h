@@ -40,3 +40,18 @@ VALUE gr_tls_info(SSL *ssl, int field) {
   default: gr_ssl_fail(0);
   }
 }
+
+static VALUE ossl_ssl_export_keying_material(int, VALUE *, VALUE);
+VALUE gr_tls_export(SSL *ssl, VALUE label, VALUE length, VALUE context) {
+  VALUE argv[] = {label, length, context};
+  return ossl_ssl_export_keying_material(3, argv, (VALUE)ssl);
+}
+
+static VALUE ossl_ssl_cipher_to_ary(const SSL_CIPHER *);
+VALUE gr_tls_ciphers(SSL *ssl) {
+  STACK_OF(SSL_CIPHER) *list = SSL_get_ciphers(ssl);
+  VALUE result = gr_ssl_array();
+  for (int i = 0; i < sk_SSL_CIPHER_num(list); ++i)
+    gr_ssl_push(result, ossl_ssl_cipher_to_ary(sk_SSL_CIPHER_value(list, i)));
+  return result;
+}

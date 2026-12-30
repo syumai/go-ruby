@@ -59,9 +59,15 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
   normalization can change markup. Full libxml2 semantics and arbitrary
   Loofah scrubbers remain unsupported.
 * Requiring `socket` enables IPv4 TCP and UDP loopback within one VM.
-  Only `localhost` and `127.0.0.1` resolve to guest endpoints. This cannot
-  reach host listeners, other VMs or external networks. Explicitly close
-  listeners and bound UDP sockets to release their ports. Stream buffers
+  Connections are limited to `localhost` and `127.0.0.1`. Binding to
+  `0.0.0.0` selects guest loopback. UNIX stream pairs and named listeners
+  use a per-VM registry. Paths do not create filesystem nodes. Close
+  listeners and bound sockets explicitly to release names and ports.
+  `Addrinfo` provides endpoint metadata and TCP helpers. Socket options
+  include keepalive and TCP_NODELAY flags. The guest has no kernel timers
+  or Nagle queue, so writes always deliver immediately when space permits.
+  Control messages are data objects only. No host file descriptors cross
+  the VM boundary. Stream buffers
   hold 64 KiB per direction. Nonblocking reads and writes support readiness
   checks via `IO.select` and `Kernel.select`. Mixing guest endpoints with
   other descriptor types in the same select call is unsupported. Empty
@@ -69,6 +75,12 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
   require cooperative tasks. The native OpenSSL extension can exchange
   TLS records over these guest streams. External connections still
   require an explicit host integration.
+* The guest's `/etc/resolv.conf` selects `127.0.0.1`. Unless a guest
+  listener binds UDP port 53, the resolver answers single-question DNS
+  requests up to 512 bytes using Ruby's `Resolv::DNS::Message`. It
+  handles A and AAAA for localhost and PTR for both loopback addresses.
+  Unknown names return NXDOMAIN. IPv6 addresses are metadata only.
+  DNS requests never reach the host resolver or an external nameserver.
 * NIO::Selector supports guest sockets, IO.pipe and StringIO readiness, polling and bounded
   waits in a single-threaded VM. With no timeout, a manually resumed
   nonblocking Fiber yields until readiness or wakeup. ByteBuffer and Monitor adapt nio4r 2.7.5
