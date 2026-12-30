@@ -235,6 +235,11 @@ module GuestProcess
       end
       Task.ready << self
     end
+    def status
+      return nil if @error
+      return false unless alive?
+      @blocked ? "sleep" : "run"
+    end
     def runnable? = alive? && !@blocked&.call
     def suspend(blocked)
       @blocked = blocked
@@ -476,6 +481,14 @@ end
 Thread::Mutex.prepend(GuestProcess::MutexWait)
 
 class Thread
+  def self.pass
+    if Thread.current[:gruby_guest_task]
+      Fiber.yield
+    else
+      GuestProcess::Task.step
+    end
+    nil
+  end
   def self.new(*args, &block) = GuestProcess::Task.new(*args, &block)
   def self.start(*args, &block) = new(*args, &block)
 end

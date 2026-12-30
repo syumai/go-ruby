@@ -3,7 +3,7 @@
 The embedded library includes RubyGems sources, JSON, YAML, Date, BigDecimal,
 StringIO, StringScanner, Ripper, Pathname, zlib and selected encodings.
 Supply vendored pure Ruby dependencies. Dynamic extensions, native threads,
-guest sockets and host subprocesses are unavailable by default. SQL pools
+external network sockets and host subprocesses are unavailable by default. SQL pools
 are opt-in. IO.pipe uses single-threaded streams in the guest filesystem.
 [GuestProcesses](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles) enables cooperative
 tasks and synchronous Ruby children in separate Wasm sessions. Timeout uses cooperative line tracing.
@@ -38,11 +38,21 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
   Queries reparse serialized markup using Go HTML/XML libraries. Parser
   normalization can change markup. Full libxml2 semantics and arbitrary
   Loofah scrubbers remain unsupported.
-* NIO::Selector supports IO.pipe and StringIO readiness, polling and bounded
+* Requiring `socket` enables IPv4 TCP and UDP loopback within one VM.
+  Only `localhost` and `127.0.0.1` resolve to guest endpoints. This cannot
+  reach host listeners, other VMs or external networks. Explicitly close
+  listeners and bound UDP sockets to release their ports. Stream buffers
+  hold 64 KiB per direction. Nonblocking reads and writes support readiness
+  checks via `IO.select` and `Kernel.select`. Mixing guest endpoints with
+  other descriptor types in the same select call is unsupported. Empty
+  reads may raise a wait exception. Blocking accept and indefinite select
+  require cooperative tasks. No TLS handshake is available.
+* NIO::Selector supports guest sockets, IO.pipe and StringIO readiness, polling and bounded
   waits in a single-threaded VM. With no timeout, a manually resumed
   nonblocking Fiber yields until readiness or wakeup. ByteBuffer and Monitor adapt nio4r 2.7.5
-  sources under the [MIT license](../internal/compat/nio/LICENSE.md). No libev,
-  cross-thread wakeups or TCP/UDP sockets are available.
+  sources under the [MIT license](../internal/compat/nio/LICENSE.md). The explicit
+  [nio4r 2.8.1 profile](../ext/README.md#nio4r-byte-buffers) uses its own
+  upstream Ruby selector and native ByteBuffer. Neither profile runs libev.
 * OpenSSL::Random.random_bytes, secure_compare, fixed_length_secure_compare,
   OpenSSL::KDF.hkdf and pbkdf2_hmac are supported alongside the digest, HMAC
   and AES APIs above. Network TLS belongs to the Go host.

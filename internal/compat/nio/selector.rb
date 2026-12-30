@@ -1,5 +1,5 @@
 module NIO
-  # The single-threaded guest can only observe its own pipes and StringIO buffers.
+  # The single-threaded guest can observe guest endpoints and StringIO buffers.
   class Selector
     def self.backends = [:ruby]
     def initialize(backend = :ruby)
@@ -12,7 +12,7 @@ module NIO
     def empty? = @monitors.empty?
     def registered?(io) = @monitors.key?(io)
     def register(io, interests)
-      raise TypeError, "expected StringIO or IO.pipe" unless io.is_a?(StringIO) || io.is_a?(IO::GuestPipe)
+      raise TypeError, "expected StringIO, pipe or guest socket" unless io.is_a?(StringIO) || (io.is_a?(IO) && io.respond_to?(:guest_readable?))
       raise IOError if closed? || io.closed?
       raise ArgumentError if registered?(io) || ![:r, :w, :rw].include?(interests)
       @monitors[io] = Monitor.new(io, interests, self)
@@ -59,8 +59,10 @@ module NIO
     def ready_monitors
       @monitors.filter_map do |io, m|
         raise IOError if io.closed?
-        r = [:r, :rw].include?(m.interests) && !io.closed_read? && (!io.eof? || (io.respond_to?(:writer_closed?) && io.writer_closed?))
-        w = [:w, :rw].include?(m.interests) && !io.closed_write?
+        r = [:r, :rw].include?(m.interests) &&
+          (io.is_a?(StringIO) ? !io.closed_read? && !io.eof? : io.guest_readable?)
+        w = [:w, :rw].include?(m.interests) &&
+          (io.is_a?(StringIO) ? !io.closed_write? : io.guest_writable?)
         m.readiness = r && w ? :rw : r ? :r : w ? :w : nil
         m if m.readiness
       end

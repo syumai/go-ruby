@@ -16,3 +16,16 @@ waiter = Fiber.new { selector.select }
 waiter.resume
 writer.close
 raise unless waiter.resume == [monitor] && monitor.readable?
+
+selector.deregister(reader)
+reader.close
+require "socket"
+TCPServer.open("127.0.0.1", 0) do |listener|
+  monitor = selector.register(listener, :r)
+  raise if selector.select(0)
+  TCPSocket.open("localhost", listener.local_address.ip_port) do |client|
+    raise unless selector.select(0) == [monitor]
+    listener.accept.close
+    raise unless client.read(1).nil?
+  end
+end

@@ -32,6 +32,7 @@ class IO
 
     def seek(*) = raise(Errno::ESPIPE)
     def rewind = raise(Errno::ESPIPE)
+    def guest_offset = IO.instance_method(:pos).bind_call(self)
     def pos = raise(Errno::ESPIPE)
     alias tell pos
   end
@@ -61,6 +62,20 @@ class IO
       raise
     ensure
       File.unlink(path)
+    end
+    reader.define_singleton_method(:guest_readable?) { !eof? || writer.closed? }
+    reader.define_singleton_method(:guest_writable?) { false }
+    writer.define_singleton_method(:guest_readable?) { false }
+    writer.define_singleton_method(:guest_writable?) { reader.closed? || stat.size - reader.guest_offset < 65536 }
+    writer.define_singleton_method(:write_nonblock) do |bytes, exception: true|
+      raise IOError, "closed stream" if closed?
+      raise Errno::EPIPE if reader.closed?
+      available = 65536 - (stat.size - reader.guest_offset)
+      if available <= 0 && !bytes.empty?
+        raise IO::EAGAINWaitWritable if exception
+        next :wait_writable
+      end
+      write(bytes.byteslice(0, [available, 0].max))
     end
     reader.define_singleton_method(:writer_closed?) { writer.closed? }
     reader.define_singleton_method(:read_nonblock) do |length, buffer = nil, exception: true|

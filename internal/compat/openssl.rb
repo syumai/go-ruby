@@ -9,6 +9,22 @@ module OpenSSL
   # Offline clients include this exception in their rescue lists.
   module SSL
     class SSLError < OpenSSLError; end
+    # Allow selectors to inspect the transport. Never pass plaintext through
+    # a socket presented as a secure connection.
+    class SSLSocket
+      attr_reader :io
+      attr_accessor :sync_close
+      def initialize(io, context = nil)
+        @io = io.to_io
+        @sync_close = false
+      end
+      alias to_io io
+      def connect = raise(SSLError, "TLS unavailable")
+      alias accept connect
+      def close
+        @io.close if @sync_close
+      end
+    end
   end
   def self.dispatch(op,key,iv,data,aad='', iterations: 0, length: 0)
     req = {op: op, iterations: iterations, length: length, aad: [aad].pack('m0'), key: [key].pack('m0'), iv: [iv].pack('m0'), data: [data].pack('m0')}

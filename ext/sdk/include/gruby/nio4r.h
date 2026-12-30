@@ -42,10 +42,27 @@ static inline void *g_nio_alloc(size_t n) {
 #define xmalloc g_nio_alloc
 #undef rb_define_method
 #define rb_define_method(m,n,f,a) do { \
-  if (strcmp(n, "each") && strcmp(n, "inspect")) \
-    g_define(m, (!strcmp(n,"read_from") || !strcmp(n,"write_to")) ? "__native_" n : n, (g_func)(f), a, 2); \
+  if (strcmp(n, "each")) \
+    g_define(m, (!strcmp(n,"inspect") || !strcmp(n,"read_from") || !strcmp(n,"write_to")) ? "__native_" n : n, (g_func)(f), a, 2); \
 } while (0)
-#define rb_sprintf(...) (g_fail(), Qnil)
+// Format the guest-owned offsets only. Never expose the native self pointer.
+static inline VALUE g_nio_offsets(int position, int limit, int capacity) {
+  char text[96];
+  int len = snprintf(text, sizeof(text), "@position=%d @limit=%d @capacity=%d", position, limit, capacity);
+  return rb_utf8_str_new(text, len);
+}
+#define rb_sprintf(fmt, klass, ptr, pos, lim, cap) g_nio_offsets(pos, lim, cap)
+#undef StringValue
+#define StringValue(v) Check_Type(v, T_STRING)
+#undef NUM2INT
+static inline int g_nio_int(VALUE value) {
+  if (!RB_INTEGER_TYPE_P(value))
+    rb_raise(rb_eTypeError, "expected Integer");
+  if (value->number < INT32_MIN || value->number > INT32_MAX)
+    rb_raise(rb_eArgError, "integer out of range");
+  return (int)value->number;
+}
+#define NUM2INT(v) g_nio_int(v)
 #undef rb_convert_type
 #define rb_convert_type(v,...) (v)
 #undef rb_io_descriptor

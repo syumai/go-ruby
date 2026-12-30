@@ -227,7 +227,10 @@ linear memory and validates offsets on each call. Capacity is limited to
 block execution in Ruby. Selector and Monitor use the gem's Ruby sources.
 The read_from and write_to methods retain the extension's buffer position
 checks and use guest read_nonblock and write_nonblock for IO. The package
-does not expose host descriptors or libev.
+does not expose host descriptors or libev. TCP and UDP endpoints are
+[local to one guest](../docs/runtime.md#database-and-gem-adapters). The
+full upstream suite uses cooperative tasks for accept and selector wakeup.
+TLS sockets remain unsupported.
 Use `sh scripts/test-nio4r.sh` to check both modes.
 
 ### Prism parser

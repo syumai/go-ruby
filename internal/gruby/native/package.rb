@@ -454,7 +454,10 @@ def nio_buffer(root, lib, archive)
         count = io.to_io.write_nonblock(bytes, exception: false)
         count == :wait_writable ? 0 : __native_write_to(Integer(count))
       end
-      private :__native_read_from, :__native_write_to
+      def inspect
+        "#<\#{self.class}:0x\#{object_id.to_s(16)} \#{__native_inspect}>"
+      end
+      private :__native_read_from, :__native_write_to, :__native_inspect
       # Keep the Ruby block in the VM. A yield can relocate TypedData.
       def each
         raise ArgumentError, "no block given" unless block_given?
