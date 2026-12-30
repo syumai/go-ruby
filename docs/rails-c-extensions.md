@@ -34,7 +34,7 @@ Active Record の SQLite メモリ DB も両モードで確認した。
 
 - [x] nio4r 2.8.1 — `Init_nio4r_ext`。4 オブジェクト。ByteBuffer と libev のバックエンド一覧。イベントループは Ruby 版。
 - [x] io-console 0.9.6 — `Init_console`。ANSI 出力とゲスト IO コールバック。ホスト端末操作は非公開。
-- [x] bootsnap 1.27.1 — `Init_bootsnap`。ゲストで列挙したディレクトリを渡し、上流の走査処理を実行。コンパイルキャッシュは非公開。
+- [x] bootsnap 1.27.1 — `Init_bootsnap`。ゲストで列挙したディレクトリを渡し、上流の走査処理を実行。キャッシュパスとハッシュにも上流 C を使用。
 - [x] prism 2.3.0 — `Init_prism`。33 オブジェクト。上流の dump、parse_success?、parse_failure?。AST の復元には上流 Ruby デシリアライザーを使用。
 - [x] rbs 4.4.1 — `Init_rbs_extension`。18 オブジェクト。UTF-8 の署名は MRI 用の _parse_signature_to_bytes、その他の操作とエラーは同梱の wasm/rbs_wasm.c でシリアライズ。
 - [x] date 3.7.1 — `Init_date_core`。4 オブジェクト。暦日・通日・ISO週・うるう年の検証は MRI のメソッドに即値整数を渡す。Date 本体は Wasm 版。
@@ -44,7 +44,7 @@ Active Record の SQLite メモリ DB も両モードで確認した。
 - [x] ffi 1.17.4 — `Init_ffi_c`。23 オブジェクト。`rbffi_SetupCallParams` と `call_blocking_function`。固定の libc 関数とビルド時に型を指定した関数。
 - [x] sqlite3 2.12.0 — `Init_sqlite3_native`。6 オブジェクト。接続、SQL の準備・実行、バインドと結果取得。メモリ DB に限定。
 - [x] nokogiri 1.20.0 — `Init_nokogiri`。36 オブジェクト。XML・HTML4 のメモリ読み込み、XPath 変換、文字実体の検索。
-- [x] openssl 4.1.0 — `Init_openssl`。34 オブジェクト。PBKDF2、HKDF、HMAC、AES、乱数、固定長比較。libssl と libcrypto が必要。
+- [x] openssl 4.1.0 — `Init_openssl`。34 オブジェクト。PBKDF2、HKDF、scrypt、HMAC、AES、乱数、固定長比較、Digest、PKey、ASN.1、X.509、Config。libssl と libcrypto が必要。
 
 ## ネイティブ SDK の検証状況
 
@@ -69,9 +69,9 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |
 | sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間のバックアップ。ファイル DB は Wasm の VFS で再読込 |
 | nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性取得、HTML4 実体参照と要素情報。DTD の属性・要素・実体宣言には上流 C の取得関数を、検証には libxml2 を使用。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。DOM 編集は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5・XSLT は未対応 |
-| openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、HMAC、AES（128/192/256 ビットの GCM・CBC・CTR）、乱数、固定長比較、PKey.read、Digest.digest に上流 C または libcrypto を使用。HMAC はゲストで入力を蓄積。TLS、証明書、ストリーミングは対象外 |
+| openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、scrypt、HMAC、AES（128/192/256 ビットの GCM・CBC・CTR）、乱数、固定長比較、Digest、鍵の読み込みと署名・検証、ASN.1、X.509 証明書と署名要求、Config に上流 C または libcrypto を使用。TLS、証明書チェーンの検証は未対応 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby。VM 内の TCP・UDP とパイプの監視に対応。libev とホスト FD 操作は未対応 |
-| bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流のキャッシュパス計算を単体で検証。ホストのディレクトリを開かずゲストで列挙。ISeq・YAML は VM 内のみ。永続化は未対応 |
+| bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流 C でパスとハッシュを計算し、ISeq・YAML のキャッシュをゲスト内に保存。再利用は同じ VM が生成したメモリ上の値に限定 |
 | ffi 1.17.4 | 部分 | 部分 | libffi 経由で libc の strlen、strcmp、memcmp、abs、strspn、strcspn、strncmp。上流の AbstractMemory.c で数値の読み書き。同期コールバック、終了待ちを伴う別スレッドからの整数通知、関数ポインタの表、型を制限した可変長引数とブロッキング処理に対応。追加オブジェクトと型をビルド時に指定可能。任意の動的ロードやホストポインタの参照は対象外 |
 | prism 2.3.0 | 部分 | 部分 | 上流 libprism で構文木、トークン、コメント、エラーを生成。parse_success? は構文木の転送なしで直接判定。Gem の Ruby デシリアライザーを使用。MRI 用バインディングと詳細オプションは対象外 |
 | rbs 4.4.1 | 部分 | 部分 | 上流 C パーサーと JRuby 向け Ruby デシリアライザー。型、メソッド、クラス、位置、エラー、標準型定義を確認。解析結果は最大 8 MiB まで分割転送。MRI 用バインディングは対象外 |
@@ -283,6 +283,32 @@ EntityDecl の 65 件はすべて成功した。外部 DTD は DTDLOAD を指定
 ゲスト内の同じディレクトリにある 64 KiB 未満のファイルから宣言を読み取れる。
 外部実体の展開や外部 DTD による既定属性の適用には対応していない。
 
+go-ruby `e6f57ac` で OpenSSL 4.1.0 の上流 57 ファイルの一致と 34 オブジェクトの組み込みを確認した。
+link と load で各 36 テストファイルを読み込み、各 2,856 アサーションを実行した。
+成功は各 40 件から 190 件に増え、従来成功した 40 件もテスト名で照合した。
+Digest 17 件、ASN.1 29 件、Config 18 件、X.509 の Name・Certificate・Request・Extension・Attribute 計 68 件はすべて成功した。
+証明書の署名検証は指定した公開鍵で行う。信頼ストアやホスト名の検証には対応していない。
+
+従来 0 を返していたバージョン番号をネイティブの値に変更し、ビルド時と実行時の OpenSSL 3.5.10 を記録した。
+上流の条件分岐で Cipher、Digest、KDF、SSLSession に各 1 件が加わり、
+OpenSSL 3 未満用の RSA 2 件・EC 2 件・DH 1 件が定義されず、合計は 686 件から 685 件になった。
+SHAKE の出力長と ML-DSA のテストは早期リターンせず成功した。scrypt の 2 件が成功し、保留は 0 件になった。省略 3 件は成功数に含めていない。
+
+同じ `e6f57ac` で OpenSSL を同梱する RBS も 238 ファイル全体を再実行した。
+各 4,798 件、74,249 アサーションで、成功は 4,282 件から 4,398 件に増えた。
+全 33 組のファイル構成を照合し、実行数が増えたのは OpenSSL を含む組のみ（265 件から 335 件）。
+上流の省略は Digest の `squeeze` と PKey の `get_param` で 2 件減り、
+X.509 の CRL の `by_serial`、StoreContext の `clear_flags` と `flags` で 3 件増えた。
+
+go-ruby `075e8fb` で Bootsnap 1.27.1 の上流 2 ファイルの一致を確認し、22 テストファイルを seed 60866 で実行した。
+link と load は各 446 アサーションで、成功は各 161 件から 181 件に増えた。スキップは各 13 件。
+上流のパス計算とハッシュを使い、ゲスト内に 32 バイトのヘッダーとキャッシュ本体を保存する。
+ファイルを差し替えても、そのバイトコードを読み込まないことを両モードで確認した。
+`File.chmod` は VM 内のメモリファイルに限定し、マウント先の権限変更は拒否する。
+ファイルを開く際に所有者の権限を確認する。POSIX の所有者変更やグループ権限は未対応。
+残るエラーは `test_input_to_storage_invalid_instance_of_expected_type` の 1 件。
+Minitest の `capture_subprocess_io` で使う `$stderr.dup` が WASI で `Errno::ENOTSUP` になる。
+
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
 両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
@@ -294,13 +320,13 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] bigdecimal 4.1.4 | 286 / 0 / 7 / 1 / 0 | 286 / 0 / 7 / 1 / 0 |
 | [ ] json 3.3.2 | 742 / 0 / 0 / 2 / 0 | 742 / 0 / 0 / 2 / 0 |
 | [x] io-console 0.9.6 | 9 / 0 / 0 / 0 / 0 | 9 / 0 / 0 / 0 / 0 |
-| [ ] openssl 4.1.0 | 686 / 15 / 597 / 31 / 3 | 686 / 15 / 597 / 31 / 3 |
+| [ ] openssl 4.1.0 | 685 / 9 / 483 / 3 / 0 | 685 / 9 / 483 / 3 / 0 |
 | [ ] prism 2.3.0 | 22623 / 1 / 0 / 0 / 0 | 22623 / 1 / 0 / 0 / 0 |
-| [ ] rbs 4.4.1 | 4728 / 26 / 337 / 83 / 0 | 4728 / 26 / 337 / 83 / 0 |
+| [ ] rbs 4.4.1 | 4798 / 25 / 291 / 84 / 0 | 4798 / 25 / 291 / 84 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 114 / 5 / 0 / 0 / 1 | 114 / 5 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 5051 / 1 / 0 / 0 / 1 | 5051 / 1 / 0 / 0 / 1 |
-| [ ] bootsnap 1.27.1 | 195 / 11 / 10 / 13 / 0 | 195 / 11 / 10 / 13 / 0 |
+| [ ] bootsnap 1.27.1 | 195 / 0 / 1 / 13 / 0 | 195 / 0 / 1 / 13 / 0 |
 | [ ] nokogiri 1.20.0 | 2358 / 151 / 397 / 132 / 0 | 2358 / 151 / 397 / 132 / 0 |
 | [ ] sqlite3 2.12.0 | 465 / 7 / 9 / 44 / 0 | 465 / 7 / 9 / 44 / 0 |
 
@@ -344,7 +370,7 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
   失敗 5 件は TLS 1.2 で、`OpenSSL::SSL::SSLContext` が未実装。TLS 1.3 は上流の条件により未実行。
   保留 1 件は上流の UDP 書き込み不能時の試験。いずれも成功に含めていない。
 - **sqlite3** ではファイル DB とメモリ DB をまたぐバックアップ、巨大な関数引数、例外後の集約オブジェクトの回収などが残る。ホストファイルを開く ATTACH は禁止している。
-- **bootsnap** は永続キャッシュの形式とファイル権限操作、**openssl** は鍵生成・X509・SSL、**nokogiri** は SAX と DOM 操作などに未対応部分がある。
+- **bootsnap** は標準出力・標準エラー出力の複製と復元、**openssl** は BN、RSA 鍵生成、X509 ストア、TLS、**nokogiri** は SAX と DOM 操作などに未対応部分がある。
 
 再現手順は [テストランナーの説明](../compat/README.md) を参照。
 各 VM のメモリ上限は 1 GiB。ffi の個別診断を併用し、Nokogiri は seed 4321、sqlite3 と Bootsnap は seed 60866 で実行した。

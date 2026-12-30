@@ -215,7 +215,7 @@ GRUBYNATIVE=load gruby build -ext crypto.grubyext -o shared main.rb
 ```
 
 The adapter registers upstream KDF, HMAC, cipher, random
-and comparison functions. It supports PBKDF2, HKDF, HMAC.digest, random
+and comparison functions. It supports PBKDF2, HKDF, scrypt, HMAC.digest, random
 bytes, fixed-length comparison and one-shot AES in GCM, CBC and CTR modes
 with 128, 192 or 256-bit keys within the SDK frame limit. GCM decryption
 requires a 16-byte tag. The Ruby wrapper normalizes digest names and
@@ -223,7 +223,9 @@ finishes authentication before returning plaintext. Incremental HMAC
 and Digest objects buffer input in the guest. The upstream C extension
 replays it in a fresh native context on each digest. XOF reads regenerate
 the prefix through the requested offset, up to 65,535 bytes total.
-The input must fit one SDK call.
+The input must fit one SDK call. For scrypt the SDK limits `N * r` to
+262,144 and `N * r * p` to 1,048,576. The linked provider may enforce
+lower limits.
 
 The package reads PEM and DER keys. Supply a password explicitly for
 encrypted keys. It supports signing and verification, named-curve EC key
@@ -350,13 +352,20 @@ Run `sh scripts/test-io-console.sh` for both modes with GC in the receiver.
 load path cache. The guest enumerates directories and passes names and
 directory flags to the C scanner in batches. The SDK uses the upstream
 classification logic without opening host paths. The cache store uses
-MessagePack. The SDK also tests the upstream FNV-1a cache path helper
-in isolation. With the WASI platform gate enabled, the upstream ISeq and
-YAML handlers can use a VM-local Ruby cache. It tracks up to 64 entries
-and 1 MiB of source and serialized bytes, excluding compiled objects.
-A hit requires matching source bytes. The cache never loads bytecode
-from disk or persists compiled entries across VMs. Native disk-cache
-format, permissions and cross-process reuse remain unsupported.
+MessagePack. The upstream path and FNV-1a helpers compute cache
+locations, version keys and source digests. ISeq and YAML handlers write
+32-byte headers and serialized data under the guest cache directory.
+Records are limited to 256 KiB of source plus serialized data, with a
+65,535-byte source limit for the native hash call.
+
+Only entries generated in the current VM are reused. The in-memory
+cache tracks up to 64 entries and 1 MiB of source and serialized bytes,
+excluding compiled objects. Direct ISeq hits compare the source bytes.
+The generic handler follows Bootsnap’s file size and modification time
+checks, with an optional content check when the timestamp changes.
+Files on disk are never deserialized as bytecode. Cross-VM reuse and
+POSIX ownership checks remain unsupported.
+
 Run `sh scripts/test-bootsnap.sh` for cache reloads and repeated require.
 
 ### Fixed FFI signatures

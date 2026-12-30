@@ -16,6 +16,16 @@ if OpenSSL::OPENSSL_VERSION_NUMBER >= 0x30300000
   shake = OpenSSL::Digest.new("SHAKE128") << "abc"
   raise unless shake.dup.squeeze(16) == shake.squeeze(5) + shake.squeeze(11)
 end
+if OpenSSL::KDF.respond_to?(:scrypt)
+  raw = OpenSSL::KDF.method(:__native_scrypt)
+  raise unless raw.source_location.first.include?("/gruby_entry_")
+  begin
+    raw.call("test", salt: "salt", N: 1 << 20, r: 8, p: 1, length: 32)
+    raise "excessive work factor accepted"
+  rescue ArgumentError => error
+    raise unless error.message.include?("outside SDK limits")
+  end
+end
 raise unless OpenSSL::Random.random_bytes(31).bytesize == 31
 raise unless OpenSSL.fixed_length_secure_compare("abc", "abc")
 raise if OpenSSL.fixed_length_secure_compare("abc", "abd")
