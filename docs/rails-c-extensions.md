@@ -43,7 +43,7 @@ Active Record の SQLite メモリ DB も両モードで確認した。
 - [x] msgpack 1.8.8 — `Init_msgpack`。12 オブジェクト。Packer#write でゲストの値を符号化。復号と登録型は Wasm 版。
 - [x] ffi 1.17.4 — `Init_ffi_c`。23 オブジェクト。`rbffi_SetupCallParams` と `call_blocking_function`。固定の libc 関数とビルド時に型を指定した関数。
 - [x] sqlite3 2.12.0 — `Init_sqlite3_native`。6 オブジェクト。接続、SQL の準備・実行、バインドと結果取得。メモリ DB に限定。
-- [x] nokogiri 1.20.0 — `Init_nokogiri`。36 オブジェクト。XML・HTML4 のメモリ読み込み、XPath 変換、文字実体の検索。
+- [x] nokogiri 1.20.0 — `Init_nokogiri`。36 オブジェクト。XML・HTML4 のメモリ読み込み、XPath 変換、文字実体の検索、処理命令、XSD・Relax NG 検証。
 - [x] openssl 4.1.0 — `Init_openssl`。34 オブジェクト。PBKDF2、HKDF、scrypt、HMAC、AES、乱数、固定長比較、Digest、PKey、ASN.1、X.509、Config。libssl と libcrypto が必要。
 
 ## ネイティブ SDK の検証状況
@@ -68,7 +68,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |
 | sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間および Wasm ファイル DB との双方向バックアップ。ファイル DB は Wasm の VFS で再読込 |
-| nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性取得、HTML4 実体参照と要素情報。DTD の属性・要素・実体宣言には上流 C の取得関数を、検証には libxml2 を使用。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。DOM 編集は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5・XSLT は未対応 |
+| nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性・XML 断片取得、HTML4 実体参照と要素情報。DTD の属性・要素・実体宣言には上流 C の取得関数を、検証には libxml2 を使用。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。XSD・Relax NG は上流 C のメモリ内検証に対応。DOM 編集は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5・XSLT は未対応 |
 | openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、scrypt、HMAC、AES（GCM・GCM-SIV・CBC・CTR・ECB・CFB・OFB・鍵ラップ）、乱数、固定長比較、Digest、鍵の読み込みと署名・検証、ASN.1、X.509 証明書と署名要求、Config に上流 C または libcrypto を使用。TLS、証明書チェーンの検証は未対応 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby。VM 内の TCP・UDP とパイプの監視に対応。libev とホスト FD 操作は未対応 |
 | bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流 C でパスとハッシュを計算し、ISeq・YAML のキャッシュをゲスト内に保存。再利用は同じ VM が生成したメモリ上の値に限定 |
@@ -199,7 +199,7 @@ Rails サーバーの起動試験と各 Gem の上流全テストは含まない
 
 部分対応の 13 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs date msgpack json bigdecimal io-console bootsnap ffi sqlite3` で指定する。
 ロックファイルから指定した Gem のみをビルドし、対象外バージョンやハッシュの不一致で停止する。
-Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers) で検証。ビルド時と実行時にシステムの libxml2、libxslt が必要。
+Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers-and-sax) で検証。ビルド時と実行時にシステムの libxml2、libxslt が必要。
 
 - [ ] **P0** Nokogiri と依存ライブラリを組み込み、上流 Loofah、rails-html-sanitizer、Action Text の試験後に[独自サニタイザー](../internal/compat/rails-html-sanitizer.rb)への依存を解消する。
 - [ ] **P0** OpenSSL の上流拡張と libcrypto、libssl を組み込み、既存アプリの credentials とセッションの互換性を確認する。
@@ -351,10 +351,20 @@ RBS はさらに `4cfc7ae` で全 238 ファイルを再実行した。各 74,54
 `--compare-cases` は RBS の失敗・エラー・省略・保留も名前で照合する。
 上流ログにすべての成功ケース名は出ないため、ファイル数とテスト件数の比較も併用する。
 
-下表では RBS のみ `1667409` の再実行結果を使用した。両モードで各 74,662 アサーション、
+前回の測定では RBS のみ `1667409` の再実行結果を使用した。両モードで各 74,662 アサーション、
 4,434 件成功。Open3 の capture、popen と `Kernel.system` の 10 件が追加で通過した。
 ほかの 12 件は `2a40b80` の結果。合計は各モードで 193 件失敗、1,142 件エラー、
 273 件スキップ・省略、3 件保留。スキップや保留は成功に含めていない。
+
+今回の表は Nokogiri のみ go-ruby `14ac01d` で更新した。macOS arm64、システムの
+libxml2 2.9.13 で上流ソース 39 ファイルの一致と 36 オブジェクトを確認した。
+link と load でそれぞれ全 101 ファイルを seed 4321 で実行し、7,502 アサーション、
+1,855 件成功。前回から成功が 177 件増えた。XSD、Relax NG、処理命令、
+名前空間付き属性、兄弟要素の移動、XML Reader、64 KiB を超える HTML の処理を改善した。
+`--compare-cases` で新たな失敗・エラーの名前は両モードとも 0 件だった。
+通常のログからはスキップした個々のテスト名までは比較できない。
+13 件の集計は各モードで 37,968 件中 36,534 件成功、183 件失敗、975 件エラー、
+273 件スキップ・省略、3 件保留。
 
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
@@ -374,7 +384,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] nio4r 2.8.1 | 114 / 5 / 0 / 0 / 1 | 114 / 5 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 5051 / 1 / 0 / 0 / 1 | 5051 / 1 / 0 / 0 / 1 |
 | [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
-| [ ] nokogiri 1.20.0 | 2358 / 151 / 397 / 132 / 0 | 2358 / 151 / 397 / 132 / 0 |
+| [ ] nokogiri 1.20.0 | 2358 / 141 / 230 / 132 / 0 | 2358 / 141 / 230 / 132 / 0 |
 | [ ] sqlite3 2.12.0 | 465 / 5 / 4 / 44 / 0 | 465 / 5 / 4 / 44 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
