@@ -119,8 +119,7 @@ static int dispatch(int index, unsigned char *in, int n, unsigned char *out,
 }
 #include <ruby/continuation.h>
 
-__attribute__((visibility("default"))) int
-GRUBY_ENTRY(int i, unsigned char *in, int n, unsigned char *out, int cap) {
+static int g_invoke(int i, unsigned char *in, int n, unsigned char *out, int cap) {
   if (i == -2)
     return g_step(i, NULL, 0, NULL);
   if (i < 0)
@@ -148,5 +147,35 @@ GRUBY_ENTRY(int i, unsigned char *in, int n, unsigned char *out, int cap) {
   gruby_sdk_state.count = start;
   gruby_sdk_state.memory = gruby_sdk_state.frame = NULL;
   gruby_sdk_state.memory_size = 0;
+  return result;
+}
+
+// The adapter owns this opaque handle. It never crosses the guest wire.
+// Copy the C pointer out before dispatch, including before a suspension.
+__attribute__((visibility("default"))) int
+GRUBY_ENTRY(int i, unsigned char *in, int n, unsigned char *out, int cap,
+            uintptr_t *slot) {
+  g_vm *vm = (g_vm *)*slot;
+  if (i == -4) {
+    if (vm) {
+      if (vm->cleanup)
+        vm->cleanup(vm->data);
+      free(vm->data);
+      free(vm);
+      *slot = 0;
+    }
+    return 0;
+  }
+  if (i >= 0 && !vm) {
+    vm = calloc(1, sizeof(*vm));
+    if (!vm)
+      return -1;
+    *slot = (uintptr_t)vm;
+  }
+  if (g_job.phase == G_IDLE)
+    gruby_sdk_state.vm = i >= 0 ? vm : NULL;
+  int result = g_invoke(i, in, n, out, cap);
+  if (g_job.phase == G_IDLE)
+    gruby_sdk_state.vm = NULL;
   return result;
 }

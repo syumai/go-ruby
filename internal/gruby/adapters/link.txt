@@ -1,8 +1,9 @@
 package extension
 
 /*
+#include <stdint.h>
 #cgo LDFLAGS: ${SRCDIR}/module.o
-int GRUBY_ENTRY(int, unsigned char *, int, unsigned char *, int);
+int GRUBY_ENTRY(int, unsigned char *, int, unsigned char *, int, uintptr_t *);
 */
 import "C"
 import (
@@ -11,12 +12,12 @@ import (
 	"unsafe"
 )
 
-type instance struct{}
+type instance struct{ vm C.uintptr_t }
 
 var gate ext.Gate
 
-func Open() ext.Module  { return gate.Wrap(instance{}) }
-func (instance) Close() {}
-func (instance) Invoke(i int32, in, out []byte) int32 {
-	return int32(C.GRUBY_ENTRY(C.int(i), (*C.uchar)(unsafe.Pointer(unsafe.SliceData(in))), C.int(len(in)), (*C.uchar)(unsafe.Pointer(unsafe.SliceData(out))), C.int(len(out))))
+func Open() ext.Module     { return gate.Wrap(new(instance)) }
+func (m *instance) Close() { m.Invoke(-4, nil, nil) }
+func (m *instance) Invoke(i int32, in, out []byte) int32 {
+	return int32(C.GRUBY_ENTRY(C.int(i), (*C.uchar)(unsafe.Pointer(unsafe.SliceData(in))), C.int(len(in)), (*C.uchar)(unsafe.Pointer(unsafe.SliceData(out))), C.int(len(out)), &m.vm))
 }

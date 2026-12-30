@@ -16,7 +16,8 @@ var image []byte
 
 type instance struct {
 	handle uintptr
-	entry  func(int32, *byte, int32, *byte, int32) int32
+	vm     uintptr
+	entry  func(int32, *byte, int32, *byte, int32, *uintptr) int32
 }
 
 func Open() ext.Module {
@@ -45,13 +46,16 @@ func Open() ext.Module {
 }
 func (m *instance) Close() {
 	if m.handle != 0 {
+		if m.vm != 0 {
+			m.Invoke(-4, nil, nil)
+		}
 		purego.Dlclose(m.handle)
 		m.handle = 0
 		m.entry = nil
 	}
 }
 func (m *instance) Invoke(i int32, in, out []byte) int32 {
-	n := m.entry(i, unsafe.SliceData(in), int32(len(in)), unsafe.SliceData(out), int32(len(out)))
+	n := m.entry(i, unsafe.SliceData(in), int32(len(in)), unsafe.SliceData(out), int32(len(out)), &m.vm)
 	runtime.KeepAlive(in)
 	runtime.KeepAlive(out)
 	return n

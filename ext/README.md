@@ -84,6 +84,21 @@ the same OS and architecture. Loading requires an executable temporary
 filesystem. Native code can read and write the guest's linear memory.
 Only use extensions you trust with the whole process.
 
+### Per-VM native state
+
+Call `gruby_vm_data(sizeof(struct state), cleanup)` inside a method to
+obtain a zero-initialized allocation private to this module and VM in
+both modes. Use the same size and cleanup function on each call. Pass
+`NULL` if no cleanup is needed. See [the counter](../examples/ext/flags.c)
+and its [two-worker test](../scripts/test-callback.py).
+
+The SDK calls `void cleanup(void *data)` once when releasing that VM,
+including after an interrupted Ruby callback. Release any nested native
+resources there. The SDK frees the outer allocation. Cleanup cannot call
+Ruby or other SDK methods. Never store a Ruby VALUE, a guest address, or
+a pointer into borrowed memory in this state. Rebuild native packages
+with the updated SDK before linking them into an application.
+
 ## Linear memory
 
 Like [gperl XS](https://github.com/goccy/go-perl/tree/main/xs), gruby

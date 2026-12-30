@@ -37,6 +37,13 @@ typedef struct {
   int both;
 } g_method;
 typedef struct {
+  void *data;
+  size_t size;
+  void (*cleanup)(void *);
+} g_vm;
+
+typedef struct {
+  g_vm *vm;
   _Alignas(max_align_t) char strings[65536];
   VALUE original[4096];
   int saved;
@@ -59,6 +66,23 @@ typedef struct {
 
 extern gruby_state gruby_sdk_state;
 static inline _Noreturn void g_fail(void) { longjmp(gruby_sdk_state.trap, 1); }
+// One zeroed native allocation per VM and module. The cleanup hook can
+// release resources inside it. Only the SDK frees the allocation itself.
+static inline void *gruby_vm_data(size_t size, void (*cleanup)(void *)) {
+  g_vm *vm = gruby_sdk_state.vm;
+  if (!vm || !size)
+    g_fail();
+  if (!vm->data) {
+    vm->data = calloc(1, size);
+    if (!vm->data)
+      g_fail();
+    vm->size = size;
+    vm->cleanup = cleanup;
+  }
+  if (size != vm->size || cleanup != vm->cleanup)
+    g_fail();
+  return vm->data;
+}
 static inline VALUE g_value_new(char type) {
   if (gruby_sdk_state.count >= 4096)
     g_fail();

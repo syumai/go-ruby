@@ -88,8 +88,17 @@ static VALUE calculate(VALUE self, VALUE target, VALUE x) {
   VALUE z = rb_funcall(target, rb_intern("adjust"), 1, y);
   return INT2NUM(NUM2INT(z) + 1);
 }
+static void release_count(void *p) {
+  if (*(int *)p > 0)
+    fprintf(stderr, "flags released %d\n", *(int *)p);
+}
+static VALUE count_calls(VALUE self) {
+  int *calls = gruby_vm_data(sizeof(int), release_count);
+  return INT2NUM(++*calls);
+}
 static void register_objects(VALUE flags) {
   gruby_define_callback_method(flags, "calculate", calculate, 2);
+  rb_define_singleton_method(flags, "count_calls", count_calls, 0);
   rb_define_singleton_method(flags, "change_then_raise", change_then_raise, 2);
   rb_define_singleton_method(flags, "callback", callback, 1);
   rb_define_singleton_method(flags, "lookup", lookup, 2);
