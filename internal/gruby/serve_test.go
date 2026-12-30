@@ -77,3 +77,19 @@ func TestRackLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidJobSettings(t *testing.T) {
+	t.Setenv("GRUBY_INBOX_TOKEN", "")
+	for _, args := range [][]string{
+		{"-jobs", "-1"},
+		{"-jobs", "100", "-workers", "2"},
+		{"-jobs", "100", "-max-requests", "2"},
+		{"-inbox-port", "1234"},
+		{"-jobs", "100", "-inbox-port", "1234"},
+	} {
+		var diag bytes.Buffer
+		if serve(t.Context(), args, io.Discard, &diag) != 2 || !strings.Contains(diag.String(), "invalid job") {
+			t.Errorf("expected invalid job flags for %q: %s", args, diag.String())
+		}
+	}
+}

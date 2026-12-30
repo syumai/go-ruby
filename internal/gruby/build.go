@@ -22,6 +22,9 @@ import (
 	ruby "github.com/syumai/go-ruby"
 )
 
+//go:embed jobs.go
+var jobsSource []byte
+
 //go:embed serve.go
 var serverSource []byte
 
@@ -264,7 +267,7 @@ func buildProgram(ctx context.Context, tree fs.FS, server bool, args []string, o
 	for _, item := range []struct {
 		name string
 		data []byte
-	}{{"main.go", []byte(main)}, {"serve.go", serverSource}, {"licenses.go", noticesSource}} {
+	}{{"main.go", []byte(main)}, {"serve.go", serverSource}, {"jobs.go", jobsSource}, {"licenses.go", noticesSource}} {
 		path := filepath.Join(work, item.name)
 		source := strings.Replace(string(item.data), "package gruby", "package main", 1)
 		if err := os.WriteFile(path, []byte(source), 0600); err != nil {

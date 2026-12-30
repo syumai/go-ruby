@@ -55,6 +55,8 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 	prewarm := f.Int("prewarm", 0, "start replacements immediately (1) or on demand (0)")
 	timeout := f.Int("shutdown-timeout", 10, "seconds to drain requests on shutdown")
 	snapshot := f.Int("snapshot", 0, "restore workers from a CRuby image (1) or verified Rack 3.2.9 image (2)")
+	jobs := f.Int("jobs", 0, "poll WASI::Jobs every N milliseconds (single persistent worker)")
+	port := f.Int("inbox-port", 0, "deliver job output to a loopback ActivityPub inbox using GRUBY_INBOX_TOKEN")
 	workers := f.Int("workers", 1, "independent Rack interpreters")
 	maxRequests := f.Int("max-requests", 0, "calls per interpreter before recycling (0 keeps workers warm)")
 	addr := f.String("addr", "127.0.0.1:9292", "HTTP listen address")
@@ -111,6 +113,11 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 		if err == flag.ErrHelp {
 			return 0
 		}
+		return 2
+	}
+	secret := os.Getenv("GRUBY_INBOX_TOKEN")
+	if *jobs < 0 || *jobs > 60000 || *jobs > 0 && (*workers != 1 || *maxRequests != 0 || watch != 0) || *port != 0 && (*jobs == 0 || *port < 1 || *port > 65535 || len(secret) < 32) {
+		fmt.Fprintln(diagnostics, "invalid job or inbox configuration")
 		return 2
 	}
 	if *snapshot < 0 || *snapshot > 2 || watch < 0 || watch > 0 && root == "" || f.NArg() > 1 || *workers < 1 || *maxRequests < 0 || *maxInflight < 0 || *stream < 0 || *stream > 1 || *prewarm < 0 || *prewarm > 1 || *timeout < 0 || *timeout > 86400 {
@@ -180,6 +187,15 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 			defer cancel()
 			h.Close(end)
 		}()
+		if *jobs > 0 {
+			jobCtx, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				runJobs(jobCtx, h, time.Duration(*jobs)*time.Millisecond, *port, secret, diagnostics)
+			}()
+			defer func() { cancel(); <-done }()
+		}
 	}
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {

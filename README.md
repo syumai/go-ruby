@@ -147,6 +147,22 @@ runs application initialization. An interrupted evaluation retires the
 affected worker. Its next request boots a fresh VM. Use separate handlers
 for separate tenants.
 
+For cooperative tasks, start a single persistent worker with
+`gruby rack run -jobs 200 config.ru` or run a built server with
+`./server -jobs 200`. Use `require "wasi/jobs"` and
+`WASI::Jobs.enqueue { ... }` inside the guest. The host checks for one
+due callback every 200 ms, between requests on the same interpreter.
+A long callback delays requests. The bounded queue is in memory and
+does not retry Ruby exceptions.
+
+The [local Mastodon example](https://github.com/syumai/go-ruby-examples/tree/main/mastodon)
+also uses the opt-in `-inbox-port N` transport. A callback returning
+`WASI::Jobs::Delivery.new(json)` can send up to 64 KiB of ActivityPub JSON
+to `http://127.0.0.1:N/inbox` with the host's `GRUBY_INBOX_TOKEN`
+as a bearer credential (at least 32 bytes). Use a fresh secret and a trusted
+loopback peer. Delivery bypasses proxies, rejects redirects and makes up to
+five attempts outside the VM lock. No other guest network access is granted.
+
 The adapter buffers requests up to 8 MiB and stops collecting response
 chunks before exceeding 16 MiB. It supports enumerable response bodies
 and repeated headers. Use `-stream 1` for synchronous chunked output without

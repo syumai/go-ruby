@@ -200,3 +200,29 @@ func TestSnapshotWorkers(t *testing.T) {
 		check(t, h, "/", 200, want)
 	}
 }
+
+func TestCooperativeJobs(t *testing.T) {
+	ctx := t.Context()
+	h, err := NewPool(ctx, fixture(), "config.ru", Options{Workers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close(ctx)
+	r, err := h.eval(ctx, `require "wasi/jobs"
+ WASI::Jobs.enqueue(at: Time.now.to_f+3600) { raise "too early" }
+ WASI::Jobs.enqueue { raise "failure" }
+ WASI::Jobs.enqueue { WASI::Jobs::Delivery.new("こんにちは\n") }
+ WASI::Jobs.enqueue { "not a delivery" }`)
+	if err != nil || r.Exception != "" {
+		t.Fatal(err, r.Exception)
+	}
+	if _, err = h.Tick(ctx); err == nil {
+		t.Fatal("expected job failure")
+	}
+	for _, want := range []string{"こんにちは\n", "", ""} {
+		got, err := h.Tick(ctx)
+		if err != nil || string(got) != want {
+			t.Fatalf("tick = %q, %v", got, err)
+		}
+	}
+}
