@@ -81,6 +81,14 @@ def loaded_all(output, name, mode, count, pattern):
     return output.splitlines().count(f"UPSTREAM_LOADED {name} {mode} {count}") == 1
 
 
+def passed(row):
+    return (row.get("native") is True and row.get("loaded_all") is True
+            and row.get("exit") == 0 and row.get("tests", 0) > 0
+            and row.get("failures") == 0 and row.get("errors") == 0
+            and row.get("pending", 0) == 0 and row.get("skipped", 0) == 0
+            and ("skipped" in row or "pending" in row))
+
+
 def run(name, vendor, timeout):
     repo, tag, pattern, digest, count = RELEASES[name]
     rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
@@ -124,8 +132,7 @@ def run(name, vendor, timeout):
                                 for line in output.splitlines())
             row["loaded_all"] = loaded_all(output, name, mode, count, pattern)
             row.update(summary(output))
-            row["passed"] = (row["native"] and row["loaded_all"] and row.get("exit") == 0 and row.get("tests", 0) > 0
-                             and not any(row.get(k, 0) for k in ("failures", "errors", "pending", "skipped")))
+            row["passed"] = passed(row)
     return rows
 
 

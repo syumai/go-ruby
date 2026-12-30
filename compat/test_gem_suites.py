@@ -42,11 +42,17 @@ class UpstreamReports(unittest.TestCase):
             path = directory / "date.json"
             _, tag, _, sha, count = RELEASES["date"]
             row = dict(gem="date", version=tag[1:], sha256=sha, files=int(count),
-                       mode="link", native=True, loaded_all=True, exit=0, tests=1, passed=True)
+                       mode="link", native=True, loaded_all=True, exit=0, tests=1, passed=True,
+                       failures=0, errors=0, skipped=0)
             path.write_text(json.dumps([row]))
             self.assertIn("[ ] date", "\n".join(checklist(directory)))
             path.write_text(json.dumps([row, dict(row, mode="load")]))
             self.assertIn("[x] date", "\n".join(checklist(directory)))
+            for change in (dict(skipped=1), dict(pending=1), dict(loaded_all=False),
+                           dict(native=False), dict(exit=1), dict(tests=0), dict(errors=1)):
+                with self.subTest(change=change):
+                    path.write_text(json.dumps([row, dict(row, mode="load", **change)]))
+                    self.assertIn("[ ] date", "\n".join(checklist(directory)))
             path.write_text(json.dumps([row, row]))
             with self.assertRaises(ValueError):
                 list(checklist(directory))

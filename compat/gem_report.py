@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from gem_suites import RELEASES, REPORT
+from gem_suites import RELEASES, REPORT, passed
 
 
 def format_row(row):
@@ -36,7 +36,7 @@ def checklist(directory):
                         mode not in ("link", "load") or mode in modes):
                     raise ValueError(f"inconsistent report: {path}")
                 modes[mode] = row
-        done = len(modes) == 2 and all(r["passed"] for r in modes.values())
+        done = len(modes) == 2 and all(r["passed"] and passed(r) for r in modes.values())
         link, load = (format_row(modes.get(m)) for m in ("link", "load"))
         yield f"| [{'x' if done else ' '}] {gem} {tag[1:]} | {link} | {load} |"
 
