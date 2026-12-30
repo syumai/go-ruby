@@ -216,8 +216,9 @@ module OpenSSL::PKey
   class PKey
     include EncodedKey
   end
-  class RSA
-    include EncodedKey
+  remove_const(:RSA)
+  remove_const(:EC)
+  class RSA < PKey
     def n = public_components[0].value
     def e = public_components[1].value
     def public_components
@@ -227,8 +228,7 @@ module OpenSSL::PKey
     private :public_components
     def public_key = OpenSSL::PKey.read(public_to_der)
   end
-  class EC
-    include EncodedKey
+  class EC < PKey
     def self.generate(curve) = OpenSSL::PKey.generate_key("EC", "ec_paramgen_curve" => curve)
   end
   class DSA < PKey

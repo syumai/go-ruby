@@ -98,6 +98,7 @@ module OpenSSL
     end
 
     def read_config(source)
+      source = source.read(MAX_BYTES + 1) || "".b if source.respond_to?(:read)
       @source = source && interpolate(expand(source.b, 0, [MAX_BYTES, 128])).freeze
       rows = @source ? OpenSSL.__config(@source) : []
       @sections = rows.to_h do |section, pairs|

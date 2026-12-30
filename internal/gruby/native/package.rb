@@ -859,7 +859,7 @@ def openssl_subset(root, lib, archive)
   %w[asn1 config x509].each do |part|
     FileUtils.cp("#{SDK}/include/gruby/openssl_#{part}.rb", "#{lib}/openssl/gruby_#{part}.rb")
   end
-  File.write("#{lib}/openssl/openssl.cnf", "# Guest defaults. No host providers or configuration files.\n[default]\n")
+  File.write("#{lib}/openssl/openssl.cnf", "# Guest defaults. No host providers or configuration files.\n[default]\noid_section = new_oids\n[new_oids]\n")
   ["ext/openssl/extconf.rb"]
 end
 

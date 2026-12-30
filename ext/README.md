@@ -219,15 +219,26 @@ and comparison functions. It supports PBKDF2, HKDF, HMAC.digest, random
 bytes, fixed-length comparison and one-shot AES in GCM, CBC and CTR modes
 with 128, 192 or 256-bit keys within the SDK frame limit. GCM decryption
 requires a 16-byte tag. The Ruby wrapper normalizes digest names and
-finishes authentication before returning plaintext. Incremental HMAC buffers
-the input inside the guest and runs the native calculation on each digest.
-The total input must fit one SDK call. The package also supports one-shot
-Digest.digest and PKey.read via the upstream PEM/DER decoder. The password
-must be supplied explicitly for encrypted keys. The adapter copies decoded
-key material into Ruby strings, including private bytes for private keys.
-Key generation, signing and encrypted export remain unsupported. Other APIs retain
-the built-in compatibility layer. This package does not provide native TLS,
-certificate handling or streaming and is excluded from lockfile auto-selection.
+finishes authentication before returning plaintext. Incremental HMAC
+and Digest objects buffer input in the guest. The upstream C extension
+replays it in a fresh native context on each digest. XOF reads regenerate
+the prefix through the requested offset, up to 65,535 bytes total.
+The input must fit one SDK call.
+
+The package reads PEM and DER keys. Supply a password explicitly for
+encrypted keys. It supports signing and verification, named-curve EC key
+generation and selected raw keys, subject to the linked OpenSSL provider.
+The guest holds DER copies, including private bytes for private keys.
+The SDK also handles ASN.1, X.509 names, attributes, selected extensions,
+certificates and signing requests. Verifying a signature with a supplied
+public key does not validate a certificate chain or a hostname.
+
+Config reads files and resolves includes in the guest. The native parser
+receives bounded in-memory data. The bundled default config has an empty
+custom OID section and loads no host configuration modules. This adapter
+does not implement TLS, a trust store, encrypted key export or persistent
+native streaming contexts. Select it explicitly with `-ext`. It remains
+excluded from lockfile auto-selection.
 
 After `make gruby`, run `sh scripts/test-openssl.sh` for both modes.
 The [Rails integration test](../docs/rails-c-extensions.md) also exercises

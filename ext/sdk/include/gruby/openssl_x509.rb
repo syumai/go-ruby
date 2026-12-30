@@ -246,9 +246,11 @@ module OpenSSL::X509
     def to_der = @der.dup
     def oid=(name)
       replace(name, value)
+      name
     end
     def value=(data)
       replace(oid, data)
+      data
     end
 
     private
