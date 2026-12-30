@@ -1,0 +1,13 @@
+date ruby/date v3.7.1 test/**/test_*.rb 0e99d57ada7cdd6c1160c29d58c2688ceb8e2eb9d42ecd0b32d4e1d0ad040f8b 12
+bigdecimal ruby/bigdecimal v4.1.4 test/**/test_*.rb 5cd6ec5ed7f6bcb932b136d6363b228076cf33f9d14a84d2955f43955f81be32 6
+json ruby/json v3.3.2 test/json/*_test.rb 6721b51b81e726b72467d3a2c28e6c3907c9f1dbe12656e9fd3c2bb232dd64fc 11
+io-console ruby/io-console v0.9.6 test/**/test_*.rb 042fd6aa8c5f9d768e8fb723dca0f72898357d2eae0e8adaf55c3f32e6bf4465 2
+openssl ruby/openssl v4.1.0 test/**/test_*.rb 2f6a780fa45cd371e6d8775bd6823c6ac5d358b8e2c1407e25af5b78e37e4d05 36
+prism ruby/prism v2.3.0 test/prism/**/*_test.rb f524aced6a20472e43eaf6e807bd036c996c5e148d973c4d1ba6c2ec4e362ed1 79
+rbs ruby/rbs v4.4.1 test/**/*_test.rb a3bbe799bfc94fdb5be782243e33d0c7a7544cd340baea4dd8f1348cac58d306 238
+msgpack msgpack/msgpack-ruby v1.8.8 spec/{,cruby/}*_spec.rb 85d32fa5991c612e6be35a3ad82d1bdbffc4fc86ca1333f66ec2d38ef484f4aa 14
+nio4r socketry/nio4r v2.8.1 spec/**/*_spec.rb 205417f025dcaf727245e13552461baa39fe65bd0faaa02b7d8e3d58ffbe2b70 8
+ffi ffi/ffi v1.17.4 spec/**/*_spec.rb a09bd46d28aa74bdd964f7cfdbf0847848a11e45463119a08989e32b1720e382 37
+bootsnap Shopify/bootsnap v1.27.1 test/**/*_test.rb 839da5a6207fce0ea18eab9746a60ff0d8db0b3adc74c28cc5279a11d80ff6a2 22
+nokogiri sparklemotion/nokogiri v1.20.0 test/**/test_*.rb f0ea0daf1064c152971565b31fdeaef0acc83bdecc70e7ba569f8776b22e6b76 101
+sqlite3 sparklemotion/sqlite3-ruby v2.12.0 test/**/test_*.rb 34314438833345185041d06f24918575b725454467091e9b2927b89a7a787345 22

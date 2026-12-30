@@ -1,0 +1,42 @@
+# Frozen release tests live under /test or /spec, with no host project lib/.
+name, version, mode, pattern = ARGV.shift(4)
+ENV["MT_CPU"] = "0" # WASI has no worker threads. These suites run serially.
+abort "wrong runtime" unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_MODE == mode &&
+  GRUBY_NATIVE_GEMS.fetch(name) == version
+$LOAD_PATH.unshift("/test", "/test/lib", "/spec", *Dir["/vendor/*/lib"])
+require(name == "nio4r" ? "nio" : name == "io-console" ? "io/console" : name)
+entry = case name
+when "date" then Date.method(:__native_valid)
+when "bigdecimal" then BigDecimal.method(:__native_decimal)
+when "json" then JSON.method(:__native_parse)
+when "io-console" then IO.instance_method(:goto)
+when "openssl" then OpenSSL.method(:fixed_length_secure_compare)
+when "prism" then Prism.method(:__native_serialize)
+when "rbs" then RBS.method(:__native_parse)
+when "msgpack" then MessagePack.method(:__native_pack)
+when "nio4r" then NIO::Selector.method(:__native_backends)
+when "ffi" then FFI.method(:__native_call)
+when "bootsnap" then Bootsnap::LoadPathCache::Native.method(:__native_scan)
+when "nokogiri" then Nokogiri::Native.method(:read_memory)
+when "sqlite3" then SQLite3::NativeMemory.method(:open)
+end
+origin = entry.source_location.first
+abort "wrong extension" unless origin.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+files = Dir.glob("/" + pattern).sort
+abort "empty suite" if files.empty?
+puts "UPSTREAM #{name} #{version} #{mode} #{files.size} #{origin}"
+if pattern.start_with?("spec/")
+  require "rspec/core"
+  require "rspec/expectations"
+  require "rspec/mocks"
+  exit RSpec::Core::Runner.run(files)
+elsif %w[sqlite3 nokogiri bootsnap].include?(name)
+  require "minitest/autorun"
+  files.each { |file| require file }
+else
+  require "test/unit"
+  Test::Unit::AutoRunner.need_auto_run = false
+  require "helper" if %w[bigdecimal date io-console].include?(name)
+  files.each { |file| require file }
+  exit(Test::Unit::AutoRunner.run(false, nil, ["--no-use-color"]) ? 0 : 1)
+end

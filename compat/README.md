@@ -110,3 +110,20 @@ duplicate suites, empty runs, zero assertions, failures and errors fail the
 job. Exact assertion counts can vary with the seed. See `bin/suites/README.md`
 and the adjacent logs. Review suite selection and skip changes before moving
 the revision in upstream.sh. Scheduled runs use the same pins as pull requests.
+
+### Full upstream tests for the 13 explicit native profiles
+
+Run `make gruby` followed by `python3 compat/gem_suites.py` from the project root.
+Pass gem names for a targeted run, for example `python3 compat/gem_suites.py date json`.
+Use the same build tools and GRUBY_RUBY as the individual native extension tests.
+
+[releases.txt](gemext/releases.txt) pins each test archive, upstream test pattern
+and expected file count. The runner embeds the original test or spec tree and
+loads the packaged gem in a standalone Wasm CRuby app. It checks the package
+version, mode and native entry point before running the upstream tests.
+Minitest runs serially on WASI. A missing summary, zero tests, a nonzero exit,
+a pending or skipped test, a failure or an error all keep the suite incomplete.
+
+Per-mode logs, build logs and per-gem JSON reports are in `bin/gemtests`.
+The reports record suite-level native loading. Individual calls can still use
+the fallbacks documented in the [extension checklist](../docs/rails-c-extensions.md).

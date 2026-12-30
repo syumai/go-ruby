@@ -1,6 +1,7 @@
 require_relative "../../../openssl"
 require "gruby_openssl"
 require_relative "openssl/pkcs5"
+require_relative "openssl/buffering"
 
 module OpenSSL
   def self.__gruby_digest_name(hash)

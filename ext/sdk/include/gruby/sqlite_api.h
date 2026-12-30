@@ -26,6 +26,9 @@ void gr_sql_register(const char *, void (*)(void));
           !strcmp(#f, "reset_bang") || !strcmp(#f, "clear_bindings_bang") ||   \
           !strcmp(#f, "done_p") || !strcmp(#f, "column_count") ||              \
           !strcmp(#f, "column_name") || !strcmp(#f, "column_decltype") ||      \
+          !strcmp(#f, "stats_as_hash") || !strcmp(#f, "memused") ||            \
+          !strcmp(#f, "database_name") || !strcmp(#f, "get_sql") ||            \
+          !strcmp(#f, "named_params") ||                                       \
           !strcmp(#f, "bind_parameter_count"))))                               \
       gr_sql_register(#f, (void (*)(void))f);                                  \
   } while (0)
@@ -73,6 +76,8 @@ void gr_sql_check(sqlite3 *, int);
 #define CLASS_OF(v) ((VALUE)1)
 static inline int gr_sql_type(VALUE v) {
   switch (gr_sql_tag(v)) {
+  case 'H':
+    return T_HASH;
   case 's':
     return T_STRING;
   case 'i':
@@ -143,3 +148,20 @@ static inline int gr_sql_type(VALUE v) {
 #endif
 #undef rb_str_new_cstr
 #define rb_str_new_cstr(s) gr_sql_text(s, strlen(s))
+
+#ifdef GR_SQL_STMT
+VALUE gr_sql_hash(void);
+void gr_sql_aset(VALUE, const char *, VALUE);
+void gr_sql_push(VALUE, VALUE);
+#undef RB_TYPE_P
+#undef SYMBOL_P
+#undef SIZET2NUM
+#undef rb_ary_new2
+#define rb_ary_new2(n) gr_sql_array(0, NULL)
+#define rb_ary_push gr_sql_push
+#define SIZET2NUM gr_sql_num
+#define RB_TYPE_P(v, t) (gr_sql_type(v) == (t))
+#define SYMBOL_P(v) 0
+#define rb_hash_new gr_sql_hash
+#define rb_hash_aset(h, k, v) gr_sql_aset(h, (const char *)(k), v)
+#endif

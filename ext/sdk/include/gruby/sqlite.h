@@ -104,6 +104,11 @@ uintptr_t gr_sql_array(long n, const uintptr_t *items) {
     rb_ary_push(out, (VALUE)items[i]);
   return (uintptr_t)out;
 }
+uintptr_t gr_sql_hash(void) { return (uintptr_t)rb_hash_new(); }
+void gr_sql_aset(uintptr_t h, const char *key, uintptr_t v) {
+  rb_hash_aset((VALUE)h, g_symbol(key), (VALUE)v);
+}
+void gr_sql_push(uintptr_t a, uintptr_t v) { rb_ary_push((VALUE)a, (VALUE)v); }
 typedef uintptr_t (*sql_fn1)(uintptr_t);
 static sql_fn1 call_changes;
 #define changes(a) ((VALUE)call_changes((uintptr_t)(a)))
@@ -155,7 +160,22 @@ static sql_fn4 call_rb_sqlite3_open_v2;
 #define rb_sqlite3_open_v2(a, b, c, d)                                         \
   ((VALUE)call_rb_sqlite3_open_v2((uintptr_t)(a), (uintptr_t)(b),              \
                                   (uintptr_t)(c), (uintptr_t)(d)))
+static sql_fn1 call_memused;
+static sql_fn1 call_stats_as_hash;
+static sql_fn1 call_get_sql;
+static sql_fn1 call_named_params;
+static sql_fn2 call_database_name;
 void gr_sql_register(const char *name, void (*fn)(void)) {
+  if (!strcmp(name, "database_name"))
+    call_database_name = (sql_fn2)fn;
+  if (!strcmp(name, "named_params"))
+    call_named_params = (sql_fn1)fn;
+  if (!strcmp(name, "get_sql"))
+    call_get_sql = (sql_fn1)fn;
+  if (!strcmp(name, "stats_as_hash"))
+    call_stats_as_hash = (sql_fn1)fn;
+  if (!strcmp(name, "memused"))
+    call_memused = (sql_fn1)fn;
   if (!strcmp(name, "changes"))
     call_changes = (sql_fn1)fn;
   if (!strcmp(name, "total_changes"))
@@ -285,6 +305,21 @@ static VALUE g_sql_close_stmt(VALUE mod, VALUE stmt) {
 }
 #define G_SQL_UNARY(fn)                                                        \
   static VALUE g_sql_##fn(VALUE mod, VALUE v) { return fn(v); }
+static VALUE g_sql_memused(VALUE mod, VALUE stmt) {
+  return (VALUE)call_memused((uintptr_t)stmt);
+}
+static VALUE g_sql_stats_as_hash(VALUE mod, VALUE stmt) {
+  return (VALUE)call_stats_as_hash((uintptr_t)stmt);
+}
+static VALUE g_sql_get_sql(VALUE mod, VALUE stmt) {
+  return (VALUE)call_get_sql((uintptr_t)stmt);
+}
+static VALUE g_sql_named_params(VALUE mod, VALUE stmt) {
+  return (VALUE)call_named_params((uintptr_t)stmt);
+}
+static VALUE g_sql_database_name(VALUE mod, VALUE stmt, VALUE index) {
+  return (VALUE)call_database_name((uintptr_t)stmt, (uintptr_t)index);
+}
 G_SQL_UNARY(step)
 G_SQL_UNARY(done_p)
 G_SQL_UNARY(reset_bang)
@@ -322,6 +357,16 @@ void Init_gruby_sqlite(void) {
   G_SQL_METHOD(prepare, 2);
   G_SQL_METHOD(bind, 3);
   G_SQL_METHOD(close_stmt, 1);
+  if (call_memused)
+    G_SQL_METHOD(memused, 1);
+  if (call_stats_as_hash)
+    G_SQL_METHOD(stats_as_hash, 1);
+  if (call_get_sql)
+    G_SQL_METHOD(get_sql, 1);
+  if (call_named_params)
+    G_SQL_METHOD(named_params, 1);
+  if (call_database_name)
+    G_SQL_METHOD(database_name, 2);
   G_SQL_METHOD(step, 1);
   G_SQL_METHOD(done_p, 1);
   G_SQL_METHOD(reset_bang, 1);

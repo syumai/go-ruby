@@ -1,0 +1,137 @@
+"""Run pinned, unchanged upstream extension tests inside standalone gruby apps."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "compat/gemext"
+REPORT = ROOT / "bin/gemtests"
+GRUBY = ROOT / "bin/gruby"
+RELEASES = dict((name, rest) for name, *rest in
+                (line.split() for line in (CONFIG / "releases.txt").read_text().splitlines()))
+
+
+def prepare(name, root):
+    repo, tag, pattern, sha, count = RELEASES[name]
+    archive = REPORT / (name + ".tgz")
+    if not archive.exists():
+        if os.getenv("GRUBY_OFFLINE") == "1":
+            raise ValueError(f"offline cache miss: {archive}")
+        download = root.parent / "download"
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "--max-time", "180",
+                        f"https://codeload.github.com/{repo}/tar.gz/refs/tags/{tag}",
+                        "-o", download], check=True)
+        if hashlib.sha256(download.read_bytes()).hexdigest() != sha:
+            raise ValueError(f"unexpected release digest for {name}")
+        download.replace(archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != sha:
+        raise ValueError(f"corrupt archive for {name}")
+    # Never import the checkout's lib/ in place of the packaged extension.
+    tree = pattern.split("/")[0]
+    with tarfile.open(archive, "r:gz") as tar:
+        for item in tar:
+            parts = Path(item.name).parts[1:]
+            if not item.isfile() or not parts or parts[0] != tree:
+                continue
+            if ".." in parts:
+                raise ValueError(item.name)
+            path = root.joinpath(*parts)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(item) as src, path.open("xb") as dest:
+                shutil.copyfileobj(src, dest)
+    shutil.copyfile(CONFIG / "upstream.rb", root / "main.rb")
+    return tag.removeprefix("v"), pattern, int(count)
+
+
+def summary(output):
+    for pattern, fields in (
+        (r"^(\d+) tests, (\d+) assertions, (\d+) failures, (\d+) errors, (\d+) pendings, (\d+) omissions, \d+ notifications$",
+         "tests assertions failures errors pending skipped"),
+        (r"^(\d+) runs, (\d+) assertions, (\d+) failures, (\d+) errors, (\d+) skips$",
+         "tests assertions failures errors skipped"),
+        (r"^(\d+) examples?, (\d+) failures?(?:, (\d+) pending)?(?:, (\d+) errors? occurred outside of examples?)?$",
+         "tests failures pending errors"),
+    ):
+        matches = list(re.finditer(pattern, output, re.M))
+        if len(matches) == 1:
+            return dict(zip(fields.split(), map(int, matches[0].groups("0"))))
+    return {}
+
+
+def run(name, vendor, timeout):
+    repo, tag, pattern, digest, count = RELEASES[name]
+    rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
+                 passed=False) for m in ("link", "load")]
+    with tempfile.TemporaryDirectory(dir=REPORT) as work:
+        work = Path(work)
+        root = work / "root"
+        package = work / "ext.grubyext"
+        binary = work / "run"
+        try:
+            version, pattern, count = prepare(name, root)
+            shutil.copytree(vendor, root / "vendor")
+            gems = [name + "@" + version]
+            if name == "rbs":
+                gems.append("prism@" + RELEASES["prism"][1][1:])
+            with (REPORT / f"{name}.buildlog").open("wb") as log:
+                subprocess.run([GRUBY, "ext", "build", "-o", package, *gems],
+                               stdout=log, stderr=subprocess.STDOUT, check=True, timeout=timeout)
+        except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as exc:
+            for row in rows:
+                row["error"] = str(exc)
+            return rows
+        for row in rows:
+            mode = row["mode"]
+            path = REPORT / f"{name}.{mode}.log"
+            with path.open("wb") as log:
+                try:
+                    subprocess.run([GRUBY, "build", "-root", root, "-ext", package, "-o", binary],
+                                   env=dict(os.environ, GRUBYNATIVE=mode), stdout=log,
+                                   stderr=subprocess.STDOUT, check=True, timeout=timeout)
+                    result = subprocess.run([binary, name, version, mode, pattern],
+                                            stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
+                    row["exit"] = result.returncode
+                except (OSError, subprocess.SubprocessError) as exc:
+                    row["error"] = str(exc)
+            output = path.read_text(errors="replace")
+            marker = f"UPSTREAM {name} {version} {mode} {count} "
+            row["native"] = any(line.startswith(marker) and "/gruby_entry_" in line
+                                for line in output.splitlines())
+            row.update(summary(output))
+            row["passed"] = (row["native"] and row.get("exit") == 0 and row.get("tests", 0) > 0
+                             and not any(row.get(k, 0) for k in ("failures", "errors", "pending", "skipped")))
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("gems", nargs="*")
+    parser.add_argument("--timeout", type=int, default=600)
+    args = parser.parse_args()
+    names = args.gems or list(RELEASES)
+    if set(names) - RELEASES.keys():
+        parser.error("unknown gem")
+    REPORT.mkdir(parents=True, exist_ok=True)
+    rows = []
+    with tempfile.TemporaryDirectory(dir=REPORT) as tmp:
+        vendor = Path(tmp) / "vendor"
+        subprocess.run([GRUBY, "gem", "install", "-dir", vendor,
+                        CONFIG / "test-gems.txt"], check=True)
+        for name in names:
+            results = run(name, vendor, args.timeout)
+            rows.extend(results)
+            print(json.dumps(results), flush=True)
+            (REPORT / f"{name}.json").write_text(json.dumps(results, indent=2) + "\n")
+    if not all(row["passed"] for row in rows):
+        raise SystemExit(f"Incomplete upstream suites. See {REPORT}")
+
+
+if __name__ == "__main__":
+    main()

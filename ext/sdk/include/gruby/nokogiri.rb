@@ -1,5 +1,7 @@
 require_relative "../../../nokogiri"
 require "gruby_nokogiri"
+require "rubygems" unless defined?(Gem::Platform)
+require_relative "nokogiri/version"
 require_relative "nokogiri/html4/entity_lookup"
 
 module Nokogiri

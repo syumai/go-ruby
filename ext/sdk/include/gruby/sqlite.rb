@@ -1,13 +1,57 @@
 require "gruby_sqlite3"
 
 module SQLite3
+  # Reclaim unreachable handles outside GC. A finalizer must never re-enter
+  # the extension while another call is using its frame.
+  module MemoryHandles
+    @owners = ObjectSpace::WeakMap.new
+    @databases = {}
+    @statements = {}
+    class << self
+      def open(owner)
+        collect if @databases.size >= 16
+        id = NativeMemory.open
+        @databases[id] = true
+        @owners[id] = owner
+        id
+      end
+
+      def prepare(owner, db, sql)
+        collect if @statements.size >= 64
+        id, rest = NativeMemory.prepare(db, sql)
+        @statements[id] = db
+        @owners[id] = owner
+        [id, rest]
+      end
+
+      def close_statement(id)
+        NativeMemory.close_stmt(id)
+        @statements.delete(id)
+      end
+
+      def disconnect(id)
+        NativeMemory.disconnect(id)
+        @databases.delete(id)
+        @statements.delete_if { |_, db| id == db }
+      end
+
+      private
+      def collect
+        GC.start
+        @statements.keys.each { |id| close_statement(id) unless @owners[id] }
+        @databases.keys.each { |id| disconnect(id) unless @owners[id] }
+      end
+    end
+  end
+  private_constant :MemoryHandles
+
   class MemoryDatabase < Database
     attr_reader :native_id
     def open_v2(*)
-      @native_id = NativeMemory.open
+      @native_id = MemoryHandles.open(self)
     end
     def close
-      NativeMemory.disconnect(@native_id) if @native_id
+      MemoryHandles.disconnect(@native_id) if @native_id
       @native_id = nil
       self
     end
@@ -28,12 +72,12 @@ module SQLite3
 
   class MemoryStatement < Statement
     def prepare(db, sql)
-      @native_id, rest = NativeMemory.prepare(db.native_id, sql)
+      @native_id, rest = MemoryHandles.prepare(self, db.native_id, sql)
       rest
     end
     private :prepare
     def close
-      NativeMemory.close_stmt(@native_id) unless closed?
+      MemoryHandles.close_statement(@native_id) unless closed?
       @native_id = nil
       self
     end
@@ -60,6 +104,16 @@ module SQLite3
       NativeMemory.bind(handle, key, value)
       self
     end
+    def sql = NativeMemory.get_sql(handle).freeze
+    def named_params = NativeMemory.named_params(handle).each(&:freeze).freeze
+    def memused = NativeMemory.memused(handle)
+    def database_name(i) = NativeMemory.database_name(handle, i)
+    def stats_as_hash = NativeMemory.stats_as_hash(handle)
+    def stat_for(key)
+      raise TypeError, "non-symbol given" unless Symbol === key
+      stats_as_hash.fetch(key) { raise ArgumentError, "unknown key: #{key}" }
+    end
+    private :stats_as_hash, :stat_for
     def column_count = NativeMemory.column_count(handle)
     def column_name(i) = NativeMemory.column_name(handle, i)
     def column_decltype(i) = NativeMemory.column_decltype(handle, i)

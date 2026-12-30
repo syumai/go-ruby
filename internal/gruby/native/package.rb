@@ -289,6 +289,7 @@ def nokogiri_readers(root, lib, archive)
   end
   warn "Nokogiri native subset: XML/HTML4 memory readers, document XPath and HTML4 entities (system libxml2)"
   FileUtils.cp("#{SDK}/include/gruby/nokogiri.rb", "#{lib}/nokogiri.rb")
+  File.write("#{lib}/nokogiri/extension.rb", "require \"gruby_nokogiri\"\n")
   ["ext/nokogiri/extconf.rb"]
 end
 
@@ -340,9 +341,9 @@ def console_output(root, lib, archive)
   File.write("#{lib}/io/console.rb", <<~RUBY)
     class IO
       public #{names.map { |n| n == "cursor_set" ? ":cursor=" : ":" + n }.join(", ")}
-      def self.console = nil
     end
   RUBY
+  File.open("#{lib}/io/console.rb", "a") { |f| f.puts File.read("#{SDK}/include/gruby/console.rb") }
   ["ext/io/console/extconf.rb"]
 end
 
@@ -401,6 +402,12 @@ def prism_parser(root, lib, archive)
   warn "Prism native subset: libprism and the upstream Ruby deserializer"
   loader = File.read("#{lib}/prism.rb")
   loader.sub!(/^# This is a Ruby implementation of the prism parser.*\z/m, "") or abort "missing Prism loader"
+  # Reuse the pinned Ruby FFI frontend's option validation and serialization
+  # without loading its dynamic library or accepting guest memory addresses.
+  ffi = File.read("#{lib}/prism/ffi.rb")
+  format = ffi[/^    def raise_error_format_type.*?^    end$/m] or abort "missing Prism error formats"
+  options = ffi[/^    def dump_options_command_line.*?^    def serialize_options.*?^    end$/m] or abort "missing Prism options"
+  loader << "\nmodule Prism\n  class << self\n    private\n#{format}\n#{options}\n  end\nend\n"
   File.write("#{lib}/prism.rb", loader + File.read("#{SDK}/include/gruby/prism.rb"))
   ["ext/prism/extconf.rb"]
 end
