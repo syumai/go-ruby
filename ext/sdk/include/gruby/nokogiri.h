@@ -96,7 +96,7 @@ static int g_html_dump(xmlBufferPtr out, xmlDocPtr doc, xmlNodePtr node) {
 static VALUE g_snapshot(VALUE klass, xmlDocPtr doc) {
   (void)klass;
   xmlNodePtr root = xmlDocGetRootElement(doc);
-  if (!root && doc->intSubset) {
+  if (!root && (doc->intSubset || doc->type == XML_DOCUMENT_NODE)) {
     xmlFreeDoc(doc);
     return rb_ary_new_from_args(2, rb_utf8_str_new_cstr(""), rb_utf8_str_new_cstr(""));
   }
@@ -105,9 +105,22 @@ static VALUE g_snapshot(VALUE klass, xmlDocPtr doc) {
   int n = -1;
   size_t remaining = sizeof(gruby_sdk_state.strings);
   if (root && output && (html || !doc->intSubset ||
-                         (!doc->extSubset && g_inline_entities(root, &remaining, 0))))
-    n = html ? g_html_dump(output, doc, root)
-             : xmlNodeDump(output, doc, root, 0, 0);
+                         (!doc->extSubset && g_inline_entities(root, &remaining, 0)))) {
+    if (html) {
+      n = g_html_dump(output, doc, root);
+    } else {
+      // Comments and processing instructions may be siblings of the
+      // document element. Keep those nodes without copying the DTD.
+      n = 0;
+      for (xmlNodePtr node = doc->children; node; node = node->next) {
+        if (node != root && node->type != XML_COMMENT_NODE && node->type != XML_PI_NODE)
+          continue;
+        int bytes = xmlNodeDump(output, doc, node, 0, 0);
+        if (bytes < 0 || bytes > INT_MAX - n) { n = -1; break; }
+        n += bytes;
+      }
+    }
+  }
   xmlChar *text = n >= 0 ? xmlNodeGetContent(root) : NULL;
   xmlFreeDoc(doc);
   if (!text || gruby_sdk_state.count > 4080 || gruby_sdk_state.used > 4080 ||
@@ -168,6 +181,7 @@ static VALUE g_entity(VALUE self, VALUE name) {
 #define NOKOGIRI_STR_NEW2(ptr) rb_utf8_str_new_cstr((const char *)(ptr))
 #include <gruby/xpath.h>
 #include <gruby/nokogiri_dtd.h>
+#include <gruby/nokogiri_schema.h>
 #include <gruby/nokogiri_sax_adapter.h>
 
 // libxml installs handlers per OS thread. A guest may resume on another
@@ -385,6 +399,29 @@ static VALUE g_reader_rows(VALUE owner, VALUE input) {
   return rows;
 }
 
+static word (*g_pi_new)(int, word *, word);
+void gr_register_pi(word (*fn)(int, word *, word)) { g_pi_new = fn; }
+static VALUE g_pi_markup(VALUE self, VALUE name, VALUE content) {
+  const char *target = StringValueCStr(name);
+  const char *text = StringValueCStr(content);
+  if (xmlValidateName(BAD_CAST target, 0) || !xmlStrcasecmp(BAD_CAST target, BAD_CAST "xml") ||
+      strstr(text, "?>"))
+    rb_raise(rb_eArgError, "invalid processing instruction");
+  g_xpath_state *s = g_xpath_data();
+  g_xpath_clear(s);
+  s->doc = xmlNewDoc(BAD_CAST "1.0");
+  if (!g_pi_new || !s->doc) rb_raise(g_syntax, "missing processing instruction constructor");
+  word args[] = {(word)s->doc, (word)name, (word)content};
+  xmlNodePtr pi = (xmlNodePtr)g_pi_new(3, args, 0);
+  if (!pi) rb_raise(g_syntax, "invalid processing instruction");
+  xmlAddChild((xmlNodePtr)s->doc, pi);
+  s->buffer = xmlBufferCreate();
+  if (!s->buffer || xmlNodeDump(s->buffer, s->doc, pi, 0, 0) < 0)
+    rb_raise(g_syntax, "cannot serialize processing instruction");
+  VALUE result = NOKOGIRI_STR_NEW2(xmlBufferContent(s->buffer));
+  g_xpath_clear(s);
+  return result;
+}
 extern void Init_nokogiri(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_nokogiri
@@ -396,6 +433,8 @@ void Init_gruby_nokogiri(void) {
                    "get", g_entity, 1);
   VALUE xml = rb_define_module_under(noko, "XML");
   VALUE native = rb_define_module_under(noko, "Native");
+  rb_define_singleton_method(native, "pi_markup", g_pi_markup, 2);
+  rb_define_singleton_method(native, "schema_check", g_schema_check, 3);
   rb_define_singleton_method(native, "new_dtd", g_new_dtd, 4);
   rb_define_singleton_method(native, "validate_subset", g_validate_subset, 2);
   rb_define_singleton_method(native, "subset", g_subset, 2);

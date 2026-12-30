@@ -1,4 +1,4 @@
-#if defined(GR_NOKO_DECL) || defined(GR_NOKO_SAX) || defined(GR_NOKO_INIT) || defined(GR_NOKO_DOC) || defined(GR_NOKO_XPATH) || \
+#if defined(GR_NOKO_PI) || defined(GR_NOKO_SCHEMA) || defined(GR_NOKO_DECL) || defined(GR_NOKO_SAX) || defined(GR_NOKO_INIT) || defined(GR_NOKO_DOC) || defined(GR_NOKO_XPATH) || \
     defined(GR_NOKO_ELEMENT) || defined(GR_NOKO_ENCODING) || defined(GR_NOKO_STREAM) || defined(GR_NOKO_ENTITY)
 #include "mri.h"
 #include <nokogiri.h>
@@ -94,8 +94,6 @@ VALUE gr_xml_content(xmlElementContentPtr);
   __VA_OPT__(noko_init_xslt_stylesheet(void))
 #define noko_init_html_element_description(...)                                \
   __VA_OPT__(noko_init_html_element_description(void))
-#define noko_init_xml_schema(...) __VA_OPT__(noko_init_xml_schema(void))
-#define noko_init_xml_relax_ng(...) __VA_OPT__(noko_init_xml_relax_ng(void))
 #define noko_init_xml_sax_parser_context(...)                                  \
   __VA_OPT__(noko_init_xml_sax_parser_context(void))
 #define noko_init_html_sax_parser_context(...)                                 \
@@ -109,8 +107,6 @@ VALUE gr_xml_content(xmlElementContentPtr);
 #define noko_init_xml_dtd(...) __VA_OPT__(noko_init_xml_dtd(void))
 #define noko_init_xml_entity_reference(...)                                    \
   __VA_OPT__(noko_init_xml_entity_reference(void))
-#define noko_init_xml_processing_instruction(...)                              \
-  __VA_OPT__(noko_init_xml_processing_instruction(void))
 #define noko_init_xml_comment(...) __VA_OPT__(noko_init_xml_comment(void))
 #define noko_init_xml_text(...) __VA_OPT__(noko_init_xml_text(void))
 #define noko_init_xml_cdata(...) __VA_OPT__(noko_init_xml_cdata(void))
@@ -256,4 +252,26 @@ VALUE gr_xml_convert(xmlXPathObjectPtr o, xmlXPathContextPtr ctx) {
   return _noko_xml_xpath_context__xpath2ruby(o, ctx);
 }
 #endif
+#endif
+#ifdef GR_NOKO_SCHEMA
+#include "nokogiri_schema_api.h"
+#endif
+
+#ifdef GR_NOKO_PI
+void gr_register_pi(VALUE (*)(int, VALUE *, VALUE));
+#undef rb_define_singleton_method
+#define rb_define_singleton_method(c, n, f, a) gr_register_pi(f)
+#undef rb_define_class_under
+#define rb_define_class_under(...) Qnil
+#undef assert
+#define assert(e) ((void)0)
+#undef rb_scan_args
+#define rb_scan_args(n, args, spec, doc, name, content, rest) \
+  (*(doc) = (args)[0], *(name) = (args)[1], *(content) = (args)[2])
+#define noko_xml_document_unwrap(doc) ((xmlDocPtr)(doc))
+#define noko_xml_document_pin_node(node) ((void)0)
+#define noko_xml_node_wrap(c, node) ((VALUE)(node))
+#define rb_obj_call_init(...) ((void)0)
+#define rb_block_given_p() 0
+#define rb_yield(n) Qnil
 #endif

@@ -149,6 +149,12 @@ module Nokogiri::XML
       yield self if block_given?
     end
 
+    def content=(value)
+      self.native_content = value
+      parent&.refresh_markup
+      value
+    end
+
     def native_content=(value)
       @text = value.to_s
       @markup = case self
@@ -290,7 +296,7 @@ module Nokogiri::XML
     attr_reader :external_id, :system_id, :attributes, :notations, :entities, :elements
 
     def initialize(document, name, external_id, system_id, rows, notes, markup, source = nil, root = nil)
-      @source, @original_root = source, root
+      @source, @original_markup = source, root
       @document, @parent, @name, @markup = document, document, name, markup
       @node_type, @format, @attrs = DTD_NODE, "xml", {}
       @external_id, @system_id = external_id, system_id
@@ -320,7 +326,7 @@ module Nokogiri::XML
       # Preserve entity references while validating an unmodified document.
       # Rebuilding the root from its expanded text changes the nodes validated.
       root = target.root&.to_xml or raise SyntaxError, "missing root"
-      errors = if @source && document.equal?(target) && @original_root == root
+      errors = if @source && document.equal?(target) && @original_markup == target.instance_variable_get(:@markup)
         Nokogiri::Native.validate_subset(@source, nil)
       else
         Nokogiri::Native.validate_subset(@markup + "<root/>", root)
@@ -458,6 +464,7 @@ module Nokogiri::XML
       @children ? NodeSet.new(document, children.select(&:element?)) : xpath("./*")
     end
     def node_type = @node_type || ELEMENT_NODE
+    def blank? = (text? || cdata?) && @text.match?(/\A[ \t\r\n]*\z/)
     def pointer_id = object_id
     def next_sibling = path && at_xpath("following-sibling::node()[1]")
     def previous_sibling = path && at_xpath("preceding-sibling::node()[1]")
@@ -640,7 +647,11 @@ module Nokogiri::XML
 
   class NodeSet
     def unlink
-      to_a.each(&:unlink)
+      # Resolve every owner against the same snapshot before the first
+      # removal invalidates the XPath cache and sibling positions.
+      members = to_a
+      members.each { |node| node.parent&.children }
+      members.each(&:unlink)
       self
     end
     def push(node)
@@ -806,6 +817,8 @@ module Nokogiri
         if type == 3 || type == 4 || type == 8
           klass = {3 => XML::Text, 4 => XML::CDATA, 8 => XML::Comment}.fetch(type)
           node = klass.new(self, text)
+        elsif type == 7
+          node = XML::ProcessingInstruction.new(self, name, text)
         elsif type == 2
           node = XML::Attr.new(self, name)
           node.value = text
@@ -1055,4 +1068,59 @@ end
 
 def Nokogiri(*args, &block)
   block ? Nokogiri::HTML4::Builder.new(&block).doc.root : Nokogiri.parse(*args)
+end
+
+module Nokogiri::XML
+  class Schema
+    def self.from_document(document, options = ParseOptions::DEFAULT_SCHEMA)
+      unless Document === document
+        raise TypeError, "expected a Nokogiri::XML::Document" unless Node === document
+        warn "Passing a Node as the first parameter to Schema.from_document is deprecated. Please pass a Document instead."
+        document = document.document
+      end
+      allocate.tap { |schema| schema.send(:initialize_schema, document, options) }
+    end
+
+    private
+
+    # Keep an immutable XML snapshot in the VM. The native call owns the
+    # compiled grammar and releases it before returning to the guest.
+    def initialize_schema(document, options)
+      @parse_options = options || ParseOptions::DEFAULT_SCHEMA
+      @schema_xml = document.instance_variable_get(:@markup).to_s.dup.freeze
+      @errors = check_schema(nil)
+    end
+
+    def validate_document(document)
+      check_schema(document.instance_variable_get(:@markup).to_s)
+    end
+
+    def validate_file(path)
+      check_schema(File.binread(path), file: path)
+    end
+
+    def check_schema(input, file: nil)
+      Nokogiri::Native.schema_check(is_a?(RelaxNG), @schema_xml, input).map do |message, path, domain, code, level, line, column|
+        SyntaxError.new(message).tap do |error|
+          error.instance_variable_set(:@path, path) unless file
+          error.instance_variable_set(:@file, file) if file
+          error.instance_variable_set(:@domain, domain)
+          error.instance_variable_set(:@code, code)
+          error.instance_variable_set(:@level, level)
+          error.instance_variable_set(:@line, line)
+          error.instance_variable_set(:@column, column)
+        end
+      end
+    end
+  end
+end
+
+class Nokogiri::XML::ProcessingInstruction
+  def initialize(document, name, content)
+    raise ArgumentError, "expected a document" unless Nokogiri::XML::Document === document
+    @document, @name, @text = document, name.to_s, content.to_s
+    @node_type, @format, @attrs = PI_NODE, "xml", {}
+    @markup = Nokogiri::Native.pi_markup(@name, @text)
+    yield self if block_given?
+  end
 end

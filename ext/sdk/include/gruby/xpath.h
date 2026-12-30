@@ -110,7 +110,7 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
     xmlNodePtr node = nodes->nodeTab[i];
     if (node->type != XML_ELEMENT_NODE && node->type != XML_ATTRIBUTE_NODE &&
         node->type != XML_TEXT_NODE && node->type != XML_CDATA_SECTION_NODE &&
-        node->type != XML_COMMENT_NODE)
+        node->type != XML_COMMENT_NODE && node->type != XML_PI_NODE)
       rb_raise(g_syntax, "unsupported XPath node type");
     VALUE attrs = rb_ary_new(), definitions = rb_ary_new();
     if (node->type == XML_ELEMENT_NODE) {
