@@ -470,6 +470,7 @@ void Init_gruby_openssl(void) {
   VALUE pkey = rb_define_module_under(mOSSL, "PKey");
   rb_define_singleton_method(pkey, "__derive", g_key_derive, 2);
   rb_define_singleton_method(pkey, "__param", g_key_param, 3);
+  rb_define_singleton_method(pkey, "__operate", g_key_operation, 4);
   rb_define_singleton_method(pkey, "__signature", g_key_signature, 4);
   rb_define_singleton_method(pkey, "__raw_key", g_raw_key, 3);
   rb_define_singleton_method(pkey, "__generate", g_key_generate, 2);

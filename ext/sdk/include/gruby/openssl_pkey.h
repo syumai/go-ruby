@@ -81,28 +81,46 @@ static VALUE g_key_snapshot(g_crypto *state, EVP_PKEY *key) {
   return row;
 }
 
-extern word gr_pkey_signature(EVP_PKEY *, word, word, word);
-static VALUE g_key_signature(VALUE mod, VALUE der, VALUE digest, VALUE data, VALUE signature) {
+extern word gr_pkey_operation(EVP_PKEY *, int, word, word, word, const char **);
+static VALUE g_key_operation(VALUE mod, VALUE der, VALUE operation, VALUE input, VALUE opts) {
+  int op = NUM2INT(operation);
+  if (op < 0 || op > 6 || RARRAY_LEN(input) != 3) gr_ssl_fail(0);
+  VALUE digest = rb_ary_entry(input, 0), data = rb_ary_entry(input, 1);
+  VALUE signature = rb_ary_entry(input, 2);
   Check_Type(der, T_STRING);
   Check_Type(data, T_STRING);
-  if (!NIL_P(digest)) {
-    Check_Type(digest, T_STRING);
-  }
-  if (!NIL_P(signature)) {
-    Check_Type(signature, T_STRING);
+  if (!NIL_P(digest)) Check_Type(digest, T_STRING);
+  if (op == 1 || op == 3) Check_Type(signature, T_STRING);
+  // Only expose provider controls for RSA padding, hashes and salt.
+  // Validate before entering any upstream method that holds an EVP context.
+  const char *controls[9] = {0};
+  long n = RARRAY_LEN(opts);
+  if (n > 8 || n % 2) gr_ssl_fail(0);
+  for (int i = 0; i < n; i += 2) {
+    const char *key = StringValueCStr(rb_ary_entry(opts, i));
+    const char *val = StringValueCStr(rb_ary_entry(opts, i + 1));
+    if ((strcmp(key, "rsa_padding_mode") && strcmp(key, "rsa_pss_saltlen") &&
+         strcmp(key, "rsa_mgf1_md") && strcmp(key, "rsa_oaep_md")) ||
+        strlen(val) > 64) gr_ssl_fail(0);
+    controls[i] = key;
+    controls[i + 1] = val;
   }
   gr_ssl_reset();
   ERR_clear_error();
   const unsigned char *p = (const unsigned char *)RSTRING_PTR(der);
-  EVP_PKEY *key = NIL_P(signature) ? d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(der))
-                                 : d2i_PUBKEY(NULL, &p, RSTRING_LEN(der));
-  if (!key)
-    gr_ssl_fail(0);
+  EVP_PKEY *key = op == 0 || op == 2 || op == 6
+      ? d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(der))
+      : d2i_PUBKEY(NULL, &p, RSTRING_LEN(der));
+  if (!key) gr_ssl_fail(0);
   g_crypto_state()->key = key;
-  VALUE result = (VALUE)gr_pkey_signature(key, (word)digest, (word)data, (word)signature);
+  VALUE result = (VALUE)gr_pkey_operation(key, op, (word)digest, (word)data, (word)signature, controls);
   gr_ssl_reset();
   ERR_clear_error();
   return result;
+}
+static VALUE g_key_signature(VALUE mod, VALUE der, VALUE digest, VALUE data, VALUE signature) {
+  return g_key_operation(mod, der, INT2NUM(!NIL_P(signature)),
+                         rb_ary_new_from_args(3, digest, data, signature), rb_ary_new());
 }
 
 extern word gr_derive(EVP_PKEY *, EVP_PKEY *);

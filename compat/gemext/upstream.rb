@@ -32,7 +32,10 @@ if name == "openssl"
   methods = [OpenSSL.method(:__digest), OpenSSL::PKey.method(:__raw_key),
              OpenSSL::ASN1.method(:__decode), OpenSSL::ASN1.method(:__encode),
              OpenSSL::X509.method(:__certificate), OpenSSL::X509.method(:__request),
-             OpenSSL::PKey.method(:__signature), OpenSSL.method(:__config)]
+             OpenSSL::PKey.method(:__signature), OpenSSL.method(:__config),
+             OpenSSL.method(:__bn), OpenSSL::PKey.method(:__derive),
+             OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__generate),
+             OpenSSL::PKey.method(:__generate_progress), OpenSSL::PKey.method(:__operate)]
   abort "wrong OpenSSL bindings" unless methods.all? { |m| m.source_location&.first == origin }
 end
 abort "wrong extension" unless origin.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
@@ -85,6 +88,7 @@ else
   # OpenSSL defines tests conditionally based on the linked library.
   # Record the selected cases so version changes can be audited by name.
   if name == "openssl"
+    abort "missing BN prime tests" unless OpenSSL::TestBN.method_defined?(:test_prime)
     puts "UPSTREAM_OPENSSL #{OpenSSL::OPENSSL_VERSION} / #{OpenSSL::OPENSSL_LIBRARY_VERSION}"
     options << "--verbose"
   end

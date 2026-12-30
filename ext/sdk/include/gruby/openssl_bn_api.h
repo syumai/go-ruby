@@ -78,8 +78,18 @@ static int gr_bn_dispatch(const char *op, BIGNUM **slots, int n, int bits) {
     ossl_bn_s_rand(3, args, Qnil);
     return 3;
   }
-  if (n == 1 && !strcmp(op, "generate_prime") && bits >= 3 && bits <= 1024) {
-    VALUE args[] = {bits, BN_is_zero(slots[0]) ? Qfalse : Qtrue, Qnil, Qnil};
+  if (!strcmp(op, "generate_prime") && bits >= 3 && bits <= 1024) {
+    // Avoid an unbounded search for incompatible congruences. Accept
+    // only small powers of two and odd residues for ordinary primes.
+    int safe = !BN_is_zero(slots[0]);
+    if (n > 1) {
+      if (safe || bits < 32 || BN_is_negative(slots[1])) return -1;
+      BN_ULONG add = BN_get_word(slots[1]);
+      if (add < 2 || add > 256 || (add & (add - 1))) return -1;
+      if (n == 3 && (BN_is_negative(slots[2]) || !BN_is_odd(slots[2]) ||
+                     BN_cmp(slots[2], slots[1]) >= 0)) return -1;
+    }
+    VALUE args[] = {bits, safe ? Qtrue : Qfalse, n > 1 ? b : Qnil, n == 3 ? c : Qnil};
     ossl_bn_s_generate_prime(4, args, Qnil);
     return 3;
   }

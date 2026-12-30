@@ -118,8 +118,13 @@ module OpenSSL
       raise BNError, "invalid top" unless (-1..1).cover?(top)
       compute(:rand, [(top + 1) * 2 + (odd ? 1 : 0)], bits)
     end
-    def self.generate_prime(bits, safe = true)
-      compute(:generate_prime, [safe == false ? 0 : 1], bits)
+    def self.generate_prime(bits, safe = true, add = nil, rem = nil)
+      numbers = [safe == false ? 0 : 1]
+      unless add.nil?
+        numbers << add
+        numbers << rem unless rem.nil?
+      end
+      compute(:generate_prime, numbers, bits)
     end
     def self.rand_range(range) = compute(:rand_range, [range])
     class << self

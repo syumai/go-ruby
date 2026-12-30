@@ -105,7 +105,7 @@ raise unless OpenSSL::OPENSSL_VERSION_NUMBER >= 0x30000000
 raise unless OpenSSL::OPENSSL_LIBRARY_VERSION.include?("OpenSSL")
 [OpenSSL::X509.method(:__native_name), OpenSSL::X509.method(:__certificate),
  OpenSSL::X509.method(:__request), OpenSSL::ASN1.method(:__decode),
- OpenSSL.method(:__bn), OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__derive),
+ OpenSSL::PKey.method(:__operate), OpenSSL.method(:__bn), OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__derive),
  OpenSSL::PKey.method(:__generate_progress), OpenSSL::PKey.method(:__signature)].each do |method|
   raise method.inspect unless method.source_location.first.include?("/gruby_entry_")
 end
@@ -123,6 +123,17 @@ rsa = OpenSSL::PKey::RSA.new(2048)
 raise unless rsa.n.num_bits == 2048 && rsa.e == 65537 && rsa.public_key.d.nil?
 raise unless rsa.public_key.verify("SHA256", rsa.sign("SHA256", "test"), "test")
 raise unless OpenSSL::PKey::RSA.generate(2048) { break :stopped } == :stopped
+opts = {rsa_padding_mode: "oaep", rsa_oaep_md: "SHA256"}
+wrapped = rsa.public_key.encrypt("payload", opts)
+raise unless rsa.decrypt(wrapped, opts) == "payload"
+sig = rsa.sign_pss("SHA256", "data", salt_length: :digest, mgf1_hash: "SHA256")
+raise unless rsa.public_key.verify_pss("SHA256", sig, "data", salt_length: :auto, mgf1_hash: "SHA256")
+raise if rsa.public_key.verify_pss("SHA256", sig, "changed", salt_length: :auto, mgf1_hash: "SHA256")
+begin
+  rsa.encrypt("payload", unknown: "ignored")
+  raise "accepted unknown control"
+rescue OpenSSL::PKey::PKeyError
+end
 name = OpenSSL::X509::Name.parse("/C=JP/CN=guest")
 raise unless name.to_utf8 == "CN=guest,C=JP"
 key = OpenSSL::PKey::EC.generate("prime256v1")

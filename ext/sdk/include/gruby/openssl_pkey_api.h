@@ -24,11 +24,25 @@ VALUE gr_asn1_bytes(const char *, long, int *);
 // Dispatch the protected operations used by pkey_generate. The wrapper
 // passes a host key to the snapshotter, without allocating a host Ruby
 // object. Options are validated before creating the EVP_PKEY_CTX.
-struct gr_rsa_options { int bits; unsigned long exponent; };
+struct gr_rsa_options {
+  int bits;
+  unsigned long exponent;
+  const char **controls;
+};
 static VALUE gr_key_options(VALUE arg, int *state) {
   VALUE *args = (VALUE *)arg;
   EVP_PKEY_CTX *ctx = (EVP_PKEY_CTX *)args[0];
   struct gr_rsa_options *rsa = (struct gr_rsa_options *)args[1];
+  if (rsa->controls) {
+    *state = 0;
+    for (const char **p = rsa->controls; *p; p += 2) {
+      if (EVP_PKEY_CTX_ctrl_str(ctx, p[0], p[1]) <= 0) {
+        *state = 1;
+        break;
+      }
+    }
+    return Qnil;
+  }
   BIGNUM *e = BN_new();
   *state = !(e && BN_set_word(e, rsa->exponent) &&
              EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, rsa->bits) > 0 &&
@@ -56,7 +70,7 @@ VALUE gr_key_protect(VALUE (*)(VALUE), VALUE, int *);
 #define rb_thread_call_with_gvl(fn, arg) fn(arg)
 static VALUE ossl_pkey_s_generate_key(int, VALUE *, VALUE);
 EVP_PKEY *gr_generate_rsa(VALUE name, int bits, unsigned long exponent) {
-  struct gr_rsa_options options = {bits, exponent};
+  struct gr_rsa_options options = {bits, exponent, NULL};
   VALUE args[] = {name, (VALUE)&options};
   return (EVP_PKEY *)ossl_pkey_s_generate_key(2, args, Qnil);
 }
@@ -70,14 +84,29 @@ VALUE gr_derive(EVP_PKEY *key, EVP_PKEY *peer) {
 
 static VALUE ossl_pkey_sign(int, VALUE *, VALUE);
 static VALUE ossl_pkey_verify(int, VALUE *, VALUE);
-VALUE gr_pkey_signature(EVP_PKEY *key, VALUE digest, VALUE data, VALUE signature) {
-  struct gr_key_view view = {key, NIL_P(signature)};
-  if (NIL_P(signature)) {
-    VALUE args[] = {digest, data};
-    return ossl_pkey_sign(2, args, (VALUE)&view);
+static VALUE ossl_pkey_sign_raw(int, VALUE *, VALUE);
+static VALUE ossl_pkey_verify_raw(int, VALUE *, VALUE);
+static VALUE ossl_pkey_verify_recover(int, VALUE *, VALUE);
+static VALUE ossl_pkey_encrypt(int, VALUE *, VALUE);
+static VALUE ossl_pkey_decrypt(int, VALUE *, VALUE);
+VALUE gr_pkey_operation(EVP_PKEY *key, int op, VALUE digest, VALUE data,
+                        VALUE signature, const char **controls) {
+  struct gr_key_view view = {key, op == 0 || op == 2 || op == 6};
+  struct gr_rsa_options options = {.controls = controls};
+  VALUE self = (VALUE)&view;
+  VALUE opt = controls && *controls ? (VALUE)&options : Qnil;
+  VALUE args[] = {digest, data, opt};
+  VALUE verify[] = {digest, signature, data, opt};
+  switch (op) {
+  case 0: return ossl_pkey_sign(3, args, self);
+  case 1: return ossl_pkey_verify(4, verify, self);
+  case 2: return ossl_pkey_sign_raw(3, args, self);
+  case 3: return ossl_pkey_verify_raw(4, verify, self);
+  case 4: return ossl_pkey_verify_recover(3, args, self);
+  case 5: return ossl_pkey_encrypt(2, args + 1, self);
+  case 6: return ossl_pkey_decrypt(2, args + 1, self);
+  default: gr_ssl_fail(0);
   }
-  VALUE args[] = {digest, signature, data};
-  return ossl_pkey_verify(3, args, (VALUE)&view);
 }
 static VALUE ossl_pkey_raw_public_key(VALUE);
 static VALUE ossl_pkey_raw_private_key(VALUE);

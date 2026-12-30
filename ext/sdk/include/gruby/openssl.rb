@@ -252,16 +252,26 @@ module OpenSSL::PKey
     def inspect = "#<#{self.class} oid=#{@oid} type_name=#{@type_name}>"
     def private? = !@private_der.nil?
     def public? = !@public_der.nil?
-    def sign(digest, data)
+    def sign(digest, data, options = nil) = operate(0, digest, data, nil, options)
+    def verify(digest, signature, data, options = nil) = operate(1, digest, data, signature, options)
+    def sign_raw(digest, data, options = nil) = operate(2, digest, data, nil, options)
+    def verify_raw(digest, signature, data, options = nil) = operate(3, digest, data, signature, options)
+    def verify_recover(digest, signature, options = nil) = operate(4, digest, signature, nil, options)
+    def encrypt(data, options = nil) = operate(5, nil, data, nil, options)
+    def decrypt(data, options = nil) = operate(6, nil, data, nil, options)
+
+    private def operate(op, digest, data, signature, options)
+      raise TypeError, "expected Hash" unless options.nil? || Hash === options
+      if op == 1 || op == 3
+        raise TypeError, "expected signature bytes" unless String === signature
+      end
       digest = OpenSSL.__gruby_digest_name(digest) unless digest.nil?
-      OpenSSL::PKey.__signature(private_to_der, digest, data, nil)
-    rescue ArgumentError => error
-      raise PKeyError, error.message
-    end
-    def verify(digest, signature, data)
-      raise TypeError, "expected signature bytes" unless String === signature
-      digest = OpenSSL.__gruby_digest_name(digest) unless digest.nil?
-      OpenSSL::PKey.__signature(public_to_der, digest, data, signature)
+      der = [0, 2, 6].include?(op) ? private_to_der : public_to_der
+      if op <= 1 && !options
+        return OpenSSL::PKey.__signature(der, digest, data, signature)
+      end
+      controls = options ? options.flat_map { |name, value| [name.to_s, value.to_s] } : []
+      OpenSSL::PKey.__operate(der, op, [digest, data, signature], controls)
     rescue ArgumentError => error
       raise PKeyError, error.message
     end
@@ -306,6 +316,13 @@ module OpenSSL::PKey
   remove_const(:RSA)
   remove_const(:EC)
   class RSA < PKey
+    def sign_pss(digest, data, salt_length:, mgf1_hash:)
+      sign(digest, data, rsa_padding_mode: "pss", rsa_pss_saltlen: salt_length, rsa_mgf1_md: mgf1_hash)
+    end
+    def verify_pss(digest, signature, data, salt_length:, mgf1_hash:)
+      verify(digest, signature, data, rsa_padding_mode: "pss", rsa_pss_saltlen: salt_length, rsa_mgf1_md: mgf1_hash)
+    end
+
     PARAMETERS = {"n"=>"n", "e"=>"e", "d"=>"d", "p"=>"rsa-factor1", "q"=>"rsa-factor2",
                   "dmp1"=>"rsa-exponent1", "dmq1"=>"rsa-exponent2", "iqmp"=>"rsa-coefficient1"}.freeze
     PARAMETERS.each do |name, parameter|
