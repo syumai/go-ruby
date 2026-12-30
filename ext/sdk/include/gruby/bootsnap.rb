@@ -27,7 +27,7 @@ end
 # through the guest filesystem, or pass a guest path to the host cache.
 module Bootsnap::CompileCache
   module Native
-    DIRECT_ISEQ_LOAD = false
+    DIRECT_ISEQ_LOAD = !!(defined?(RubyVM::InstructionSequence) && RubyVM::InstructionSequence.respond_to?(:load_from_binary))
     @entries = {}
     @bytes = 0
     class << self
@@ -66,9 +66,15 @@ module Bootsnap::CompileCache
       # been replaced by another guest and are never trusted as bytecode.
       def persist(file, entry)
         source, stamp, _, storage = entry
-        return false if source.bytesize > 65535
-        hashes = Bootsnap::LoadPathCache::Native.__native_hashes(Bootsnap::RUBY_CACHE_KEY, @crc, source)
-        header = hashes.byteslice(0, 8) + [stamp].pack("Q") + hashes.byteslice(8, 8) +
+        native = Bootsnap::LoadPathCache::Native
+        hashes = native.__native_hashes(Bootsnap::RUBY_CACHE_KEY, @crc, source.byteslice(0, 32768))
+        digest = hashes.byteslice(8, 8)
+        offset = 32768
+        while offset < source.bytesize
+          digest = native.__native_continue(digest, source.byteslice(offset, 32768))
+          offset += 32768
+        end
+        header = hashes.byteslice(0, 8) + [stamp].pack("Q") + digest +
           [source.bytesize, storage.bytesize].pack("LL")
         FileUtils.mkdir_p(File.dirname(file))
         created = false
@@ -79,9 +85,22 @@ module Bootsnap::CompileCache
           io.write(storage)
         end
         File.rename(tmp, file)
+        entry[5] = header.freeze
         true
       rescue SystemCallError
         File.unlink(tmp) rescue nil if created
+        false
+      end
+
+      # A cache file may have been replaced since the last lookup. Compare
+      # bounded reads with our own immutable bytes. Never feed a file buffer
+      # into CRuby's binary loader, even when its header looks valid.
+      def intact?(file, entry)
+        return true unless entry[5]
+        File.open(file, "rb") do |io|
+          io.read(32) == entry[5] && io.read(entry[3].bytesize + 1) == entry[3]
+        end
+      rescue SystemCallError
         false
       end
 
@@ -104,6 +123,10 @@ module Bootsnap::CompileCache
             end
           end
         end
+        if mode == :iseq && event == :hit && !intact?(file, entry)
+          warn "[Bootsnap::CompileCache] warning: rejecting broken binary"
+          event = :stale
+        end
         if event == :hit || event == :revalidated
           return true if mode == :precompile
           return entry[4] if mode == :iseq && entry[4]
@@ -117,7 +140,7 @@ module Bootsnap::CompileCache
           raise TypeError, "expected serialized cache bytes" unless String === storage
           size = source.bytesize + storage.bytesize
           entry = [source, stamp, size, storage.dup.freeze]
-          if size <= 262144
+          if size <= 1048576
             release_iseq_buffer if @entries.size >= 64 || @bytes + size > 1048576
             @bytes -= @entries[id][2] if @entries.key?(id)
             @entries[id] = entry
@@ -126,7 +149,15 @@ module Bootsnap::CompileCache
           end
           return !!written if mode == :precompile
         end
-        output = compiler.storage_to_output(entry[3].dup, args)
+        output = if mode == :iseq && DIRECT_ISEQ_LOAD && compiler.instance_of?(ISeq::Compiler)
+          if ISeq::LOCATION_INDEPENDENT_ISEQ
+            RubyVM::InstructionSequence.load_from_binary(entry[3], args, args)
+          else
+            RubyVM::InstructionSequence.load_from_binary(entry[3])
+          end
+        else
+          compiler.storage_to_output(entry[3].dup, args)
+        end
         return compiler.input_to_output(source, path, args) if output.nil? || UNCOMPILABLE.equal?(output)
         entry[4] = output if mode == :iseq
         output

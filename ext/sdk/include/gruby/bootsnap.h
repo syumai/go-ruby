@@ -63,6 +63,17 @@ static VALUE g_bs_header(VALUE mod, VALUE version, VALUE crc_v, VALUE source) {
   uint64_t hashes[2] = {hash, fnv1a_64_str(source)};
   return rb_str_new((const char *)hashes, sizeof(hashes));
 }
+// Resume a digest across SDK frames for large guest sources.
+static VALUE g_bs_continue(VALUE mod, VALUE prior, VALUE source) {
+  Check_Type(prior, T_STRING);
+  Check_Type(source, T_STRING);
+  uint64_t hash;
+  if (RSTRING_LEN(prior) != sizeof(hash))
+    rb_raise(rb_eArgError, "invalid digest state");
+  memcpy(&hash, RSTRING_PTR(prior), sizeof(hash));
+  hash = fnv1a_64_iter(hash, (const unsigned char *)RSTRING_PTR(source), RSTRING_LEN(source));
+  return rb_str_new((const char *)&hash, sizeof(hash));
+}
 #define umask(m) 0
 #define rb_global_variable(v) ((void)0)
 #define rb_define_const(...) ((void)0)
@@ -99,6 +110,7 @@ static VALUE g_bs_path(VALUE mod, VALUE dir, VALUE ns, VALUE key) {
 #undef rb_define_singleton_method
 #define rb_define_singleton_method(m, n, f, a) do { \
   if (!strcmp(n, "scan_dir")) { \
+    g_define(m, "__native_continue", (g_func)g_bs_continue, 2, 0); \
     g_define(m, "__native_hashes", (g_func)g_bs_header, 3, 0); \
     g_define(m, "__native_scan", (g_func)g_bs_scan, 1, 0); \
     g_define(m, "__native_cache_path", (g_func)g_bs_path, 3, 0); \
