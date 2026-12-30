@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from gem_report import checklist, compare_cases, format_row, rbs_problems, regressions, verbose_cases
+from gem_report import checklist, compare_cases, format_row, nokogiri_problems, rbs_problems, regressions, verbose_cases
 
 from gem_suites import RELEASES, loaded_all, rbs_batches, run, run_rbs, summary
 
@@ -28,6 +28,17 @@ class UpstreamReports(unittest.TestCase):
             self.assertEqual([r["mode"] for r in rows], ["link", "load"])
             self.assertTrue(all("error" in r and not r["passed"] for r in rows))
             diagnose.assert_not_called()
+
+    def test_nokogiri_problems(self):
+        log = ("  1) Failure:\nTest::XML#test_one [/test/xml.rb:4]:\n"
+               "  2) Error:\nTest::Reader#test_two:\n")
+        row = dict(tests=3, failures=1, errors=1, skipped=1)
+        self.assertEqual(nokogiri_problems(log, row),
+                         {"Test::XML#test_one": "Failure", "Test::Reader#test_two": "Error"})
+        with self.assertRaises(ValueError):
+            nokogiri_problems(log + log, row)
+        with self.assertRaises(ValueError):
+            nokogiri_problems(log, dict(row, failures=2))
 
     def test_rbs_problems(self):
         log = ("Error: test_file(DirTest): Errno::EBADF: 4\n"

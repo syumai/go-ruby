@@ -139,13 +139,19 @@ GRUBYNATIVE=load gruby build -ext readers.grubyext -o shared main.rb
 ```
 
 The adapter calls Nokogiri's XML and HTML4 memory readers and HTML4 entity
-lookup. It copies the root markup, text and first diagnostic into the guest,
-then frees the native document. Inputs are UTF-8. The parser sets NONET and
+lookup. It copies markup, text and the first diagnostic into the guest,
+including XML comments and processing instructions outside the root.
+Document readers default to UTF-8 and accept an explicit libxml2 input
+encoding. Output is UTF-8. The parser sets NONET and
 only accepts the recovery bit from the guest. It does not request external
 DTD loading or entity substitution. Before discarding the DTD the adapter
 copies simple internal entity replacements already parsed by libxml2.
 Nested or external references are unsupported. Both the replacement budget
-and the SDK string buffer are 64 KiB.
+and the SDK string buffer are 64 KiB. For larger results the parser
+writes markup and text directly into a mutable guest buffer, up to 1 MiB
+combined. When the buffer is too small the guest retries once using the
+reported lengths. Other operations such as XPath still have their own
+result limits.
 
 The SDK retains the guest input for HTML4 and for XML with a DOCTYPE.
 On first access to `internal_subset` it reparses the bytes in memory,
@@ -179,10 +185,19 @@ attribute serialization. Moving nodes can invalidate paths and cached
 objects. Namespace inheritance, formatting and node identity after edits
 remain incomplete.
 
-The XML reader snapshots at most 128 nodes from up to 64,000 bytes of UTF-8
-input with strict options and no DTD. It uses upstream C getters on a
+The XSD and Relax NG adapters call the upstream C schema constructors
+and document validators. Each call parses an in-memory grammar and, for
+validation, a document snapshot (each up to 65,535 bytes). They return
+up to 32 structured diagnostics. The guest retains the grammar bytes.
+External schema references, includes and DTDs are unsupported.
+
+The XML reader snapshots at most 128 nodes from up to 64,000 bytes of
+input with strict options and no DTD. It supports libxml2 encoding
+detection and an explicit encoding. It uses upstream C getters on a
 libxml2 cursor and captures attributes and namespace declarations before
-moving on. The XML reader does not stream IO. HTML5 with Gumbo and XSLT
+moving on. For `inner_xml` and `outer_xml` it replays the frozen input
+to the current position and runs the upstream getter. Repeated fragment
+reads can take quadratic time. The XML reader does not stream IO. HTML5 with Gumbo and XSLT
 remain unsupported.
 
 The XML and HTML4 SAX adapters compile Nokogiri's original C callbacks.

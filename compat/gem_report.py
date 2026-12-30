@@ -149,6 +149,21 @@ def rbs_problems(text, row):
     return cases
 
 
+def nokogiri_problems(text, row):
+    """Minitest names failures and errors but omits ordinary skips."""
+    cases = {}
+    for match in re.finditer(r"^ *\d+\) (Error|Failure):\n([^\n]+)", text, re.M):
+        name = match[2].split(" [/test/")[0].removesuffix(":")
+        if name in cases:
+            raise ValueError(f"duplicate example {name}")
+        cases[name] = match[1]
+    counts = {key: list(cases.values()).count(kind)
+              for key, kind in (("failures", "Failure"), ("errors", "Error"))}
+    if not row.get("tests") or any(row.get(k, 0) != v for k, v in counts.items()):
+        raise ValueError(f"Nokogiri results disagree with summary {counts}")
+    return cases
+
+
 def case_regressions(directory, previous):
     def read(root, gem, mode):
         modes = next(m for g, _, m in read_reports(root) if g == gem)
@@ -158,11 +173,14 @@ def case_regressions(directory, previous):
         log = (root / f"{gem}.{mode}.log").read_text(errors="replace")
         if gem == "rbs":
             return rbs_problems(log, row)
+        if gem == "nokogiri":
+            return nokogiri_problems(log, row)
         return verbose_cases(gem, log, row)
 
     gems = ["bootsnap", "openssl"]
-    if any((root / "rbs.json").exists() for root in (directory, previous)):
-        gems.append("rbs")
+    for gem in ("rbs", "nokogiri"):
+        if any((root / f"{gem}.json").exists() for root in (directory, previous)):
+            gems.append(gem)
     for gem in gems:
         current = {}
         for mode in ("link", "load"):
@@ -172,7 +190,7 @@ def case_regressions(directory, previous):
             except (OSError, ValueError) as error:
                 yield f"{gem} {mode}: {error}"
                 continue
-            if gem == "rbs":
+            if gem in ("rbs", "nokogiri"):
                 for name in sorted(current[mode].keys() - before.keys()):
                     yield f"{gem} {mode}: new {current[mode][name]} for {name}"
                 continue
@@ -189,7 +207,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path, nargs="?", default=REPORT)
     parser.add_argument("--compare", action="store_true", help="check for regressions against the published table")
     parser.add_argument("--compare-cases", type=Path, metavar="PREVIOUS",
-                        help="compare OpenSSL and Bootsnap outcomes and named RBS problems")
+                        help="compare OpenSSL and Bootsnap outcomes and named RBS and Nokogiri problems")
     args = parser.parse_args()
     print("\n".join(checklist(args.directory)))
     problems = []
