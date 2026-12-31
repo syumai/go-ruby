@@ -83,6 +83,7 @@ module SQLite3
         end
         active.each(&:finish)
       end
+      @guest_schemas&.keys&.each { |name| detach_guest(name) }
       MemoryHandles.disconnect(@native_id) if @native_id
       @native_id = nil
       self
@@ -258,7 +259,90 @@ module SQLite3
       NativeMemory.set_busy_timeout(@native_id, value)
       self
     end
-    def filename(*) = ""
+    # Only the guest VFS may open files. Keep the host connection on a
+    # private in-memory snapshot until an explicit detach or close.
+    ATTACH_SQL = /\A\s*ATTACH(?:\s+DATABASE)?\s+'((?:[^'\0]|'')+)'\s+AS\s+(['"]?)([a-z_][a-z0-9_]{0,62})\2\s*;?\s*\z/i
+    DETACH_SQL = /\A\s*DETACH(?:\s+DATABASE)?\s+(['"]?)([a-z_][a-z0-9_]{0,62})\1\s*;?\s*\z/i
+    GuestSchema = Struct.new(:path, :file, :stat, :version, :image)
+
+    def filename(schema = "main")
+      @guest_schemas&.fetch(schema.to_s.downcase, nil)&.path || ""
+    end
+
+    def execute(sql, bind_vars = [], &block)
+      return super unless sql.is_a?(String) && !@authorizer && !@trace_handler
+      # SQLite accepts arbitrary bytes in identifiers. Avoid regexp matching
+      # on ordinary queries and leave non-ASCII SQL to the upstream parser.
+      case sql.getbyte(0)
+      when 65, 97, 68, 100, 9..13, 32 # A, a, D, d, whitespace
+        return super unless sql.ascii_only? && bind_vars == []
+      else
+        return super
+      end
+      if (match = ATTACH_SQL.match(sql))
+        path = match[1].gsub("''", "'")
+        return super unless path.start_with?("/tmp/") && File.file?(path)
+        path = File.realpath(path)
+        return super unless path.start_with?("/tmp/") && NativeMemory.can_deserialize
+        attach_guest(path.freeze, match[3].downcase)
+      elsif (match = DETACH_SQL.match(sql)) && @guest_schemas&.key?(match[2].downcase)
+        detach_guest(match[2].downcase)
+      else
+        return super
+      end
+      []
+    end
+
+    def copy_schema(dst, dst_name, src, src_name)
+      backup = Backup.new(dst, dst_name, src, src_name)
+      raise BusyException, "database backup incomplete" unless backup.step(-1) == Constants::ErrorCode::DONE
+    ensure
+      backup&.finish
+    end
+
+    def attach_guest(path, name)
+      @guest_schemas ||= {}
+      stat = File.stat(path)
+      if stat.size > 64000 || File.exist?("#{path}-wal") ||
+          @guest_schemas.values.any? { |s| s.path == path }
+        raise SQLException, "unsupported guest database"
+      end
+      NativeMemory.memory_schema(@native_id, name, true)
+      attached = true
+      file = Database.new(path, flags: Constants::Open::READWRITE)
+      version = file.get_first_value("PRAGMA data_version")
+      raise SQLException, "cannot attach WAL databases" if file.get_first_value("PRAGMA journal_mode") == "wal"
+      unless stat.size.zero?
+        Database.new(":memory:") do |copy|
+          copy_schema(copy, "main", file, "main")
+          copy_schema(self, name, copy, "main")
+        end
+      end
+      @guest_schemas[name] = GuestSchema.new(path, file, stat, version, serialize(name))
+      complete = true
+    ensure
+      unless complete
+        file&.close
+        NativeMemory.memory_schema(@native_id, name, false) if attached
+      end
+    end
+
+    def detach_guest(name)
+      entry = @guest_schemas.fetch(name)
+      raise BusyException, "transaction in progress" if transaction_active?
+      if serialize(name) != entry.image
+        stat = File.stat(entry.path)
+        unless File.realpath(entry.path) == entry.path && stat.dev == entry.stat.dev &&
+            stat.ino == entry.stat.ino && entry.file.get_first_value("PRAGMA data_version") == entry.version
+          raise BusyException, "attached file changed"
+        end
+        copy_schema(entry.file, "main", self, name)
+      end
+      NativeMemory.memory_schema(@native_id, name, false)
+      @guest_schemas.delete(name)
+      entry.file.close
+    end
+    private :attach_guest, :detach_guest, :copy_schema
     def open16(*)
       raise SQLite3::Exception, "database is already open" if @native_id
       raise SQLite3::Exception, "UTF-16 filenames require a Wasm connection"

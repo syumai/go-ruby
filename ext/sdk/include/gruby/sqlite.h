@@ -332,20 +332,26 @@ void gr_sql_register(const char *name, void (*fn)(void)) {
 }
 extern int gr_sql_authorize(void *, int, const char *, const char *,
                             const char *, const char *);
+// Set only while preparing a fixed memory-only schema command. The
+// schema name is a bound parameter, never SQL or a host filename.
+static _Thread_local sqlite3Ruby *g_schema_target;
 // No host paths, virtual tables, external functions or disk-backed scratch.
 static int g_sql_auth(void *ctx, int op, const char *a, const char *b,
                       const char *db, const char *origin) {
   switch (op) {
   case SQLITE_ATTACH:
+    if (ctx == g_schema_target && a && !strcmp(a, ":memory:") && !origin)
+      return SQLITE_OK;
     // SQLite implements deserialize via a synchronous internal ATTACH x.
     // The gem maintains this counter only inside sqlite3_deserialize.
-    // Reentry is prohibited during this interval. The attachment limit
-    // stays at zero, and every guest-issued ATTACH is denied.
+    // Reentry is prohibited during this interval. Raw guest SQL cannot
+    // obtain either exception.
     return ((sqlite3Ruby *)ctx)->deserializing && a && !strcmp(a, "x") &&
                    !b && !db && !origin
                ? SQLITE_OK
                : SQLITE_DENY;
   case SQLITE_DETACH:
+    return ctx == g_schema_target && !origin ? SQLITE_OK : SQLITE_DENY;
   case SQLITE_CREATE_VTABLE:
   case SQLITE_DROP_VTABLE:
     return SQLITE_DENY;
@@ -392,6 +398,32 @@ static VALUE g_sql_open(VALUE mod) {
     return id;
   }
   rb_raise(SQL_ERROR, "too many open databases");
+}
+static VALUE g_sql_memory_schema(VALUE mod, VALUE db, VALUE schema, VALUE attach) {
+  sqlite3Ruby *ctx = g_sql_db(db);
+  const char *name = StringValueCStr(schema);
+  if (!*name || strlen(name) > 63 || !sqlite3_stricmp(name, "main") ||
+      !sqlite3_stricmp(name, "temp"))
+    rb_raise(SQL_ERROR, "invalid database name");
+  if (!sqlite3_get_autocommit(ctx->db) || ctx->backups || ctx->deserializing)
+    rb_raise(rb_define_class("SQLite3::BusyException", rb_cObject),
+             "database is busy");
+
+  sqlite3_stmt *stmt = NULL;
+  const char *sql = RTEST(attach) ? "ATTACH DATABASE ':memory:' AS ?1"
+                                  : "DETACH DATABASE ?1";
+  int limit = sqlite3_limit(ctx->db, SQLITE_LIMIT_ATTACHED, 4);
+  g_schema_target = ctx;
+  int rc = sqlite3_prepare_v2(ctx->db, sql, -1, &stmt, NULL);
+  g_schema_target = NULL;
+  if (rc == SQLITE_OK)
+    rc = sqlite3_bind_text(stmt, 1, name, -1, SQLITE_TRANSIENT);
+  if (rc == SQLITE_OK)
+    rc = sqlite3_step(stmt);
+  int finalized = sqlite3_finalize(stmt);
+  sqlite3_limit(ctx->db, SQLITE_LIMIT_ATTACHED, limit);
+  g_sql_check(ctx->db, rc == SQLITE_DONE ? finalized : rc);
+  return Qnil;
 }
 static VALUE g_sql_interrupt(VALUE mod, VALUE db) {
   // SQLite explicitly permits interrupt from a different thread. Only
@@ -903,6 +935,7 @@ void Init_gruby_sqlite(void) {
   G_SQL_METHOD(backup_pagecount, 1);
   G_SQL_METHOD(backup_finish, 1);
   G_SQL_METHOD(open, 0);
+  G_SQL_METHOD(memory_schema, 3);
   G_SQL_METHOD(disconnect, 1);
   G_SQL_METHOD(interrupt, 1);
   G_SQL_METHOD(error_offset, 1);

@@ -228,4 +228,44 @@ end
 SQLite3::Database.new(file) do |disk|
   raise unless disk.execute("select id from saved") == [[42]]
 end
+if SQLite3::NativeMemory.can_deserialize
+  SQLite3::Database.new(":memory:") do |conn|
+    empty = "/tmp/empty.db"
+    File.binwrite(empty, "")
+    conn.execute "attach '#{empty}' as blank"
+    raise unless conn.filename("blank") == File.realpath(empty)
+    conn.execute "detach blank"
+    ["attach 'file:/tmp/test' as bad", "attach '#{file}' as bad; select 1"].each do |sql|
+      begin
+        conn.execute(sql)
+        raise "unsafe attachment"
+      rescue SQLite3::AuthorizationException
+      end
+    end
+    conn.authorizer = proc { true }
+    begin
+      conn.execute "attach '#{file}' as bad"
+      raise "authorizer bypass"
+    rescue SQLite3::AuthorizationException
+    ensure
+      conn.authorizer = nil
+    end
+    conn.execute "ATTACH DATABASE '#{file}' AS 'aux'"
+    begin
+      conn.prepare("attach '#{file}' as bad")
+      raise "raw attachment"
+    rescue SQLite3::AuthorizationException
+    end
+    raise unless conn.filename("AUX") == File.realpath(file)
+    raise unless conn.execute("select id from aux.saved") == [[42]]
+    conn.execute "insert into aux.saved values (43)"
+    conn.execute "DETACH aux"
+    conn.execute "attach '#{file}' as aux"
+    raise unless conn.get_first_value("select max(id) from aux.saved") == 43
+    conn.execute "delete from aux.saved where id = 43"
+  end
+  SQLite3::Database.new(file) do |disk|
+    raise unless disk.execute("select id from saved") == [[42]]
+  end
+end
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} sqlite3 2.12.0 memory"

@@ -1079,7 +1079,23 @@ the serialization limit. A native destination is replaced only on DONE,
 requires deserialization support and accepts the main schema only.
 Native queries are limited to 30,000 SQL bytes and 256 columns.
 The native memory database sets SQLite's length limit to 8 MiB.
-Rows without callbacks must still fit one SDK frame. ATTACH, DETACH and virtual tables are disabled.
+Rows without callbacks must still fit one SDK frame. Native connections
+deny raw ATTACH, DETACH and virtual tables.
+
+With deserialization support, a memory connection can use
+`execute("ATTACH DATABASE '/tmp/items.db' AS items")` for an existing
+guest file. The SDK opens the file through Wasm and copies the database
+into a private in-memory schema using SQLite backup. The host prepares
+only fixed memory commands with bound schema names. This supports up to
+four attachments, single statements with a quoted path and simple schema
+names, without trace or authorizer callbacks. WAL files are unsupported.
+
+Use this with exclusive access to small files. Each database image must
+fit the 64,000-byte limit. Changes go back through the guest VFS at
+`execute("DETACH items")` or explicit close, outside a transaction.
+Other connections do not see live changes. There is no atomic commit
+across files. A detected file replacement or data version change prevents
+writeback, and an oversized image can prevent detach or close.
 
 Scalar functions, aggregates, collations, trace and authorization use the
 upstream SQLite callbacks. Ruby handlers stay in the guest. The native
