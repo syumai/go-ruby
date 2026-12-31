@@ -278,7 +278,15 @@ The XSD and Relax NG adapters call the upstream C schema constructors
 and document validators. Each call parses an in-memory grammar and, for
 validation, a document snapshot (each up to 65,535 bytes). They return
 up to 32 structured diagnostics. The guest retains the grammar bytes.
-External schema references, includes and DTDs are unsupported.
+For XSD, the guest resolves relative `xs:include` paths against the
+document URL. The SDK copies declarations using libxml2 before calling
+the upstream compiler. Both schemas must have the same target namespace
+and form, block and final defaults. The guest reads up to 16 distinct
+regular files across eight levels. Each merged snapshot is limited to
+60,000 bytes. Repeated paths, symlinks, URI schemes, imports with
+schema locations, DTDs in included files and external Relax NG references
+are unsupported. The native compiler never receives guest file paths
+to resolve.
 
 The XML reader accepts up to 1 MiB of input. It snapshots
 strings at creation and buffers IO in chunks on demand. A native call
@@ -331,8 +339,20 @@ The SDK drives libxml2 incrementally and queues events during each native
 call. Ruby handlers run after the call returns. PushParser retains a native
 context per open stream in the VM. Call `finish` to release it. Abandoned
 streams count toward the 32-stream limit until VM shutdown. File input
-comes from the guest filesystem. External entity loading is disabled even
-when `replace_entities` is set. XML attribute substitution supports
+comes from the guest filesystem.
+
+External SAX entities are disabled by default. Only enable
+`replace_entities` for trusted XML. It allows reads of regular files
+in the guest, even when a declaration is unused. A separate libxml2
+push parser identifies SYSTEM identifiers in the prolog. Ruby resolves
+paths from the guest working directory and supplies UTF-8 data for
+general entities and simple parameter entities. The SDK rejects URL
+schemes and symlinks. It leaves the host resource loader unchanged.
+Each request accepts up to 32 paths, with at most 1 MiB per file
+and 4 MiB of replacement data per stream. The event limits below
+also apply to expanded text.
+
+XML attribute substitution supports
 plain internal entity values without nested references. Input is limited
 to 1 MiB per document. Each native call can buffer 3 MiB of event text
 and 65,535 entries including metadata. The guest reassembles large SAX
