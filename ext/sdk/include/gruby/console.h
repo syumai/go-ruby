@@ -52,3 +52,29 @@ uintptr_t gr_console_at(uintptr_t array, int i) {
   return (uintptr_t)rb_funcall((VALUE)array, "[]", 1, INT2NUM(i));
 }
 _Noreturn void gr_console_error(const char *s) { rb_raise(rb_eArgError, "%s", s); }
+
+// Run console.c's mode transitions on a local termios value. No terminal
+// descriptors or raw platform structures cross the guest boundary.
+#include <termios.h>
+typedef void (*gr_mode_fn)(struct termios *, void *);
+static gr_mode_fn g_raw_mode, g_cooked_mode;
+static VALUE g_terminal_mode(VALUE self, VALUE raw, VALUE min, VALUE time, VALUE intr) {
+  struct termios t = {0};
+  // rawmode_arg_t from the pinned io-console 0.9.6 source.
+  struct { int vmin, vtime, intr; } options = {
+    gr_console_integer((uintptr_t)min), gr_console_integer((uintptr_t)time), RTEST(intr)
+  };
+  g_cooked_mode(&t, NULL);
+  t.c_cc[VMIN] = options.vmin;
+  t.c_cc[VTIME] = options.vtime;
+  if (RTEST(raw)) g_raw_mode(&t, &options);
+  return rb_ary_new_from_args(6, INT2NUM(t.c_cc[VMIN]), INT2NUM(t.c_cc[VTIME]),
+      (t.c_lflag & ECHO) ? Qtrue : Qfalse, (t.c_lflag & ICANON) ? Qtrue : Qfalse,
+      (t.c_oflag & OPOST) ? Qtrue : Qfalse, (t.c_lflag & ISIG) ? Qtrue : Qfalse);
+}
+void gr_console_modes(gr_mode_fn raw, gr_mode_fn cooked) {
+  g_raw_mode = raw;
+  g_cooked_mode = cooked;
+  rb_define_singleton_method(rb_define_class("IO", rb_cObject),
+      "__terminal_mode", g_terminal_mode, 4);
+}

@@ -856,7 +856,7 @@ def console_output(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == CONSOLE_SOURCE_SHA
     abort "native console output requires the 0.9.6 source gem"
   end
-  warn "io-console native subset: ANSI output via guest IO, no terminal descriptors"
+  warn "io-console native subset: ANSI output and virtual terminal modes, no host descriptors"
   names = %w[hide_cursor show_cursor goto goto_column erase_line erase_screen
              cursor_up cursor_down cursor_left cursor_right scroll_forward scroll_backward clear_screen cursor_set]
   File.write("#{lib}/io/console.rb", <<~RUBY)
@@ -865,6 +865,7 @@ def console_output(root, lib, archive)
     end
   RUBY
   File.open("#{lib}/io/console.rb", "a") { |f| f.puts File.read("#{SDK}/include/gruby/console.rb") }
+  FileUtils.cp("#{SDK}/include/gruby/pty.rb", "#{lib}/pty.rb")
   ["ext/io/console/extconf.rb"]
 end
 

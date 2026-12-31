@@ -17,10 +17,12 @@ module GuestProcess
   def self.pending?(pid) = @pending.key?(pid)
   def self.serial = (@serial += 1)
 
-  def self.run(code, input = '', cwd = nil)
+  def self.run(code, input = '', cwd = nil, relay: nil)
     require "go_services"
     listeners = BasicSocket::BINDINGS[:tcp].select { |_, s| s.respond_to?(:enqueue, true) && s.respond_to?(:accept) } if defined?(BasicSocket::BINDINGS)
-    reply = if listeners && !listeners.empty?
+    reply = if relay
+      relay.run(code, input, cwd)
+    elsif listeners && !listeners.empty?
       require_relative "gruby_socket/parent"
       SocketRelay.new(listeners).run(code, input, cwd)
     else
@@ -210,7 +212,7 @@ module GuestProcess
     Shellwords.split(command)
   end
 
-  def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: nil)
+  def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: nil, relay: nil)
     env = ENV.to_h
     env.update(args.shift) if Hash === args.first
     # A bounded subset of shell builtins operates on guest strings only.
@@ -230,6 +232,12 @@ module GuestProcess
         raise Errno::ENOENT, "shell" unless match
         args = ["echo", *env[match[1]].to_s.split]
       end
+    end
+    if args == ["stty -a"] && defined?(PTY) && PTY.controlling
+      mode = PTY.controlling.mode
+      flags = [mode.echo? ? "echo" : "-echo", mode.canonical ? "icanon" : "-icanon"]
+      output = "intr = ^C; min = #{mode.min}; time = #{(mode.time * 10).to_i}; #{flags.join(" ")}\n"
+      return {"stdout"=>output, "stderr"=>"", "extra"=>"", "status"=>0}
     end
     if args == ["make"] && File.file?(File.join(cwd, ".gruby-make.json"))
       require_relative "gruby_prebuilt"
@@ -325,7 +333,7 @@ module GuestProcess
       script = source.empty? ? input : source.join("\n")
       setup << "eval(#{script.dump}.force_encoding('UTF-8'), TOPLEVEL_BINDING, $0)"
     end
-    result = run(setup, path ? input : '', snapshot.root)
+    result = run(setup, path ? input : '', snapshot.root, relay: relay)
     publish(snapshot, result.delete('files'))
     result
   end
@@ -360,6 +368,13 @@ module GuestProcess
         @writer = @run = nil
       end
     end
+  end
+
+  def self.schedule_child(&block)
+    pid = serial
+    child = @pending[pid] = Child.new(nil, &block)
+    child.schedule
+    pid
   end
 
   def self.cancel(pid, signal)
@@ -480,7 +495,14 @@ module GuestProcess
 
       def suspend(&blocked)
         task = Thread.current[:gruby_guest_task]
-        return step unless task
+        unless task
+          begin
+            Thread.current.thread_variable_set(:gruby_waiting, true)
+            return step
+          ensure
+            Thread.current.thread_variable_set(:gruby_waiting, nil)
+          end
+        end
         task.suspend(blocked)
         true
       end
@@ -753,6 +775,8 @@ module Process
       case signal
       when 0
         targets.each { |target| guest_target(target) }
+      when :INT, "INT", "SIGINT", 2
+        targets.each { |target| GuestProcess.cancel(guest_integer(target), 2) }
       when :KILL, "KILL", "SIGKILL", 9
         targets.each { |target| GuestProcess.cancel(guest_integer(target), 9) }
       else
@@ -987,6 +1011,8 @@ class Thread
     end
     def list = guest_native_list + GuestProcess::Task.live
   end
+  alias guest_native_stop? stop?
+  def stop? = !!thread_variable_get(:gruby_waiting) || guest_native_stop?
   def self.pass
     if Thread.current[:gruby_guest_task]
       Fiber.yield

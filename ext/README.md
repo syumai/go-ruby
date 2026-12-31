@@ -809,14 +809,43 @@ Other cases and precision-limited multiplication stay in Wasm. The
 [regression test](../scripts/test-bigdecimal.sh) compares both modes against
 Wasm, including signed zero and multi-batch carry propagation.
 
-### Console output
+### Console output and virtual terminals
 
 `gruby ext build -o terminal.grubyext io-console@0.9.6` compiles the
-upstream ANSI cursor (including cursor=), erase and scroll methods. Resumable calls send
-output to the guest IO receiver. No host terminal descriptor is shared.
+upstream ANSI cursor, erase and scroll methods. Resumable calls send output
+to the guest IO receiver. The SDK calls the gem's raw and cooked mode
+functions on an in-memory termios value. No host terminal descriptor is shared.
+
+The native profile also ships a guest implementation of `pty`. Use
+`PTY.open` for a local terminal pair. The Ruby layer handles buffering,
+echo, line endings, window size, input timeouts and block-scoped restoration.
+
+```ruby
+require "pty"
+PTY.open do |master, slave|
+  slave.raw do
+    master.write("x")
+    raise unless slave.getch == "x"
+  end
+  slave.puts "ready"
+  raise unless master.gets == "ready\r\n"
+end
+```
+
+With guest processes enabled (`GRUBY_GUEST_PROCESSES=1` in a built app),
+`PTY.spawn` can run a guest Ruby child with a controlling terminal. Reads,
+writes and mode changes use the existing parent-child message channel.
+The normal guest command restrictions apply. There is no host shell or
+support for arbitrary external programs. Outside a terminal child,
 `IO.console` returns nil and `io/console/size` uses the gem's fallback.
-Input, raw mode and restoration of terminal attributes remain unsupported.
-Run `sh scripts/test-io-console.sh` for both modes with GC in the receiver.
+
+The virtual streams implement a subset of IO. Their backing descriptors
+do not support terminal ioctls, descriptor-level redirection or OS job
+control. Timeouts and waiting use cooperative scheduling. Terminal input
+is byte-oriented and does not implement a full line editor.
+
+Run `sh scripts/test-io-console.sh` for both modes, including mode restoration
+after an exception. The upstream suite also exercises interactive child VMs.
 
 ### Bootsnap load paths
 

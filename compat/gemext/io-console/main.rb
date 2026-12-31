@@ -42,4 +42,26 @@ begin
 rescue TypeError
 end
 raise unless IO.console_size == IO.default_console_size
+require "pty"
+raise unless IO.method(:__terminal_mode).source_location.first.include?("/gruby_entry_")
+pair = nil
+PTY.open do |master, slave|
+  pair = [master, slave]
+  raise unless master.tty? && slave.tty? && slave.echo?
+  begin
+    slave.raw(min: 2, time: 0.3) do
+      mode = slave.console_mode
+      raise if mode.echo? || mode.canonical || mode.output
+      raise unless mode.min == 2 && mode.time == 3r / 10
+      master.write("xy")
+      raise unless slave.read(2) == "xy"
+      raise EOFError
+    end
+  rescue EOFError
+    raise unless slave.echo?
+  end
+  slave.write("restored\n")
+  raise unless master.gets == "restored\r\n"
+end
+raise unless pair.all?(&:closed?)
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} io-console 0.9.6 output"

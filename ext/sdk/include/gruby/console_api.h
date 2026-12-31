@@ -4,6 +4,9 @@
 #include <ruby/io.h>
 #include <ruby/thread.h>
 #include <string.h>
+#include <termios.h>
+typedef void (*gr_mode_fn)(struct termios *, void *);
+void gr_console_modes(gr_mode_fn, gr_mode_fn);
 void gr_console_define(const char *, void (*)(void), int);
 VALUE gr_console_call(VALUE, const char *, VALUE);
 VALUE gr_console_str(const char *);
@@ -16,6 +19,7 @@ VALUE gr_console_at(VALUE, int);
 void gr_console_error(const char *) __attribute__((noreturn));
 #undef rb_define_method
 #define rb_define_method(m,n,f,a) do { \
+ if (!strcmp(#f,"console_set_raw")) gr_console_modes(set_rawmode, set_cookedmode); else \
  if (!strcmp(n,"hide_cursor") || !strcmp(n,"show_cursor") || \
      !strcmp(n,"goto") || !strcmp(n,"goto_column") || \
      !strcmp(n,"erase_line") || !strcmp(n,"erase_screen") || \
