@@ -1,7 +1,7 @@
 require "nokogiri"
 raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
-[Nokogiri::Native.method(:insert_text), Nokogiri::Native.method(:html_charset), Nokogiri::Native.method(:stylesheet), Nokogiri::Native.method(:compare_nodes), Nokogiri::Native.method(:encode_special_chars), Nokogiri::Native.method(:schema_check), Nokogiri::Native.method(:pi_markup), Nokogiri::Native.method(:subset), Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
+[Nokogiri::Native.method(:schema_include), Nokogiri::Native.method(:insert_text), Nokogiri::Native.method(:html_charset), Nokogiri::Native.method(:stylesheet), Nokogiri::Native.method(:compare_nodes), Nokogiri::Native.method(:encode_special_chars), Nokogiri::Native.method(:schema_check), Nokogiri::Native.method(:pi_markup), Nokogiri::Native.method(:subset), Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 raise unless Nokogiri::HTML4::ElementDescription["br"].empty?
@@ -323,6 +323,26 @@ Nokogiri::XML::SAX::Parser.new(external).parse_memory(
   '<!DOCTYPE r [<!ENTITY ext SYSTEM "file:///etc/hosts">]><r>&ext;</r>'
 ) { |ctx| ctx.replace_entities = true }
 raise unless external.text.empty?
+File.write("/tmp/guest-entity.txt", "雪" * 30000)
+entity_input = '<!DOCTYPE r [<!ENTITY value SYSTEM "/tmp/guest-entity.txt">]><r>&value;</r>'
+plain = handler.new
+Nokogiri::XML::SAX::Parser.new(plain).parse_memory(entity_input)
+raise "external entity expanded by default" unless plain.text.empty?
+push = Nokogiri::XML::SAX::PushParser.new(handler.new)
+push.replace_entities = true
+push << entity_input.byteslice(0, 39)
+push << entity_input.byteslice(39..)
+push.finish
+raise "split SYSTEM declaration" unless push.document.text == "雪" * 30000
+File.write("/tmp/guest-entity.txt", "x" * 1_048_577)
+begin
+  Nokogiri::XML::SAX::Parser.new(handler.new).parse_memory(entity_input) { |ctx| ctx.replace_entities = true }
+  raise "oversized external entity"
+rescue Nokogiri::XML::SyntaxError => e
+  raise unless e.message.include?("resource limit")
+ensure
+  File.unlink("/tmp/guest-entity.txt")
+end
 schema_doc = Nokogiri::XML(<<~XML)
   <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
     <xs:element name="count" type="xs:integer"/>
@@ -333,6 +353,12 @@ raise unless schema_doc.root.next_sibling.name == "keep" && schema_doc.children.
 good = Nokogiri::XML("<count>42</count>")
 bad = Nokogiri::XML("<count>oops</count>")
 raise unless schema.valid?(good)
+File.write("/tmp/child.xsd", '<s:schema xmlns:s="http://www.w3.org/2001/XMLSchema" xmlns:t="http://www.w3.org/2001/XMLSchema"><s:element name="count" type="t:integer"/></s:schema>')
+includer = Nokogiri::XML('<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:include schemaLocation="child.xsd"/></xs:schema>', "/tmp/main.xsd")
+included_schema = Nokogiri::XML::Schema.from_document(includer)
+File.unlink("/tmp/child.xsd")
+raise "schema snapshot" unless included_schema.valid?(good) && !included_schema.valid?(bad)
+raise "mutated schema" unless includer.root.element_children.first.name == "include"
 issues = schema.validate(bad)
 raise unless issues.size == 1 && issues.first.path == "/count" && issues.first.error?
 raise unless schema.errors.empty? && schema.valid?(good)

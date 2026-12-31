@@ -168,6 +168,10 @@ void gr_html_sax_init(xmlSAXHandlerPtr handler) {
 #define TypedData_Get_Struct(obj, type, data, ptr) ((ptr) = (type *)(uintptr_t)(obj))
 static VALUE noko_xml_sax_parser__initialize_native(VALUE);
 _Thread_local gr_sax_queue *gr_sax_current;
+static void noko_xml_sax_parser_reference_callback(void *, const xmlChar *);
+void gr_sax_reference(void *ctx, const xmlChar *name) {
+  noko_xml_sax_parser_reference_callback(ctx, name);
+}
 void gr_xml_sax_init(xmlSAXHandlerPtr handler) {
   noko_xml_sax_parser__initialize_native((VALUE)(uintptr_t)handler);
 }

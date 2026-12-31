@@ -43,13 +43,24 @@ static void g_xpath_clear(void *data) {
   memset(s, 0, sizeof(*s));
 }
 typedef struct {
-  xmlParserCtxtPtr ctx;
+  xmlParserCtxtPtr ctx, probe;
+  int waiting;
+  size_t resources;
   unsigned id;
   int html;
   size_t bytes;
 } g_sax_stream;
 
+static void g_sax_end_probe(g_sax_stream *stream) {
+  if (!stream->probe) return;
+  xmlDocPtr doc = stream->probe->myDoc;
+  xmlFreeParserCtxt(stream->probe);
+  xmlFreeDoc(doc);
+  stream->probe = NULL;
+}
+
 static void g_sax_release(g_sax_stream *stream) {
+  g_sax_end_probe(stream);
   if (stream->ctx) {
     xmlDocPtr doc = stream->ctx->myDoc;
     xmlFreeParserCtxt(stream->ctx);

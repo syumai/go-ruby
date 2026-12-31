@@ -1666,7 +1666,16 @@ module Nokogiri::XML::SAX
         offset += chunk.bytesize
         break if offset == data.bytesize
       end
-      id, error = @native_parser.call(html, encoding, recovery, [stream, last, replace])
+      id, error, paths = @native_parser.call(html, encoding, recovery, [stream, last, replace])
+      if paths
+        begin
+          resources = guest_sax_resources(paths)
+          id, error = @native_parser.call(html, encoding, recovery, [id, last, replace, resources])
+        rescue Exception
+          Nokogiri::Native.sax_close(id)
+          raise
+        end
+      end
       events = []
       while (page = Nokogiri::Native.sax_read)
         # Resolve all slices while the queue still belongs to this call.
@@ -1674,6 +1683,26 @@ module Nokogiri::XML::SAX
       end
       [id, error, events]
     end
+
+    # No URL schemes, device files or symlinks. Path lookup stays inside
+    # the guest. The native parser never receives a host file descriptor.
+    def guest_sax_resources(paths)
+      remaining = 4 * 1024 * 1024
+      paths.filter_map do |path|
+        next if path.empty? || path.match?(/[:\\\0]/) || path.start_with?("//")
+        file = File.expand_path(path)
+        next unless File.file?(file) && !File.symlink?(file) && File.realpath(file) == file
+        data = File.binread(file, [remaining, 1_048_576].min + 1) || +""
+        raise Nokogiri::XML::SyntaxError, "SAX resource limit exceeded" if data.bytesize > 1_048_576 || data.bytesize > remaining
+        remaining -= data.bytesize
+        data.force_encoding("UTF-8")
+        next unless data.valid_encoding? && !data.include?("\0") && !data.include?("<!DOCTYPE")
+        [path, data.sub(/\A<\?xml\s+[^?]*\?>/, "")]
+      rescue SystemCallError
+        nil
+      end
+    end
+    private :guest_sax_resources
 
     def decode_sax_values(value)
       case value
@@ -1837,8 +1866,37 @@ module Nokogiri::XML
     # compiled grammar and releases it before returning to the guest.
     def initialize_schema(document, options)
       @parse_options = options || ParseOptions::DEFAULT_SCHEMA
-      @schema_xml = document.instance_variable_get(:@markup).to_s.dup.freeze
+      @schema_xml = schema_snapshot(document, {}, 0).freeze
       @errors = check_schema(nil)
+    end
+
+    def schema_snapshot(document, visited, depth)
+      xml = document.instance_variable_get(:@markup).to_s.dup
+      return xml if is_a?(RelaxNG) || !xml.include?("schemaLocation")
+      ns = {"xsd" => "http://www.w3.org/2001/XMLSchema"}
+      document.xpath("/xsd:schema/xsd:include", ns).each do |directive|
+        href = directive["schemaLocation"].to_s
+        base = document.url.to_s
+        if href.empty? || href.start_with?("/") || href.match?(/[:\\?#]/) ||
+            base.match?(/[:\\]/) || base.start_with?("//") || depth >= 8 || visited.size >= 16 ||
+            directive["xml:base"] || document.root["xml:base"]
+          raise SyntaxError, "invalid or external schema include"
+        end
+        path = File.expand_path(href, File.dirname(base))
+        unless !visited[path] && File.file?(path) && !File.symlink?(path) && File.realpath(path) == path
+          raise SyntaxError, "invalid or external schema include"
+        end
+        visited[path] = true
+        input = File.binread(path, 65536)
+        if !input || input.bytesize > 65535 || input.include?("<!DOCTYPE")
+          raise SyntaxError, "invalid or external schema include"
+        end
+        child = Document.parse(input, path, nil, ParseOptions::NONET)
+        xml = Nokogiri::Native.schema_include(xml, href, schema_snapshot(child, visited, depth + 1))
+      rescue SystemCallError
+        raise SyntaxError, "invalid or external schema include"
+      end
+      xml
     end
 
     def validate_document(document)

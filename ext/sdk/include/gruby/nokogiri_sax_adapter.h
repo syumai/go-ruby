@@ -27,16 +27,130 @@ static xmlEntityPtr g_sax_entity(void *ctx, const xmlChar *name) {
   return NULL;
 }
 
+// Probe the prolog with a separate push parser. It has no resource loader,
+// document callbacks or entity resolver. Only libxml-recognized, parsed
+// declarations are offered to the guest, even across partial writes.
+typedef struct {
+  int count, full;
+  char paths[32][1024];
+} g_sax_paths;
+
+static void g_sax_discover(void *data, const xmlChar *name, int type,
+                           const xmlChar *public_id, const xmlChar *system_id, xmlChar *value) {
+  g_sax_paths *p = ((xmlParserCtxtPtr)data)->_private;
+  if (!system_id || (type != XML_EXTERNAL_GENERAL_PARSED_ENTITY &&
+                     type != XML_EXTERNAL_PARAMETER_ENTITY)) return;
+  if (xmlStrlen(system_id) >= sizeof(p->paths[0])) return;
+  for (int i = 0; i < p->count; ++i)
+    if (!strcmp(p->paths[i], (const char *)system_id)) return;
+  if (p->count == 32) { p->full = 1; return; }
+  strcpy(p->paths[p->count++], (const char *)system_id);
+}
+
+static void g_sax_root(void *ctx, const xmlChar *name, const xmlChar **attrs) {
+  xmlStopParser(ctx);
+}
+
+static VALUE g_sax_scan(g_sax_stream *stream, gr_sax_queue *q, xmlCharEncoding enc, int last) {
+  if (!stream->bytes && !stream->probe) {
+    xmlSAXHandler handler = {0};
+    handler.entityDecl = g_sax_discover;
+    handler.startElement = g_sax_root;
+    stream->probe = xmlCreatePushParserCtxt(&handler, NULL, NULL, 0, NULL);
+    if (!stream->probe) {
+      g_sax_release(stream);
+      rb_raise(g_syntax, "cannot allocate SAX prolog reader");
+    }
+    stream->probe->userData = stream->probe;
+    xmlCtxtUseOptions(stream->probe, XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
+    if (enc != XML_CHAR_ENCODING_NONE) xmlSwitchEncoding(stream->probe, enc);
+  }
+  if (!stream->probe) return Qnil;
+  g_sax_paths paths = {0};
+  stream->probe->_private = &paths;
+  int status = xmlParseChunk(stream->probe, (const char *)q->source, (int)q->size, last);
+  stream->probe->_private = NULL;
+  if (status || last) g_sax_end_probe(stream);
+  if (paths.full) {
+    g_sax_release(stream);
+    rb_raise(g_syntax, "too many SAX resources");
+  }
+  if (!paths.count) return Qnil;
+  VALUE files = rb_ary_new();
+  for (int i = 0; i < paths.count; ++i)
+    rb_ary_push(files, rb_utf8_str_new_cstr(paths.paths[i]));
+  stream->waiting = 1;
+  return rb_ary_new_from_args(3, UINT2NUM(stream->id), Qnil, files);
+}
+
+typedef struct {
+  int count;
+  size_t *used;
+  struct { const char *path, *data; size_t path_len, length; } files[32];
+} g_sax_files;
+
+static void g_sax_decl(void *ctx, const xmlChar *name, int type,
+                       const xmlChar *public_id, const xmlChar *system_id, xmlChar *value) {
+  g_sax_files *files = ((xmlParserCtxtPtr)ctx)->_private;
+  if (files && system_id && (type == XML_EXTERNAL_GENERAL_PARSED_ENTITY ||
+                             type == XML_EXTERNAL_PARAMETER_ENTITY)) {
+    for (int i = 0; i < files->count; ++i) {
+      if (files->files[i].path_len != (size_t)xmlStrlen(system_id) ||
+          memcmp(files->files[i].path, system_id, files->files[i].path_len)) continue;
+      int parameter = type == XML_EXTERNAL_PARAMETER_ENTITY;
+      size_t n = files->files[i].length;
+      // Count every declaration, including aliases of the same file.
+      xmlChar *bytes = n <= 4194304 - *files->used ?
+          xmlStrndup(BAD_CAST files->files[i].data, (int)n) : NULL;
+      if (!bytes) {
+        gr_sax_current->overflow = 1;
+        xmlStopParser(ctx);
+        return;
+      }
+      *files->used += n;
+      // Only a single level of declarations is accepted from a guest file.
+      if (parameter && (xmlStrchr(bytes, '%') || xmlStrstr(bytes, BAD_CAST "SYSTEM") ||
+                        xmlStrstr(bytes, BAD_CAST "PUBLIC"))) {
+        xmlFree(bytes);
+        return;
+      }
+      // xmlSAX2EntityDecl copies the replacement text into the document.
+      xmlSAX2EntityDecl(ctx, name, parameter ? XML_INTERNAL_PARAMETER_ENTITY :
+                        XML_INTERNAL_GENERAL_ENTITY, NULL, NULL, bytes);
+      xmlFree(bytes);
+      return;
+    }
+  }
+  xmlSAX2EntityDecl(ctx, name, type, public_id, system_id, value);
+}
+
+static xmlEntityPtr g_sax_parameter(void *ctx, const xmlChar *name) {
+  if (!gr_sax_current->replace) return NULL;
+  xmlEntityPtr e = xmlGetParameterEntity(((xmlParserCtxtPtr)ctx)->myDoc, name);
+  return e && e->etype == XML_INTERNAL_PARAMETER_ENTITY ? e : NULL;
+}
+
+void gr_sax_reference(void *, const xmlChar *);
+static void g_sax_reference(void *ctx, const xmlChar *name) {
+  // With substitution enabled the character callback already carries
+  // the text. Avoid copying it a second time into the event arena.
+  xmlEntityPtr e = g_sax_entity(ctx, name);
+  if (!gr_sax_current->replace || !e || !e->content) gr_sax_reference(ctx, name);
+}
+
 static xmlParserCtxtPtr g_sax_create(int is_html, xmlCharEncoding enc) {
   xmlSAXHandler sax = {0};
   gr_xml_sax_init(&sax);
   if (is_html)
     gr_html_sax_init(&sax);
-  // No external resources, DTD loading, parameter entity resolution or
-  // XML_PARSE_NOENT. Native library paths are outside the guest filesystem.
+  // No external loader or XML_PARSE_NOENT. Only guest bytes enter the DTD.
   sax.externalSubset = NULL;
   sax.resolveEntity = NULL;
-  sax.getParameterEntity = NULL;
+  if (!is_html) {
+    sax.entityDecl = g_sax_decl;
+    sax.reference = g_sax_reference;
+    sax.getParameterEntity = g_sax_parameter;
+  } else sax.getParameterEntity = NULL;
   sax.getEntity = g_sax_entity;
   xmlParserCtxtPtr ctx = is_html
       ? htmlCreatePushParserCtxt(&sax, NULL, NULL, 0, NULL, enc)
@@ -76,7 +190,7 @@ static VALUE g_sax_parse(VALUE self, VALUE html, VALUE encoding, VALUE recover, 
       rb_raise(rb_eArgError, "unsupported SAX encoding");
   }
   g_sax_stream single = {0}, *stream = &single;
-  if (id || !last) {
+  if (id || !last || q->replace) {
     stream = NULL;
     for (size_t i = 0; i < sizeof(s->streams) / sizeof(*s->streams); ++i) {
       if (s->streams[i].id == id) {
@@ -92,13 +206,45 @@ static VALUE g_sax_parse(VALUE self, VALUE html, VALUE encoding, VALUE recover, 
     if (!stream->ctx)
       rb_raise(g_syntax, "cannot allocate SAX parser");
     stream->html = is_html;
-    if (!last)
+    if (!last || q->replace)
       stream->id = ++s->next_stream;
   }
   if (q->size > sizeof(q->source) - stream->bytes) {
     g_sax_release(stream);
     rb_raise(g_syntax, "SAX input exceeds 1 MiB");
   }
+  g_sax_files files = {0};
+  int resume = RARRAY_LEN(state) == 4;
+  if (resume != stream->waiting || (resume && !q->replace)) {
+    g_sax_release(stream);
+    rb_raise(g_syntax, "unexpected SAX resource response");
+  }
+  if (q->replace && !resume) {
+    VALUE request = g_sax_scan(stream, q, enc, last);
+    if (!NIL_P(request)) return request;
+  } else if (resume) {
+    VALUE pairs = rb_ary_entry(state, 3);
+    Check_Type(pairs, T_ARRAY);
+    if (RARRAY_LEN(pairs) > 32) rb_raise(g_syntax, "too many SAX resources");
+    size_t remaining = 4194304 - stream->resources;
+    files.used = &stream->resources;
+    for (long i = 0; i < RARRAY_LEN(pairs); ++i) {
+      VALUE pair = rb_ary_entry(pairs, i);
+      Check_Type(pair, T_ARRAY);
+      VALUE path = rb_ary_entry(pair, 0), data = rb_ary_entry(pair, 1);
+      files.files[i].path = StringValueCStr(path);
+      files.files[i].data = StringValueCStr(data);
+      files.files[i].path_len = path->len;
+      files.files[i].length = data->len;
+      if (data->len > 1048576 || data->len > remaining)
+        rb_raise(g_syntax, "SAX resource limit exceeded");
+      remaining -= data->len;
+      files.count++;
+    }
+    stream->waiting = 0;
+  }
+  if (!stream->bytes && !is_html && enc != XML_CHAR_ENCODING_NONE)
+    xmlSwitchEncoding(stream->ctx, enc);
   stream->bytes += q->size;
   xmlParserCtxtPtr ctx = stream->ctx;
   q->items[1].length = -2;
@@ -115,9 +261,9 @@ static VALUE g_sax_parse(VALUE self, VALUE html, VALUE encoding, VALUE recover, 
     status = htmlParseChunk(ctx, (const char *)q->source, (int)q->size, last);
   } else {
     xmlCtxtUseOptions(ctx, XML_PARSE_NONET | (RTEST(recover) ? XML_PARSE_RECOVER : 0));
-    if (!id && enc != XML_CHAR_ENCODING_NONE)
-      xmlSwitchEncoding(ctx, enc);
+    ctx->_private = &files;
     status = xmlParseChunk(ctx, (const char *)q->source, (int)q->size, last);
+    ctx->_private = NULL;
   }
   char error[1024] = {0};
   if (status && !is_html && !RTEST(recover)) {

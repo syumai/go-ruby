@@ -873,6 +873,7 @@ void Init_gruby_nokogiri(void) {
   VALUE native = rb_define_module_under(noko, "Native");
   rb_define_singleton_method(native, "canonicalize", g_canonicalize, 3);
   rb_define_singleton_method(native, "pi_markup", g_pi_markup, 2);
+  rb_define_singleton_method(native, "schema_include", g_schema_include, 3);
   rb_define_singleton_method(native, "schema_check", g_schema_check, 3);
   rb_define_singleton_method(native, "new_dtd", g_new_dtd, 4);
   rb_define_singleton_method(native, "validate_subset", g_validate_subset, 2);
