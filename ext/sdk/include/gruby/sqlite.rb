@@ -408,7 +408,10 @@ module SQLite3
       key = ":" + key.to_s.delete_prefix(":") if Symbol === key || String === key
       if String === value
         value = value.b if SQLite3::Blob === value
-        value = value.encode("UTF-8") unless value.encoding == Encoding::BINARY
+        unless value.encoding == Encoding::BINARY || value.encoding == Encoding::UTF_8 ||
+               (value.ascii_only? && GrubyExtension.respond_to?(:__native_scalar) && Integer === key)
+          value = value.encode(Encoding::UTF_8)
+        end
       end
       value = value.to_f if Integer === value && value.bit_length > 63
       NativeMemory.bind(handle, key, value)

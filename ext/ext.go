@@ -205,6 +205,12 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 			if prism && match[3] == "dump" {
 				b.WriteString(" result = ")
 			}
+			// These calls have no callbacks or mutable result graphs. Let the
+			// reactor build scalar records directly for the hot signatures.
+			if call == "identity" && match[1] == "SQLite3::NativeMemory" &&
+				((match[3] == "step" && args == "a") || (match[3] == "bind" && args == "a,b,c")) {
+				fmt.Fprintf(&b, " return ::GrubyExtension.__native_scalar(%q.freeze,%d,%s) if ::GrubyExtension.respond_to?(:__native_scalar)\n", name, i, args)
+			}
 			fmt.Fprintf(&b, " ::GrubyExtension.%s(%q,%d,[%s]%s)\n", call, name, i, args, forward)
 			if prism && match[3] == "dump" {
 				b.WriteString(" __receive(result)\n")

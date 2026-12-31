@@ -1054,6 +1054,15 @@ finishes backups writing to it. Existing statements keep their connection
 until they are finalized. VM shutdown closes remaining handles. The
 limits per VM are 16 connections, 64 statements and 16 backups.
 
+For statements without callbacks the reactor sends integer handles and
+indexed text bindings through the same native frame protocol using a
+reusable reply buffer. The upstream C functions handle both `step` and
+`bind_param`. After warmup, stepping to completion and binding UTF-8
+or ASCII-only text with a small integer index allocate no guest Ruby
+objects in the upstream allocation tests. Returned rows and errors use
+the ordinary decoder with their own copy of the reply. Other argument
+shapes and callbacks use the general bridge.
+
 Default `:memory:` connections and the tested Active Record configuration
 use this path. Files, custom VFS, extensions, strict mode and unrecognized
 options retain the Wasm VFS. On private guest files, the bundled SQLite

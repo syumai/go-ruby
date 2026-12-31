@@ -6,6 +6,26 @@ end
 db = SQLite3::Database.new(":memory:")
 raise unless db.instance_of?(SQLite3::Database) && db.is_a?(SQLite3::MemoryDatabase)
 raise unless db.errcode == 0 && db.errmsg.is_a?(String)
+# Warm the call sites before measuring the guest bridge. Keep the row
+# alive across subsequent calls to detect accidental reply-buffer reuse.
+db.prepare("select ?") do |statement|
+  ["雪", "abc".encode("ISO-8859-1")].each do |text|
+    expected = text.encode(Encoding::UTF_8)
+    rows = []
+    2.times do |pass|
+      statement.reset!
+      start = GC.stat(:total_allocated_objects)
+      statement.bind_param(1, text)
+      binds = GC.stat(:total_allocated_objects) - start
+      rows << statement.step
+      start = GC.stat(:total_allocated_objects)
+      done = statement.step
+      steps = GC.stat(:total_allocated_objects) - start
+      raise unless done.nil? && rows.all? { |row| row == [expected] }
+      raise "guest allocations: bind=#{binds}, step=#{steps}" if pass == 1 && (binds != 0 || steps != 0)
+    end
+  end
+end
 db.statement_timeout = 1000
 db.extended_result_codes = true
 raise unless db.get_first_value("select 1") == 1

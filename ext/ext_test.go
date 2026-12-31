@@ -278,3 +278,26 @@ func TestCallbackBlocks(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLiteScalarSignatures(t *testing.T) {
+	m := &fake{table: "SQLite3::NativeMemory.step/1\x00SQLite3::NativeMemory.bind/3\x00SQLite3::NativeMemory~callback_step/3\x00!10\x00"}
+	Register("db", func() Module { return m })
+	defer delete(factories, "db")
+	var set Set
+	files, err := set.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer set.Close()
+	src := string(files["db.rb"])
+	for _, want := range []string{
+		`__native_scalar("db".freeze,0,a)`,
+		`__native_scalar("db".freeze,1,a,b,c)`,
+		`identity("db",1,[a,b,c])`,
+		`resumable("db",2,[a,b,c],&block)`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("missing %s in %s", want, src)
+		}
+	}
+}
