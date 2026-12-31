@@ -4,10 +4,18 @@ raise unless GRUBY_NATIVE_GEMS.fetch("openssl") == "4.1.0"
 raise unless OpenSSL.errors == [] && [true, false].include?(OpenSSL.fips_mode)
 raise unless OpenSSL::Cipher.ciphers.include?("aes-128-gcm")
 [OpenSSL.method(:__tls_defaults), OpenSSL.method(:__tls), OpenSSL.method(:errors), OpenSSL.method(:fips_mode),
- OpenSSL.method(:fixed_length_secure_compare), OpenSSL::Random.method(:random_bytes),
+ OpenSSL.method(:fips_mode=), OpenSSL.method(:fixed_length_secure_compare), OpenSSL::Random.method(:random_bytes),
  OpenSSL::KDF.method(:__native_pbkdf2_hmac), OpenSSL::KDF.method(:__native_hkdf),
  OpenSSL::HMAC.method(:__native_digest), OpenSSL::PKey.method(:__native_read)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+end
+mode = OpenSSL.fips_mode
+2.times { raise unless OpenSSL.public_send(:fips_mode=, mode) == mode }
+begin
+  OpenSSL.fips_mode = !mode
+  raise "guest changed host FIPS mode"
+rescue OpenSSL::OpenSSLError
+  raise unless OpenSSL.fips_mode == mode
 end
 raise unless OpenSSL::Digest.digests.include?("sha256")
 digest = OpenSSL::Digest.new("SHA256") << "abc"

@@ -562,6 +562,13 @@ static VALUE g_ssl_versions(VALUE self) {
 static VALUE g_fips_mode(VALUE self) {
   return EVP_default_properties_is_fips_enabled(NULL) ? Qtrue : Qfalse;
 }
+// The default OpenSSL properties belong to the entire host process.
+// Allow idempotent assignments without writing to the shared context.
+static VALUE g_fips_mode_set(VALUE self, VALUE enabled) {
+  if (!!RTEST(enabled) != !!RTEST(g_fips_mode(self)))
+    rb_raise(eOSSLError, "cannot change the host OpenSSL FIPS mode");
+  return enabled;
+}
 #include <gruby/openssl_bn.h>
 #include <gruby/openssl_params.h>
 #include <gruby/openssl_pkey.h>
@@ -587,6 +594,7 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(mOSSL, "debug", g_ssl_debug, 0);
   rb_define_singleton_method(mOSSL, "errors", g_ssl_errors, 0);
   rb_define_singleton_method(mOSSL, "fips_mode", g_fips_mode, 0);
+  rb_define_singleton_method(mOSSL, "fips_mode=", g_fips_mode_set, 1);
   rb_define_singleton_method(rb_define_module_under(mOSSL, "PKey"),
                              "__native_read", g_key_read, 2);
 #ifdef G_HAS_HPKE
