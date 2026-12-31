@@ -1056,7 +1056,14 @@ limits per VM are 16 connections, 64 statements and 16 backups.
 
 Default `:memory:` connections and the tested Active Record configuration
 use this path. Files, custom VFS, extensions, strict mode and unrecognized
-options retain the Wasm VFS. Mixed backups use a temporary Wasm memory
+options retain the Wasm VFS. On private guest files, the bundled SQLite
+uses the [WASI VFS](https://github.com/syumai/ruby-wasm/blob/597be90/wasi_sqlite.c)
+for database locks and the WAL index. Connections in the same VM share
+the index, which is limited to 32 MiB per database. Mounted files under
+`/data` retain dot-file locking and do not support WAL. This distinction
+also applies when a native extension package is loaded.
+
+Mixed backups use a temporary Wasm memory
 database and the original SQLite backup API for file locking and busy
 handlers. A native source is snapshotted at backup creation and must fit
 the serialization limit. A native destination is replaced only on DONE,
