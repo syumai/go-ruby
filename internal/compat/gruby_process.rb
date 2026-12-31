@@ -159,7 +159,7 @@ module GuestProcess
     Shellwords.split(command)
   end
 
-  def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: temporary_tree(cwd))
+  def self.execute(args, input, fd, cwd = Dir.pwd, snapshot: nil)
     env = ENV.to_h
     env.update(args.shift) if Hash === args.first
     # A bounded subset of shell builtins operates on guest strings only.
@@ -179,6 +179,10 @@ module GuestProcess
         raise Errno::ENOENT, "shell" unless match
         args = ["echo", *env[match[1]].to_s.split]
       end
+    end
+    if args.first == "git"
+      require_relative "gruby_git"
+      return Git.run(args.drop(1), cwd)
     end
     return chmod(args.drop(1), cwd) if args.first == "chmod"
     if args.first == "echo" || args.first == ":"
@@ -208,7 +212,7 @@ module GuestProcess
     source = []
     search = false
     setup = +"ENV.update(#{env.inspect})\n"
-    setup << snapshot
+    setup << (snapshot || temporary_tree(cwd))
     # Ruby -ropenssl reads its configuration before the script starts.
     # Carry an explicitly named temporary guest file, never its siblings.
     if (config = env["OPENSSL_CONF"]) && String === config
@@ -325,7 +329,7 @@ module GuestProcess
     extra = opts.keys.reject { |key| Symbol === key }
     raise ArgumentError, "unsupported redirection" if extra.size > 1
     dest = opts[extra.first]
-    snapshot = temporary_tree(cwd)
+    snapshot = temporary_tree(cwd) unless args[Hash === args.first ? 1 : 0] == "git"
     source = input.take_child_end if IO::GuestPipe === input
     streams = [[opts[:out] || $stdout, "stdout"], [opts[:err] || $stderr, "stderr"], [dest, "extra"]]
     copies = {}

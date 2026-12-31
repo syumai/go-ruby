@@ -249,6 +249,8 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_mo
                 # Its selectable stream specs negotiate TLS 1.2 and 1.3.
                 gems.append("openssl@" + RELEASES["openssl"][1][1:])
             if name == "rbs":
+                import rbs_mirror
+                rbs_mirror.stage(root, REPORT)
                 # RBS exercises standard libraries as well as its own parser.
                 for dep in ("prism", "io-console", "openssl"):
                     gems.append(dep + "@" + RELEASES[dep][1][1:])

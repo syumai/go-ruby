@@ -472,3 +472,50 @@ raise if monitor.mon_locked? || mutex.locked?
 		t.Fatalf("%+v %v", r, err)
 	}
 }
+
+func TestGuestGit(t *testing.T) {
+	r, err := Run(t.Context(), `
+require "tmpdir"
+require "open3"
+require "fileutils"
+def git(dir, *args, success: true)
+  out, err, status = Open3.capture3("git", *args, chdir: dir)
+  raise "#{args.inspect}: #{err}" unless status.success? == success
+  out
+end
+Dir.mktmpdir do |dir|
+  src = dir + "/origin"
+  dst = dir + "/copy"
+  FileUtils.mkdir_p(src + "/sig")
+  git(src, "init")
+  git(src, "checkout", "-b", "main")
+  file = "/sig/a.rbs"
+  File.binwrite(src + file, "first")
+  git(src, "add", ".")
+  git(src, "commit", "-m", "one")
+  first = git(src, "rev-parse", "HEAD").strip
+  git(dir, "clone", src, dst)
+  raise unless git(dst, "cat-file", "-p", first + ":sig/a.rbs") == "first"
+  raise unless git(dst, "ls-tree", "--full-tree", "-dr", "--name-only", "-z", first, "sig") == "sig\0"
+  File.binwrite(src + file, "second")
+  git(src, "add", ".")
+  git(src, "commit", "-m", "two")
+  git(dst, "fetch", "origin")
+  git(dst, "reset", "--hard", "refs/remotes/origin/main")
+  raise unless File.binread(dst + file) == "second"
+  File.binwrite(dst + file, "dirty")
+  git(dst, "reset", "--hard", "HEAD")
+  raise unless File.binread(dst + file) == "second"
+  File.rename(dst + "/sig", dst + "/backup")
+  File.symlink(src + "/sig", dst + "/sig")
+  git(dst, "reset", "--hard", first, success: false)
+  raise unless File.binread(src + file) == "second"
+  git(dir, "clone", "https://example.invalid/repo", "other", success: false)
+  git(dir, "clone", "--upload-pack=test", "other", success: false)
+end
+puts "ok"
+`, Config{GuestProcesses: true})
+	if err != nil || r.Status != 0 || r.Stdout != "ok\n" || r.Stderr != "" {
+		t.Fatal(r, err)
+	}
+}

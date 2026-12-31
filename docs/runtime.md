@@ -20,6 +20,16 @@ guest's `/tmp`, the child receives a copy before loading libraries. This
 copy is limited to 65,535 bytes and does not follow symlinks or copy sibling
 files. The existing working-directory snapshot is separate.
 
+With `GuestProcesses`, a small [Git adapter](../internal/compat/gruby_git.rb)
+supports session-local repositories and read-only sources packaged as loose
+Git objects under `/git-mirrors/<SHA-256 of the HTTPS URL>`. The mirror's
+`HEAD` must contain a full SHA-1 commit ID. The adapter reads Git trees and
+blobs, can stage and commit a guest directory, and supports a subset of clone,
+fetch, reset, rev-parse, ls-tree and cat-file. It does not run the host Git
+executable, use host credentials, contact a remote or run hooks. Repository
+state in memory is lost at session close. Staging and checkout are limited
+to 8,192 entries and 32 MiB of file data each.
+
 A child can connect over loopback TCP to a guest listener that was already
 open in its immediate parent at launch. The parent runs cooperative server
 tasks while the child waits for replies. The relay transfers up to 16 KiB

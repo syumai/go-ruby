@@ -81,6 +81,8 @@ func TestMinitestNotice(t *testing.T) {
 
 func TestRailsEngineFiles(t *testing.T) {
 	for name, want := range map[string]bool{
+		"sig/types/user.rbs": true, "sig/manifest.yaml": true,
+		"sig/credentials.yml": false, "sig/helper.rb": false,
 		"app/models/article.rb": true, "app/jobs/export_job.rb": true,
 		"app/views/posts/show.html.erb": true, "app/controllers/posts_controller.rb": true,
 		"config/routes.rb": true, "config/locales/ja.yml": true,

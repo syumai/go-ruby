@@ -179,6 +179,9 @@ func nativeLibrary(name string) bool {
 func engineFile(name string) bool {
 	ext := filepath.Ext(name)
 	switch {
+	case strings.HasPrefix(name, "sig/"):
+		// RBS locates gem-bundled signatures relative to the installed gemspec.
+		return ext == ".rbs" || name == "sig/manifest.yaml"
 	case strings.HasPrefix(name, "web/locales/"):
 		return ext == ".yml" || ext == ".yaml"
 	case strings.HasPrefix(name, "web/views/"):

@@ -137,6 +137,14 @@ The runner fails if that test is missing.
 Minitest may print a partial summary after a load failure. A missing summary, zero tests, a nonzero exit,
 a pending or skipped test, a failure or an error all keep the suite incomplete.
 
+For RBS, install Git on the build host. The [mirror builder](rbs_mirror.py)
+fetches six pinned commits of ruby/gem_rbs_collection into
+`bin/gemtests/collection-*`, checks the objects with Git and packages them
+for guest use. With `GRUBY_OFFLINE=1` a missing collection cache is an error.
+The tests can read the collection and create local repositories without
+access to host commands or network transport. The pinned mutex_m gem
+provides the signatures used by the RBS installer tests.
+
 The RBS and Bootsnap harnesses provide a minimal Gemfile for Bundler setup
 in child VMs. RBS runs in `/project` so temporary projects in `/tmp`
 cannot accidentally inherit that Gemfile. The harness links `/project/lib`

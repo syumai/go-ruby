@@ -172,7 +172,7 @@ func (s snapshot) dependencies(ctx context.Context, base string) error {
 	}
 	dir := ""
 	if home != "" {
-		dir = filepath.Join(home, "gruby", "expanded-v2")
+		dir = filepath.Join(home, "gruby", "expanded-v3")
 	}
 	var mu sync.Mutex
 	return mod.Fetch(ctx, pins, cache, os.Getenv("GRUBY_OFFLINE") == "1", func(key string, data []byte) error {
