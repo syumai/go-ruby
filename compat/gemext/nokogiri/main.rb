@@ -13,6 +13,20 @@ raise unless html5.at_css("table tbody td").text == "x"
 raise unless html5.at_css("circle").namespace.href == "http://www.w3.org/2000/svg"
 raise unless html5.xpath("//circle").empty? && html5.to_html.include?("<circle></circle>")
 raise unless html5.internal_subset.name == "html" && html5.quirks_mode == 0
+# HTML names must survive XML snapshots without aliasing a literal marker.
+attrs = Nokogiri.HTML5('<p @click="go" :class="hot" gruby-html5-40636c69636b="literal">tea</p>')
+para = attrs.at_css('p[\@click]')
+raise unless para["@click"] == "go" && para[":class"] == "hot"
+raise unless para["gruby-html5-40636c69636b"] == "literal"
+para["id"] = "updated"
+raise unless attrs.at_css('p[\:class]')["id"] == "updated"
+raise unless attrs.to_html.include?('@click="go"') && attrs.to_html.include?('gruby-html5-40636c69636b="literal"')
+svg = Nokogiri::HTML5.fragment('<svg xmlns:svg="test"><a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#x"/></svg>')
+raise unless svg.at_css("svg").namespace.href == "http://www.w3.org/2000/svg"
+raise unless svg.at_css("a")["xmlns:xlink"] == "http://www.w3.org/1999/xlink"
+raise unless svg.to_html.include?('xmlns:svg="test"')
+literal = Nokogiri.XML('<p gruby-html5-40636c69636b="literal"/>')
+raise unless literal.at_xpath("//p")["gruby-html5-40636c69636b"] == "literal"
 part = Nokogiri::HTML5.fragment("<p>one<p>two")
 raise unless part.css("p").map(&:text) == ["one", "two"]
 raise unless Nokogiri::HTML5.fragment("&#0;", max_errors: 1).errors.length == 1

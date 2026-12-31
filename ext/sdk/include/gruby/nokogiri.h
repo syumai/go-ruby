@@ -896,6 +896,10 @@ static VALUE g_gumbo_doc(VALUE mod, VALUE input, VALUE limits, VALUE options, VA
   xmlDocPtr doc = gr_gumbo_doc(RSTRING_PTR(input), RSTRING_LEN(input), max_attrs, max_depth,
       RTEST(rb_ary_entry(options, 0)), NIL_P(tag) ? NULL : StringValueCStr(tag), ns, errors, &info);
   if (!doc) rb_raise(rb_eArgError, "%s", info.failure[0] ? info.failure : "HTML5 parse failed");
+  if (!g_html5_attributes(xmlDocGetRootElement(doc), 1)) {
+    xmlFreeDoc(doc);
+    rb_raise(g_syntax, "cannot encode HTML5 attributes");
+  }
   // Preserve Gumbo source positions that disappear during normalization.
   // Keep paths bounded and avoid any bridge allocation while owning the doc.
   char paths[8192];
@@ -954,6 +958,8 @@ static VALUE g_gumbo_save(VALUE mod, VALUE input, VALUE flags, VALUE buffer) {
   s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 0);
   if (!s->doc || s->doc->intSubset || s->doc->extSubset)
     rb_raise(g_syntax, "invalid HTML5 snapshot");
+  if (!g_html5_attributes(xmlDocGetRootElement(s->doc), 0))
+    rb_raise(g_syntax, "invalid HTML5 attribute snapshot");
   xmlNodePtr node = options & 4 ? (xmlNodePtr)s->doc : xmlDocGetRootElement(s->doc);
   if (options & 8) node = node ? node->children : NULL;
   if (!node) rb_raise(g_syntax, "missing HTML5 node");

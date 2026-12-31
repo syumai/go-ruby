@@ -16,6 +16,22 @@ module Nokogiri
     NAMESPACES = {"svg"=>"http://www.w3.org/2000/svg", "math"=>"http://www.w3.org/1998/Math/MathML",
                   "xlink"=>"http://www.w3.org/1999/xlink"}.freeze
 
+    # Mirror html5_attributes.h when rebuilding an edited subtree. Keep
+    # XML namespace declarations separate from ordinary HTML attributes.
+    def self.snapshot_attributes(attrs, nodes)
+      attrs.map do |key, value|
+        namespace = nodes&.[](key)&.namespace
+        if namespace&.href == "http://www.w3.org/XML/1998/namespace"
+          key = "xml:#{key.split(":").last}"
+        elsif key == "xmlns" || key.start_with?("xmlns:", "gruby-html5-") ||
+              key.match?(/\A[@:]|[^[:alnum:]:_.-]/)
+          raise ArgumentError, "invalid HTML5 attribute" if key.match?(/[\x00-\x20"'<>\/=]/)
+          key = "gruby-html5-#{key.unpack1("H*")}"
+        end
+        [key, value]
+      end
+    end
+
     def self.snapshot(input, context, max_attributes:, max_errors:, max_tree_depth:, parse_noscript_content_as_text: false)
       tag = context.respond_to?(:name) ? context.name : context
       ns = case context.respond_to?(:namespace) && context.namespace&.href
@@ -922,7 +938,12 @@ module Nokogiri::XML
         @nodes = {} if @tree.equal?(self)
         tag = @namespace&.prefix ? "#{@namespace.prefix}:#{name}" : name
         declarations = namespace_definitions.to_h { |n| [n.prefix ? "xmlns:#{n.prefix}" : "xmlns", n.href] }
-        @markup = Nokogiri::Native.build_element(tag, declarations.merge(@attrs).to_a, children.map { |node| node.instance_variable_get(:@markup) }.join)
+        attrs = @attrs
+        if Nokogiri::HTML5::Document === document
+          declarations.delete("xmlns:xmlns")
+          attrs = Nokogiri::Gumbo.snapshot_attributes(@attrs, @attributes).to_h
+        end
+        @markup = Nokogiri::Native.build_element(tag, declarations.merge(attrs).to_a, children.map { |node| node.instance_variable_get(:@markup) }.join)
       end
       @text = (content_nodes || children).map(&:text).join
       parent&.refresh_markup if propagate && respond_to?(:parent)
@@ -1547,15 +1568,16 @@ module Nokogiri
       bindings = namespaces.map { |k, v| [k.to_s.delete_prefix("xmlns:"), v.to_s] }
       params = variables.map { |k, v| [k.to_s, v.to_s] }
       query = [expression, context == "/" ? nil : context, bindings, params]
+      parser = @format == "html5" ? 5 : @format == "html"
       begin
-        return Native.compare_nodes(@format == "html", source, query) if compare
+        return Native.compare_nodes(parser, source, query) if compare
         if handler
           query[0] = Native.stage_xpath(expression) if expression.bytesize > 32768
           query << XMLFunctions.new(self, tree, handler: handler, source: source)
           input = source.bytesize > 16384 ? Native.stage_input(source) : source
-          result = Native.xpath_functions(@format == "html", input, GrubyExtension::CallbackArray.snapshot(query))
+          result = Native.xpath_functions(parser, input, GrubyExtension::CallbackArray.snapshot(query))
         else
-          result = Native.xpath(@format == "html", source, query)
+          result = Native.xpath(parser, source, query)
         end
       rescue XML::SyntaxError => e
         raise XML::XPath::SyntaxError, "#{e.message}: #{expression}"

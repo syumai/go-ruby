@@ -6,11 +6,12 @@
 #include <libxml/xpathInternals.h>
 #include <libxml/xmlreader.h>
 #include <libxslt/xsltInternals.h>
+#include "html5_attributes.h"
 typedef struct {
   const char *xpath_input;
   char *staged_input;
   unsigned page;
-  int next_node;
+  int next_node, html5_names;
   xsltStylesheetPtr sheet;
   xmlDocPtr transformed;
   xmlTextReaderPtr reader;
@@ -205,11 +206,17 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
           rb_ary_push(definitions, g_xpath_namespace(ns));
     }
     s->buffer = xmlBufferCreate();
+    // The cached subtree must itself be a valid snapshot. Restore the
+    // names before returning the attributes of later XPath results.
+    if (s->html5_names && !g_html5_attributes(node, 1))
+      rb_raise(g_syntax, "cannot encode HTML5 attributes");
     if (!s->buffer ||
         (doc->type == XML_HTML_DOCUMENT_NODE && node->type == XML_ELEMENT_NODE
              ? g_html_dump(s->buffer, doc, node)
              : xmlNodeDump(s->buffer, doc, node, 0, 0)) < 0)
       rb_raise(g_syntax, "cannot serialize XPath node");
+    if (s->html5_names && !g_html5_attributes(node, 0))
+      rb_raise(g_syntax, "cannot restore HTML5 attributes");
     // Large subtrees can contain the same bytes twice (markup plus text,
     // attributes or namespace declarations). Reuse the guest input when
     // its bytes exactly match, keeping the response within the ABI limit.
@@ -363,12 +370,19 @@ static VALUE g_xpath_query(VALUE html, VALUE input, VALUE path, int compare) {
     bytes = StringValueCStr(input);
     size = RSTRING_LEN(input);
   }
-  s->doc = g_reparse(bytes, (int)size, RTEST(html));
+  int html5 = RB_INTEGER_TYPE_P(html) && NUM2INT(html) == 5;
+  int html4 = !html5 && RTEST(html);
+  s->doc = g_reparse(bytes, (int)size, html4);
   size_t remaining = g_entity_limit(size);
-  if (!s->doc || (!RTEST(html) && s->doc->intSubset &&
+  if (!s->doc || (!html4 && s->doc->intSubset &&
                   (s->doc->extSubset ||
                    !g_inline_entities(xmlDocGetRootElement(s->doc), &remaining, 0, 1))))
     rb_raise(g_syntax, "%s", g_diagnostic[0] ? g_diagnostic : "invalid XPath input");
+  if (html5 && strstr(bytes, GR_HTML5_ESCAPE)) {
+    s->html5_names = 1;
+    if (!g_html5_attributes(xmlDocGetRootElement(s->doc), 0))
+      rb_raise(g_syntax, "invalid HTML5 attribute snapshot");
+  }
   s->ctx = xmlXPathNewContext(s->doc);
   if (!s->ctx)
     rb_raise(g_syntax, "XPath context creation failed");
