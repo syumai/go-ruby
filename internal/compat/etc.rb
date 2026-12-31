@@ -9,13 +9,14 @@ module Etc
     def getpwuid(uid = Process.uid)
       id = Integer.try_convert(uid) or raise TypeError, "expected uid"
       raise ArgumentError, "can't find user for #{id}" unless id == Process.uid
-      Passwd.new("root", id, Process.gid, ENV.fetch("HOME", "/tmp"), "")
+      Passwd.new(id.zero? ? "root" : "guest", id, Process.gid, ENV.fetch("HOME", "/tmp"), "")
     end
 
     def getgrgid(gid = Process.gid)
       id = Integer.try_convert(gid) or raise TypeError, "expected gid"
       raise ArgumentError, "can't find group for #{id}" unless id == Process.gid
-      Group.new("root", "x", id, ["root"])
+      name = id.zero? ? "root" : "guest"
+      Group.new(name, "x", id, [name])
     end
 
     def getpwnam(name)

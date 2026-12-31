@@ -13,7 +13,7 @@ type depthKey struct{}
 // Children get a new writable copy of the packaged app. Never inherit the
 // parent's exchange, host stdin, mounted data, SQL pools or mail callback.
 func guestRunner(cfg Config) internal.ChildRunner {
-	defaults := Config{FS: cfg.FS, MaxMemoryBytes: cfg.MaxMemoryBytes, GuestProcesses: true}
+	defaults := Config{GuestUID: cfg.GuestUID, FS: cfg.FS, MaxMemoryBytes: cfg.MaxMemoryBytes, GuestProcesses: true}
 	return func(ctx context.Context, code string, stdin []byte) (map[string]any, error) {
 		depth, _ := ctx.Value(depthKey{}).(int)
 		if depth >= 2 {

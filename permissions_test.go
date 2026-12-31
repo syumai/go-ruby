@@ -2,6 +2,7 @@ package ruby_test
 
 import (
 	ruby "github.com/syumai/go-ruby"
+	"strconv"
 	"testing"
 )
 
@@ -164,5 +165,37 @@ func TestGuestAtomicWriteBeforeChmod(t *testing.T) {
 `, ruby.Config{})
 	if err != nil || r.Status != 0 {
 		t.Fatal(r, err)
+	}
+}
+
+func TestGuestIdentity(t *testing.T) {
+	for _, uid := range []uint32{1001, 0, 1002} {
+		r, err := ruby.Run(t.Context(), `
+require "etc"
+uid = Integer(ARGV.fetch(0))
+raise [Process.uid,Process.euid,Process.gid,Process.egid].inspect unless [Process.uid,Process.euid,Process.gid,Process.egid].all? { |id| id == uid }
+raise unless Etc.getpwuid.uid == uid && Etc.getgrgid.gid == uid
+raise if GrubyExtension.respond_to?(:__guest_identity)
+raise unless File.stat("/etc/hosts").uid == 0
+File.open("/tmp/new","w") do |f|
+  File.link(f.path,"/tmp/linked")
+  File.rename(f.path,"/tmp/moved")
+  File.symlink("/tmp/moved","/tmp/sym")
+  [f.stat,File.stat("/tmp/linked"),File.lstat("/tmp/sym"),File::Stat.new("/tmp/moved")].each do |info|
+    raise [info.ino,info.dev,info.uid,info.gid].inspect unless info.uid == uid && info.gid == uid
+  end
+end
+pid = fork { exit(Process.uid == uid && File.stat("/tmp/linked").uid == uid ? 0 : 1) }
+raise unless Process.wait2(pid).last.success?
+`, ruby.Config{GuestFork: true, GuestUID: uid, Args: []string{strconv.Itoa(int(uid))}})
+		if err != nil || r.Status != 0 || r.Exception != "" || r.Stderr != "" {
+			t.Fatal(r, err)
+		}
+	}
+	for _, cfg := range []ruby.Config{{GuestUID: 1, DataDir: t.TempDir()}, {GuestUID: 1 << 31}} {
+		if s, err := ruby.NewSession(t.Context(), cfg); err == nil {
+			s.Close(t.Context())
+			t.Fatal("invalid guest identity accepted")
+		}
 	}
 }

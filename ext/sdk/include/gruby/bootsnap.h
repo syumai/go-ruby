@@ -74,6 +74,38 @@ static VALUE g_bs_continue(VALUE mod, VALUE prior, VALUE source) {
   hash = fnv1a_64_iter(hash, (const unsigned char *)RSTRING_PTR(source), RSTRING_LEN(source));
   return rb_str_new((const char *)&hash, sizeof(hash));
 }
+// Supply the two guest stat snapshots to the upstream ownership check.
+// Never interpret an integer from Ruby as a host descriptor. Serialize
+// access to Bootsnap's cached euid and restore it before returning.
+#include <pthread.h>
+static pthread_mutex_t g_bs_lock = PTHREAD_MUTEX_INITIALIZER;
+static uid_t g_bs_owners[2];
+static uid_t g_bs_uid;
+static int g_bs_fstat(int fd, struct stat *st) {
+  if (fd != 0 && fd != 1) return -1;
+  memset(st, 0, sizeof(*st));
+  st->st_uid = g_bs_owners[fd];
+  return 0;
+}
+#define fstat(fd, st) g_bs_fstat((fd), (st))
+#define geteuid() g_bs_uid
+static bool bs_trusted_owner_p(int, int);
+static VALUE bs_test_euid_set(VALUE, VALUE);
+static VALUE g_bs_trusted(VALUE mod, VALUE cache, VALUE source, VALUE uid) {
+  uid_t owner = NUM2UINT(cache);
+  uid_t author = NUM2UINT(source);
+  uid_t effective = NUM2UINT(uid);
+  pthread_mutex_lock(&g_bs_lock);
+  g_bs_owners[0] = owner;
+  g_bs_owners[1] = author;
+  g_bs_uid = effective;
+  bs_test_euid_set(mod, Qnil);
+  bool trusted = bs_trusted_owner_p(0, 1);
+  g_bs_uid = 0;
+  bs_test_euid_set(mod, Qnil);
+  pthread_mutex_unlock(&g_bs_lock);
+  return trusted ? Qtrue : Qfalse;
+}
 #define umask(m) 0
 #define rb_global_variable(v) ((void)0)
 #define rb_define_const(...) ((void)0)
@@ -110,6 +142,7 @@ static VALUE g_bs_path(VALUE mod, VALUE dir, VALUE ns, VALUE key) {
 #undef rb_define_singleton_method
 #define rb_define_singleton_method(m, n, f, a) do { \
   if (!strcmp(n, "scan_dir")) { \
+    g_define(m, "__native_trusted_owner", (g_func)g_bs_trusted, 3, 0); \
     g_define(m, "__native_continue", (g_func)g_bs_continue, 2, 0); \
     g_define(m, "__native_hashes", (g_func)g_bs_header, 3, 0); \
     g_define(m, "__native_scan", (g_func)g_bs_scan, 1, 0); \

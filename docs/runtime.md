@@ -74,6 +74,17 @@ its writer closes. A tight polling loop without a scheduling point cannot
 advance the child. `Process.kill(:KILL, pid)` cancels a deferred guest
 child and reports signal 9. It cannot interrupt a running child or send
 a signal to the host.
+
+For a numeric guest identity, use `ruby.Config{GuestUID: 1001}` or set
+`GRUBY_GUEST_UID=1001` when running a packaged script. The default is 0.
+Values from 1 through 2147483647 set both user and group IDs. The image
+starts owned by root. New files on the private memory filesystem belong
+to the guest, including across rename, hard links and guest forks. The
+reactor uses the last inode allocated at mount time as the boundary.
+A nonzero ID is incompatible with a host-backed data directory.
+These IDs describe guest metadata only. They do not implement POSIX
+access control, change host credentials or isolate native extensions.
+
 For scripts, opt into block forks with `GRUBY_GUEST_FORK=1` or
 `ruby.Config{GuestFork: true}`. This also enables guest processes.
 For ordinary blocks, `Process.fork { ... }` and `Kernel.fork { ... }` pause the

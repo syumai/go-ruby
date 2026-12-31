@@ -1529,6 +1529,23 @@ ruby-wasm `2f24a88`、rubywasm2go `c370f81`。上流のテストファイルは�
 再現コマンドは `python3 -B compat/gem_suites.py --guest-fork --parallel-modes --timeout 720 --seed 60866 sqlite3 bootsnap ffi`。
 以下の一括実行の結果とは別に記録する。
 
+#### Bootsnap の非 root 実行
+
+- [ ] Bootsnap 1.27.1 の上流テスト 22 ファイルを UID 1001 で実行。
+  link、load とも 196 件中 195 件成功、487 アサーション、失敗・エラー・保留は 0 件。
+  YJIT の切り替え試験 1 件がスキップされた。
+
+ruby-wasm `129a9a9` と rubywasm2go `9dce59c` では、メモリ上のイメージの所有者を root、
+その後に作成したファイルの所有者を指定したゲスト UID として報告する。
+Bootsnap の上流 C 関数 `bs_trusted_owner_p` にゲストで取得した所有者情報を渡す。
+別ユーザーのキャッシュの拒否、ソースとキャッシュの所有者が同じ場合の再利用、
+読み込みパスのキャッシュの所有者検査が通過した。ファイルの内容を直接バイトコードとして実行しない。
+この設定はホストの権限を変更しない。既定のゲスト UID は 0 のまま。
+
+```sh
+GRUBY_GUEST_UID=1001 python3 -B compat/gem_suites.py --guest-fork --parallel-modes --timeout 720 --seed 60866 bootsnap
+```
+
 ### 上流テストの最新集計（13 件一括実行）
 
 go-ruby `6d4a87a` で 13 件をすべて再ビルドした。上流 C ソースとテストは無変更。

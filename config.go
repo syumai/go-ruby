@@ -8,6 +8,10 @@ import (
 
 // Config sets the guest inputs and the host capabilities granted to a session.
 type Config struct {
+	// GuestUID reports this numeric user and group inside the guest. Files
+	// created after mounting inherit it. The default is zero. This metadata
+	// does not grant or restrict host permissions. Incompatible with DataDir.
+	GuestUID uint32
 	// TCPAllow grants raw outbound TCP connections to exact host:port pairs.
 	// Empty by default. Child VMs do not inherit this capability.
 	TCPAllow []string

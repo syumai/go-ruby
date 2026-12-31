@@ -73,11 +73,20 @@ func runScript(ctx context.Context, app *zip.Reader, args []string, script strin
 		}
 		limit = n
 	}
+	var uid uint64
+	if value := os.Getenv("GRUBY_GUEST_UID"); value != "" {
+		n, err := strconv.ParseUint(value, 10, 31)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "invalid GRUBY_GUEST_UID:", err)
+			return 1
+		}
+		uid = n
+	}
 	var allow []string
 	if value := os.Getenv("GRUBY_TCP_ALLOW"); value != "" {
 		allow = strings.Split(value, ",")
 	}
-	r, err := ruby.Run(ctx, script, ruby.Config{TCPAllow: allow, FS: app, MaxMemoryBytes: limit, Args: args, Stdin: os.Stdin, GuestProcesses: os.Getenv("GRUBY_GUEST_PROCESSES") == "1", GuestFork: os.Getenv("GRUBY_GUEST_FORK") == "1"})
+	r, err := ruby.Run(ctx, script, ruby.Config{GuestUID: uint32(uid), TCPAllow: allow, FS: app, MaxMemoryBytes: limit, Args: args, Stdin: os.Stdin, GuestProcesses: os.Getenv("GRUBY_GUEST_PROCESSES") == "1", GuestFork: os.Getenv("GRUBY_GUEST_FORK") == "1"})
 	fmt.Print(r.Stdout)
 	fmt.Fprint(os.Stderr, r.Stderr, r.Exception)
 	if err != nil {

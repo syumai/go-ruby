@@ -90,11 +90,15 @@ func (t *Template) NewSession(ctx context.Context) (*Session, error) {
 }
 
 func newSession(ctx context.Context, cfg Config, img *internal.Image) (*Session, error) {
+	if cfg.GuestUID > 0x7fffffff || (cfg.GuestUID != 0 && cfg.DataDir != "") {
+		return nil, errors.New("guest UID requires a 31-bit ID and a private memory filesystem")
+	}
 	s := new(Session)
 	if err := s.vm.Mount(cfg.FS); err != nil {
 		s.vm.Release()
 		return nil, err
 	}
+	imageEnd := s.vm.ImageEnd()
 	s.vm.SetDatabases(cfg.Databases)
 	s.vm.SetSendMail(cfg.SendMail)
 	if err := s.vm.SetTCPAllow(cfg.TCPAllow); err != nil {
@@ -125,6 +129,7 @@ func newSession(ctx context.Context, cfg Config, img *internal.Image) (*Session,
 			rand.Read(seed[:])
 			fmt.Fprintf(&setup, "srand(0x%x);", seed)
 		}
+		fmt.Fprintf(&setup, "GrubyExtension.__guest_identity(%d,%d);", cfg.GuestUID, imageEnd)
 		setup.WriteString("require '/usr/local/lib/ruby/4.1.0/session.rb';")
 		if len(cfg.TCPAllow) > 0 {
 			setup.WriteString("require 'gruby_socket/external';")

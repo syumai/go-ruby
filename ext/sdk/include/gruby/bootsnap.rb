@@ -33,6 +33,10 @@ module Bootsnap::CompileCache
     class << self
       attr_accessor :readonly, :revalidation
 
+      # Keep the upstream test override local to this guest. It cannot
+      # grant trust that the actual guest identity does not already have.
+      attr_writer :_test_euid
+
       def compile_option_crc32=(crc)
         raise RangeError unless (0..0xffffffff).cover?(crc)
         release_iseq_buffer if @crc != crc
@@ -104,6 +108,16 @@ module Bootsnap::CompileCache
         false
       end
 
+      def trusted_owner?(file, path)
+        owner = File.stat(file).uid
+        author = File.stat(path).uid
+        native = Bootsnap::LoadPathCache::Native
+        native.__native_trusted_owner(owner, author, Process.euid) &&
+          (@_test_euid.nil? || native.__native_trusted_owner(owner, author, @_test_euid))
+      rescue SystemCallError
+        false
+      end
+
       def lookup(dir, namespace, path, key, compiler, args, mode)
         path = File.path(path)
         file = Bootsnap::LoadPathCache::Native.__native_cache_path(File.expand_path(dir), namespace, File.path(key))
@@ -112,7 +126,10 @@ module Bootsnap::CompileCache
         id = [file, compiler]
         entry = @entries[id]
         event = entry ? :stale : :miss
-        if entry && entry[0].bytesize == source.bytesize
+        if entry && entry[5] && File.exist?(file) && !trusted_owner?(file, path)
+          Bootsnap._warn_untrusted_cache(file)
+          event = :untrusted
+        elsif entry && entry[0].bytesize == source.bytesize
           if entry[1] == stamp && (mode != :iseq || entry[0] == source)
             event = :hit
           elsif revalidation && entry[0] == source

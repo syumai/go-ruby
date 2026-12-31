@@ -233,7 +233,8 @@ def isolate_ffi(row, root, pattern, binary, timeout):
 def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_modes=False, rbs_network=None):
     repo, tag, pattern, digest, count = RELEASES[name]
     rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
-                 max_memory=1 << 30, guest_fork=os.getenv("GRUBY_GUEST_FORK") == "1", passed=False) for m in ("link", "load")]
+                 max_memory=1 << 30, guest_uid=int(os.getenv("GRUBY_GUEST_UID") or 0),
+                 guest_fork=os.getenv("GRUBY_GUEST_FORK") == "1", passed=False) for m in ("link", "load")]
     with tempfile.TemporaryDirectory(dir=REPORT) as work:
         work = Path(work)
         root = work / "root"

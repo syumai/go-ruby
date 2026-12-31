@@ -143,3 +143,8 @@ func (r *Reactor) mount(source fs.FS, application bool) error {
 		return mem.ShareFile(name, data, 0644)
 	})
 }
+
+// ImageEnd distinguishes the packaged image from subsequently created files.
+func (r *Reactor) ImageEnd() uint64 {
+	return r.files.(*guestFS).FS.(*base.MemFS).LastInode()
+}
