@@ -2,6 +2,11 @@
 // Free all remaining statements before releasing the corresponding database.
 #include <ruby.h>
 #include <sqlite3.h>
+// SQLite version-3.49.1 ext/misc/uint.c, statically linked.
+// SQLITE_CORE makes the extension use the same SQLite as the connection.
+#define SQLITE_CORE 1
+#include "sqlite_uint.inc"
+#undef SQLITE_CORE
 #define G_DB_COUNT 16
 #define G_STMT_COUNT 64
 #include <sys/types.h>
@@ -38,6 +43,7 @@ typedef struct {
   unsigned callback_active;
   const gruby_state *owner[G_DB_COUNT];
   int handlers[G_DB_COUNT];
+  int load_enabled[G_DB_COUNT];
   sqlite3Ruby dbs[G_DB_COUNT];
   sqlite3StmtRuby stmts[G_STMT_COUNT];
 } g_sql;
@@ -54,6 +60,7 @@ static void g_sql_close(g_sql *state, sqlite3Ruby *db) {
   if (db->db)
     sqlite3_close_v2(db->db);
   state->handlers[db - state->dbs] = 0;
+  state->load_enabled[db - state->dbs] = 0;
   state->db_ids[db - state->dbs] = 0;
   memset(db, 0, sizeof(*db));
 }
@@ -246,6 +253,7 @@ typedef uintptr_t (*sql_fn2)(uintptr_t, uintptr_t);
 typedef uintptr_t (*sql_var_fn)(int, uintptr_t *, uintptr_t);
 static sql_var_fn call_serialize, call_deserialize;
 static sql_fn2 call_set_statement_timeout, call_set_extended_result_codes;
+static sql_fn2 call_enable_load_extension, call_load_extension_internal;
 static sql_fn2 call_set_busy_timeout;
 #define set_busy_timeout(a, b)                                                 \
   ((VALUE)call_set_busy_timeout((uintptr_t)(a), (uintptr_t)(b)))
@@ -317,6 +325,10 @@ void gr_sql_register(const char *name, void (*fn)(void)) {
     call_set_statement_timeout = (sql_fn2)fn;
   if (!strcmp(name, "set_extended_result_codes"))
     call_set_extended_result_codes = (sql_fn2)fn;
+  if (!strcmp(name, "enable_load_extension"))
+    call_enable_load_extension = (sql_fn2)fn;
+  if (!strcmp(name, "load_extension_internal"))
+    call_load_extension_internal = (sql_fn2)fn;
   if (!strcmp(name, "set_busy_timeout"))
     call_set_busy_timeout = (sql_fn2)fn;
   if (!strcmp(name, "column_name"))
@@ -851,6 +863,38 @@ static VALUE g_sql_set_statement_timeout(VALUE self, VALUE db, VALUE value) {
 static VALUE g_sql_set_extended_result_codes(VALUE self, VALUE db, VALUE value) {
   return (VALUE)call_set_extended_result_codes((uintptr_t)db, (uintptr_t)value);
 }
+// Per-connection permission applies only to bundled initializers. Do not
+// change SQLite's SQL-level load_extension setting or inspect host paths.
+static int *g_sql_permission(sqlite3 *db) {
+  g_sql *state = g_sql_state();
+  for (int i = 0; i < G_DB_COUNT; ++i)
+    if (db && state->dbs[i].db == db && state->db_ids[i])
+      return &state->load_enabled[i];
+  rb_raise(SQL_ERROR, "closed database");
+}
+int gr_sql_enable(sqlite3 *db, int enabled) {
+  *g_sql_permission(db) = enabled != 0;
+  return SQLITE_OK;
+}
+int gr_sql_load(sqlite3 *db, const char *name, const char *entry, char **err) {
+  *err = NULL;
+  if (!*g_sql_permission(db))
+    rb_raise(SQL_ERROR, "extension loading is disabled");
+  if (entry || strcmp(name, "uint"))
+    rb_raise(SQL_ERROR, "unknown bundled SQLite extension");
+  return sqlite3_uint_init(db, err, NULL);
+}
+static VALUE g_sql_enable_load_extension(VALUE self, VALUE db, VALUE enabled) {
+  return (VALUE)call_enable_load_extension((uintptr_t)db, (uintptr_t)enabled);
+}
+static VALUE g_sql_load_extension_internal(VALUE self, VALUE db, VALUE name) {
+  Check_Type(name, T_STRING);
+  if (memchr(RSTRING_PTR(name), 0, RSTRING_LEN(name)))
+    rb_raise(rb_eArgError, "extension name contains null byte");
+  // The guest string may be borrowed without a trailing NUL.
+  VALUE copy = rb_str_new(RSTRING_PTR(name), RSTRING_LEN(name));
+  return (VALUE)call_load_extension_internal((uintptr_t)db, (uintptr_t)copy);
+}
 static VALUE g_sql_set_busy_timeout(VALUE self, VALUE db, VALUE value) {
   if (!RB_INTEGER_TYPE_P(value) || value->type == 'U' || NUM2LL(value) < 0 ||
       NUM2LL(value) > INT_MAX)
@@ -982,5 +1026,7 @@ void Init_gruby_sqlite(void) {
   gruby_define_callback_method(mod, "traced_deserialize", g_sql_traced_deserialize, 4);
   G_SQL_METHOD(set_statement_timeout, 2);
   G_SQL_METHOD(set_extended_result_codes, 2);
+  G_SQL_METHOD(enable_load_extension, 2);
+  G_SQL_METHOD(load_extension_internal, 2);
   G_SQL_METHOD(set_busy_timeout, 2);
 }

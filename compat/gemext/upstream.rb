@@ -65,6 +65,8 @@ if name == "openssl"
 end
 abort "wrong extension" unless origin.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 bindings = case name
+when "sqlite3"
+  %i[prepare step enable_load_extension load_extension_internal].map { |m| SQLite3::NativeMemory.method(m) }
 when "nokogiri"
   %i[document_size xpath xpath_functions stylesheet stylesheet_functions html5_document html5_output].map { |m| Nokogiri::Native.method(m) }
 when "openssl"

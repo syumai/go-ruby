@@ -942,6 +942,10 @@ inputs(sources).each do |archive|
         File.write("#{notices}/#{file}.LICENSE", header)
       end
     end
+    if name == "sqlite3"
+      uint = File.read("#{SDK}/include/gruby/sqlite_uint.inc")
+      File.write("#{notices}/SQLITE-UINT.LICENSE", "SQLite version-3.49.1 ext/misc/uint.c\n" + uint.split("*/", 2).first + "*/\n")
+    end
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     original = {}
     if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack json sqlite3 ffi nokogiri openssl].include?(name)

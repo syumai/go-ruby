@@ -71,6 +71,15 @@ module SQLite3
       raise SQLite3::Exception, "database is already open" if @native_id
       @native_id = MemoryHandles.open(self)
     end
+    def enable_load_extension(enabled)
+      NativeMemory.enable_load_extension(@native_id, enabled)
+      self
+    end
+    def load_extension_internal(name)
+      NativeMemory.load_extension_internal(@native_id, name)
+      self
+    end
+    private :load_extension_internal
     def track_backup(backup)
       (@staged ||= ObjectSpace::WeakMap.new)[backup] = true
     end
@@ -540,7 +549,7 @@ module SQLite3
         raise Ractor::UnsafeError, "SQLite3 was built without Ractor support"
       end
       if self == Database && file == ":memory:" && !vfs && options.is_a?(Hash) &&
-          !options[:strict] && Array(options[:extensions]).empty? &&
+          !options[:strict] &&
           (options.keys - %i[adapter database pool reaping_frequency strict extensions pragmas results_as_hash default_transaction_mode]).empty?
         instance = allocate.extend(MemoryDatabase)
         instance.send(:initialize, file, options, vfs, &block)

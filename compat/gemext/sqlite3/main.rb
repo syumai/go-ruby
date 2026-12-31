@@ -1,11 +1,32 @@
 require "sqlite3"
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("sqlite3") == "2.12.0"
-%w[open prepare step bind receive supply errmsg errcode_ set_busy_timeout backup_init register_function register_collation callback_step callback_batch authorized_prepare].each do |op|
+%w[open prepare step bind receive supply errmsg errcode_ enable_load_extension load_extension_internal set_busy_timeout backup_init register_function register_collation callback_step callback_batch authorized_prepare].each do |op|
   raise op unless SQLite3::NativeMemory.method(op).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 db = SQLite3::Database.new(":memory:")
 raise unless db.instance_of?(SQLite3::Database) && db.is_a?(SQLite3::MemoryDatabase)
 raise unless db.errcode == 0 && db.errmsg.is_a?(String)
+def rejects_extension
+  yield
+  raise "unexpected extension access"
+rescue SQLite3::Exception
+end
+rejects_extension { db.load_extension("uint") }
+raise unless db.enable_load_extension(true).equal?(db)
+rejects_extension { db.load_extension("/tmp/uint") }
+rejects_extension { db.execute("SELECT load_extension('uint')") }
+SQLite3::Database.new(":memory:") do |other|
+  rejects_extension { other.load_extension("uint") }
+end
+raise unless db.load_extension("uint").equal?(db)
+db.enable_load_extension(false)
+rejects_extension { db.load_extension("uint") }
+query = "SELECT 'x9' < 'x10' COLLATE uint, 'x001' = 'x1' COLLATE uint"
+raise unless db.get_first_row(query) == [1, 1]
+SQLite3::Database.new(":memory:", extensions: ["uint"]) do |other|
+  raise unless other.get_first_row(query) == [1, 1]
+  rejects_extension { other.load_extension("uint") }
+end
 # Warm the call sites before measuring the guest bridge. Keep the row
 # alive across subsequent calls to detect accidental reply-buffer reuse.
 db.prepare("select ?") do |statement|

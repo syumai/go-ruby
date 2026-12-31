@@ -72,6 +72,9 @@ class UpstreamReports(unittest.TestCase):
         row = dict(tests=2, skipped=1)
         a = verbose_cases("bootsnap", before, row)
         b = verbose_cases("bootsnap", after, row)
+        self.assertEqual(verbose_cases("sqlite3", after, row), b)
+        with self.assertRaises(ValueError):
+            verbose_cases("sqlite3", after, dict(tests=2, skipped=0))
         self.assertEqual(list(compare_cases(a, b)), ["previously passed Cache#test_a -> S"])
         self.assertEqual(list(compare_cases(a, {"Cache#test_a": "."})), ["missing Cache#test_b"])
 

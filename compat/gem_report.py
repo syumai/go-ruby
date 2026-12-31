@@ -81,6 +81,8 @@ def audit_run(row, text, pattern):
         audit_vm(row, row, text, pattern, row["files"])
     if not row.get("native") or not row.get("loaded_all") or row.get("passed") != passed(row):
         raise ValueError("invalid suite status")
+    if gem == "sqlite3":
+        verbose_cases(gem, text, row)
     if gem == "ffi" and not all(token in text for token in (
             "UPSTREAM_NATIVE ffi __bound_call /", "Verified prebuilt FFI fixture ",
             "UPSTREAM_FFI_GC enabled")):
@@ -166,7 +168,7 @@ def verbose_cases(gem, text, row):
             if not suite:
                 raise ValueError("test outside a Test::Unit suite")
             name = f"{suite}#{case[1]}"
-        elif gem == "bootsnap":
+        elif gem in ("bootsnap", "sqlite3"):
             case = re.fullmatch(r"([\w:]+#.+?) = [0-9.]+ s = ([.FES])", line)
             if not case:
                 continue
@@ -251,13 +253,13 @@ def rspec_problems(text, row):
 def case_regressions(directory, previous):
     verbose = ("bootsnap", "openssl")
 
-    def read(root, gem, mode):
+    def read(root, gem, mode, legacy=False):
         modes = next(m for g, _, m in read_reports(root) if g == gem)
         row = modes.get(mode)
         if not row or not row.get("native") or not row.get("loaded_all") or abnormal_exit(row):
             raise ValueError(f"incomplete native result in {root}")
         log = (root / f"{gem}.{mode}.log").read_text(errors="replace")
-        if gem in verbose:
+        if gem in verbose or (gem == "sqlite3" and not legacy):
             return verbose_cases(gem, log, row)
         if gem in ("nokogiri", "sqlite3"):
             return minitest_problems(log, row)
@@ -272,11 +274,19 @@ def case_regressions(directory, previous):
         for mode in ("link", "load"):
             try:
                 current[mode] = read(directory, gem, mode)
-                before = read(previous, gem, mode)
+                # Older sqlite3 reports only identify failures and errors.
+                legacy = gem == "sqlite3" and "UPSTREAM_NATIVE sqlite3 " not in (
+                    previous / f"{gem}.{mode}.log").read_text(errors="replace")
+                before = read(previous, gem, mode, legacy)
             except (OSError, ValueError) as error:
                 yield f"{gem} {mode}: {error}"
                 continue
-            if gem not in verbose:
+            if legacy:
+                for name, outcome in sorted(current[mode].items()):
+                    if outcome in ("F", "E") and name not in before:
+                        yield f"{gem} {mode}: new {outcome} for {name}"
+                continue
+            if gem not in verbose and gem != "sqlite3":
                 for name in sorted(current[mode].keys() - before.keys()):
                     yield f"{gem} {mode}: new {current[mode][name]} for {name}"
                 continue

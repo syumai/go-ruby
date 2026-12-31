@@ -172,7 +172,7 @@ reports for the gems selected.
 After a full run, `python3 -B compat/gem_report.py --audit` requires the
 upstream source verification in each build log. It checks each mode's raw
 logs for native entry points, file loading and test counts, including each
-RBS batch. For Nokogiri and OpenSSL it also checks each required
+RBS batch. For sqlite3, Nokogiri and OpenSSL it also checks each required
 `UPSTREAM_NATIVE` method against the generated entry file for that VM.
 This verifies registration. It does not measure how often a test uses the
 native method. Keep the `.buildlog`, `.link.log`, `.load.log` and `.json`
@@ -187,12 +187,14 @@ comparison only means the counts did not regress. Use the checkboxes and
 the exit status of `gem_suites.py` for the full pass criterion. Review
 failures individually because unchanged counts can hide different failures.
 
-For OpenSSL and Bootsnap, keep the previous JSON reports and verbose logs
+For OpenSSL, Bootsnap and sqlite3, keep the previous JSON reports and verbose logs
 and run `python3 -B compat/gem_report.py --compare --compare-cases PREVIOUS`
 with that directory. This also checks for missing names, duplicate results,
 new failures or skips of previously passing cases, and mismatches between
 link and load. The parsed results must agree with each framework's totals.
-Both directories must contain verbose logs for both gems. For each other
+For sqlite3, a previous log from before the native binding markers only
+identifies failures and errors. Current sqlite3 logs must be verbose.
+Both directories must contain verbose logs for OpenSSL and Bootsnap. For each other
 gem present in either directory, keep the matching reports and logs in both.
 Test::Unit names failures, errors, omissions and pending cases. RSpec names
 failures and pending examples. Minitest without verbose output names only

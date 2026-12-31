@@ -20,6 +20,7 @@ RELEASES = dict((name, rest) for name, *rest in
 
 
 REQUIRED_BINDINGS = {
+    "sqlite3": {"prepare", "step", "enable_load_extension", "load_extension_internal"},
     "nokogiri": {"document_size", "xpath", "xpath_functions", "stylesheet", "stylesheet_functions", "html5_document", "html5_output"},
     "openssl": {"__crl", "__revoked", "__store_verify", "__pkcs12", "__ocsp", "__ocsp_constants", "__pkcs7", "__pkcs7_constants", "__spki"},
 }
@@ -282,7 +283,7 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_mo
                         run_rbs(row, project, pattern, binary, log, timeout, rbs_jobs)
                         return
                     args = [binary, name, version, mode, pattern]
-                    if name == "bootsnap":
+                    if name in ("bootsnap", "sqlite3"):
                         args.append("--verbose")
                     if seed is not None and name in ("sqlite3", "bootsnap", "nokogiri"):
                         args.extend(["--seed", str(seed)])

@@ -20,6 +20,8 @@ void gr_sql_register(const char *, void (*)(void));
           !strcmp(#f, "total_changes") || !strcmp(#f, "last_insert_row_id") || \
           !strcmp(#f, "transaction_active_p") || !strcmp(#f, "errmsg") ||      \
           !strcmp(#f, "serialize") || !strcmp(#f, "deserialize") ||             \
+          !strcmp(#f, "enable_load_extension") ||                              \
+          !strcmp(#f, "load_extension_internal") ||                            \
           !strcmp(#f, "set_statement_timeout") ||                              \
           !strcmp(#f, "set_extended_result_codes") ||                          \
           !strcmp(#f, "errcode_") || !strcmp(#f, "set_busy_timeout"))) ||      \
@@ -156,6 +158,18 @@ static inline int gr_sql_type(VALUE v) {
 #define bignum_to_int64(v, n) 0
 #endif
 #ifdef GR_SQL_DB
+// Compile the gem's load methods even on systems that omit dlopen.
+// Neither symbol below can resolve to the host SQLite dynamic loader.
+#ifndef HAVE_SQLITE3_LOAD_EXTENSION
+#define HAVE_SQLITE3_LOAD_EXTENSION 1
+#endif
+#ifndef HAVE_SQLITE3_ENABLE_LOAD_EXTENSION
+#define HAVE_SQLITE3_ENABLE_LOAD_EXTENSION 1
+#endif
+int gr_sql_enable(sqlite3 *, int);
+int gr_sql_load(sqlite3 *, const char *, const char *, char **);
+#define sqlite3_enable_load_extension gr_sql_enable
+#define sqlite3_load_extension gr_sql_load
 // Keep the upstream trace and authorization callbacks, but dispatch
 // through the live guest frame instead of retaining an MRI VALUE.
 VALUE gr_sql_protect(VALUE (*)(VALUE), VALUE, int *);

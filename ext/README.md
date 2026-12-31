@@ -1064,6 +1064,23 @@ finishes backups writing to it. Existing statements keep their connection
 until they are finalized. VM shutdown closes remaining handles. The
 limits per VM are 16 connections, 64 statements and 16 backups.
 
+The native memory profile includes SQLite's [UINT collation](https://github.com/sqlite/sqlite/blob/version-3.49.1/ext/misc/uint.c).
+It compares embedded unsigned integers numerically. The SDK copy removes
+trailing spaces. Its original notice is included in `licenses -strict`.
+
+```ruby
+SQLite3::Database.new(":memory:", extensions: ["uint"]) do |db|
+  p db.get_first_value("SELECT 'x9' < 'x10' COLLATE uint") # 1
+end
+```
+
+The gem's C methods for enabling and loading extensions dispatch to a
+per-connection permission flag and the linked initializer. Only the name
+`uint` is currently accepted. The constructor disables further loading after
+initialization. For an existing connection use `db.enable_load_extension(true)`,
+`db.load_extension("uint")` and disable loading in an `ensure` block.
+Host library paths and the SQL function `load_extension()` remain disabled.
+
 For statements without callbacks the reactor sends integer handles and
 indexed text bindings through the same native frame protocol using a
 reusable reply buffer. The upstream C functions handle both `step` and
@@ -1074,7 +1091,7 @@ the ordinary decoder with their own copy of the reply. Other argument
 shapes and callbacks use the general bridge.
 
 Default `:memory:` connections and the tested Active Record configuration
-use this path. Files, custom VFS, extensions, strict mode and unrecognized
+use this path. Files, custom VFS, strict mode and unrecognized
 options retain the Wasm VFS. On private guest files, the bundled SQLite
 uses the [WASI VFS](https://github.com/syumai/ruby-wasm/blob/597be90/wasi_sqlite.c)
 for database locks and the WAL index. Connections in the same VM share
