@@ -312,12 +312,16 @@ module OpenSSL::SSL
 
     def to_io = @io
     def min_version=(value)
-      @min_version = SSLContext.protocol(value)
-      native(15, @min_version || 0) if @id
+      version = SSLContext.protocol(value)
+      native(15, version || 0) if @id
+      @min_version = version
+      value
     end
     def max_version=(value)
-      @max_version = SSLContext.protocol(value)
-      native(16, @max_version || 0) if @id
+      version = SSLContext.protocol(value)
+      native(16, version || 0) if @id
+      @max_version = version
+      value
     end
     def alpn_protocol = @id && native(49)
     def guest_readable? = !@rbuffer.empty? || (@id && native(19)) || to_io.guest_readable?
