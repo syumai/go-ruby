@@ -2,7 +2,7 @@
 // concurrent handshakes in one guest never share selections or decisions.
 typedef struct {
   int hello, alert;
-  int calling, failed;
+  int calling, failed, verify_enabled;
   EVP_PKEY *dh;
   unsigned char *sni, *alpn;
   size_t sni_len, alpn_len;
@@ -123,10 +123,12 @@ static int g_tls_select_protocol(SSL *ssl, const unsigned char **out, unsigned c
 // OpenSSL supplies a fresh verification context after SSL_set_retry_verify.
 // Replay validated decisions against the same certificate chain and time.
 static int g_tls_verify_chain(X509_STORE_CTX *ctx, void *arg) {
-  g_tls_callbacks *cb = arg;
-  g_store_callbacks *v = &cb->verify;
   SSL *ssl = X509_STORE_CTX_get_ex_data(ctx, SSL_get_ex_data_X509_STORE_CTX_idx());
-  if (!ssl || SSL_is_server(ssl) || !X509_STORE_CTX_set_app_data(ctx, v)) return 0;
+  if (!ssl || SSL_is_server(ssl)) return 0;
+  g_tls_callbacks *cb = SSL_get_app_data(ssl);
+  if (!cb || !cb->verify_enabled) return X509_verify_cert(ctx);
+  g_store_callbacks *v = &cb->verify;
+  if (!X509_STORE_CTX_set_app_data(ctx, v)) return 0;
   v->cursor = 0;
   X509_STORE_CTX_set_verify_cb(ctx, g_store_callback);
   int ok = X509_verify_cert(ctx);

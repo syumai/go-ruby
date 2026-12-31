@@ -67,3 +67,31 @@ VALUE gr_tls_ciphers(SSL *ssl) {
 
 static VALUE ossl_ssl_alpn_protocol(VALUE);
 VALUE gr_tls_alpn(SSL *ssl) { return ossl_ssl_alpn_protocol((VALUE)ssl); }
+
+// Cache methods in ossl_ssl.c receive dispatcher-owned pointers only.
+// Return the stats as pairs, converting their names to symbols in the VM.
+#undef TypedData_Get_Struct
+#define TypedData_Get_Struct(obj, type, desc, ptr) ((ptr) = (type *)(obj))
+#undef LONG2NUM
+VALUE gr_session_number(long);
+#define LONG2NUM gr_session_number
+#undef rb_hash_new
+#undef rb_hash_aset
+#undef rb_intern
+#undef ID2SYM
+#define rb_hash_new() gr_ssl_array()
+#define rb_intern(text) ((ID)(text))
+#define ID2SYM(id) ((VALUE)(id))
+#define rb_hash_aset(h, k, v) gr_ssl_push(h, gr_ssl_push(gr_ssl_push(gr_ssl_array(), gr_tls_string((const char *)(k))), (v)))
+static VALUE ossl_sslctx_set_session_cache_mode(VALUE, VALUE);
+static VALUE ossl_sslctx_get_session_cache_stats(VALUE);
+static VALUE ossl_sslctx_session_remove(VALUE, VALUE);
+void gr_cache_mode(SSL_CTX *ctx, VALUE mode) {
+  ossl_sslctx_set_session_cache_mode((VALUE)ctx, mode);
+}
+VALUE gr_cache_stats(SSL_CTX *ctx) {
+  return ossl_sslctx_get_session_cache_stats((VALUE)ctx);
+}
+VALUE gr_cache_remove(SSL_CTX *ctx, SSL_SESSION *session) {
+  return ossl_sslctx_session_remove((VALUE)ctx, (VALUE)session);
+}

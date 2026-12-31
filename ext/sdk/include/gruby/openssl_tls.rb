@@ -181,6 +181,13 @@ module OpenSSL::SSL
   SSL2_VERSION, SSL3_VERSION = 2, 0x300
   TLS1_VERSION, TLS1_1_VERSION, TLS1_2_VERSION, TLS1_3_VERSION = (0x301..0x304).to_a
   OP_ALL, OP_DONT_INSERT_EMPTY_FRAGMENTS, OP_NO_COMPRESSION, DEFAULT_OPTIONS, DEFAULT_SECURITY_LEVEL = OpenSSL.__tls_options
+  class SSLError
+    attr_reader :errors
+    def initialize(message = nil, errors: [])
+      super(message)
+      @errors = errors
+    end
+  end
   class SSLErrorWaitReadable < SSLError
     include IO::WaitReadable
   end
@@ -240,6 +247,63 @@ module OpenSSL::SSL
   end
 
   class SSLContext
+    OpenSSL.__tls_cache(nil, 0, nil).each { |name, value| const_set(name, value) }
+    CACHE_OWNERS = ObjectSpace::WeakMap.new
+    CACHE_IDS = []
+    private_constant :CACHE_OWNERS, :CACHE_IDS
+    attr_accessor :session_new_cb, :session_remove_cb
+    attr_reader :client_cache
+    def session_cache_mode = @session_cache_mode || SESSION_CACHE_SERVER
+    def session_cache_mode=(mode)
+      @session_cache_mode = Integer.try_convert(mode) || raise(TypeError, "expected cache mode")
+    end
+
+    def session_cache_stats
+      if @client_cache
+        OpenSSL.__tls_cache(@client_cache, 3, nil).to_h { |name, value| [name.to_sym, value] }
+      else
+        raise SSLError, "client session cache not configured"
+      end
+    end
+
+    def session_remove(session)
+      raise TypeError, "expected SSL session" unless Session === session
+      return false unless @client_cache
+      removed = OpenSSL.__tls_cache(@client_cache, 4, session.to_der)
+      notify_cache(nil)
+      removed
+    end
+
+    def notify_cache(socket)
+      return unless @client_cache && (session_new_cb || session_remove_cb)
+      OpenSSL.__tls_cache(@client_cache, 5, nil).each do |added, der|
+        session = Session.new(der)
+        if added
+          session_new_cb&.call([socket, session])
+        else
+          # Like ossl_sslctx_session_remove_cb, preserve the pending TLS
+          # exception even if the Ruby removal callback raises.
+          begin
+            session_remove_cb&.call([self, session])
+          rescue StandardError
+            nil
+          end
+        end
+      end
+    end
+
+    private def setup_client_cache
+      CACHE_IDS.delete_if do |id|
+        next false if CACHE_OWNERS[id]
+        OpenSSL.__tls_cache(id, 2, nil)
+        true
+      end
+      flags = (session_new_cb ? 1 : 0) | (session_remove_cb ? 2 : 0)
+      @client_cache = OpenSSL.__tls_cache(session_cache_mode, 1, flags)
+      CACHE_OWNERS[@client_cache] = self
+      CACHE_IDS << @client_cache
+    end
+
     undef_method :initialize_copy
     attr_accessor :cert, :key, :verify_mode, :verify_hostname, :cert_store, :ca_file,
                   :extra_chain_cert, :client_cert_cb, :client_ca, :session_id_context,
@@ -344,6 +408,7 @@ module OpenSSL::SSL
         warn "cert_store is shared; prefer cert_store#add_file" if @cert_store
         (@cert_store ||= OpenSSL::X509::Store.new).add_file(@ca_file)
       end
+      setup_client_cache if (session_cache_mode & SESSION_CACHE_CLIENT) != 0
       freeze
       true
     rescue SystemCallError, OpenSSL::X509::StoreError, OpenSSL::X509::CertificateError => e
@@ -471,8 +536,14 @@ module OpenSSL::SSL
         true
       end
       ctx = @context
-      @id = OpenSSL.__tls_open(server, nil, nil, ctx.verify_mode)
+      @cache = server ? nil : ctx.client_cache
+      @id = if @cache
+        OpenSSL.__tls_cached_open(@cache, ctx.verify_mode)
+      else
+        OpenSSL.__tls_open(server, nil, nil, ctx.verify_mode)
+      end
       TRANSPORTS[@id] = @io
+      native(59, ctx.session_cache_mode) if server
       @eventful = false
       if server && ctx.renegotiation_cb
         native(56)
@@ -598,7 +669,7 @@ module OpenSSL::SSL
       # Emit libssl's fatal alert before propagating the Ruby exception.
       native(47, alert)
       begin
-        native(3)
+        tls_operation(3, nil)
       rescue SSLError
         drain
       end
@@ -658,7 +729,8 @@ module OpenSSL::SSL
         # Preserve the original handshake error if the peer has closed.
       end
       address = @io.peeraddr(false)[3] rescue nil
-      raise SSLError, address ? "peeraddr=#{address}: #{e.message}" : e.message
+      message = address ? "peeraddr=#{address}: #{e.message}" : e.message
+      raise SSLError.new(message, errors: SSLError === e ? e.errors : [])
     end
 
     def string_new_capacity(n) = String.new(capacity: n)
@@ -688,6 +760,7 @@ module OpenSSL::SSL
     # same SSL_write would otherwise duplicate the record.
     def drive(op, arg = nil)
       raise SSLError, "SSL call reentered" if @driving
+      raise IOError, "closed stream" if (op == 4 || op == 5) && @io.closed?
       begin
         @driving = true
         drive_records(op, arg)
@@ -696,13 +769,24 @@ module OpenSSL::SSL
       end
     end
 
+    # Record operations return a pair on SSL_ERROR_SSL. Decode it even
+    # when flushing the fatal alert after a ClientHello callback failed.
+    def tls_operation(op, arg)
+      result = native(op, arg)
+      raise SSLError.new(result[0], errors: result[1]) if Array === result
+      result
+    ensure
+      @context.notify_cache(self) if @cache
+    end
+
     def drive_records(op, arg)
       loop do
         if @retry
           raise SSLError, "bad TLS retry" unless @retry == [op, arg]
           result = @completed
         else
-          result = native(op, arg)
+          result = tls_operation(op, arg)
+          raise Errno::EBADF if @cache && @io.closed? && op != 6
         end
         unless drain
           @retry = [op, arg]

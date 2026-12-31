@@ -149,7 +149,10 @@ static void g_crypto_free(void *storage) {
 #define G_HPKE_LIMIT 128
 void gr_hpke_free(void *);
 #endif
+typedef struct g_tls_cache g_tls_cache;
+static void g_cache_free(g_tls_cache *);
 typedef struct {
+  g_tls_cache *caches[G_TLS_LIMIT];
   g_crypto scratch;
 #ifdef G_HAS_HPKE
   void *hpke[G_HPKE_LIMIT];
@@ -164,6 +167,8 @@ static void g_crypto_close(void *storage) {
   g_crypto_vm *vm = storage;
   for (int i = 0; i < G_TLS_LIMIT; ++i)
     g_tls_free(vm->sessions[i]);
+  for (int i = 0; i < G_TLS_LIMIT; ++i)
+    g_cache_free(vm->caches[i]);
 #ifdef G_HAS_HPKE
   for (int i = 0; i < G_HPKE_LIMIT; ++i)
     gr_hpke_free(vm->hpke[i]);
@@ -588,6 +593,8 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(mOSSL, "__hpke_setup", g_hpke_setup, 2);
   rb_define_singleton_method(mOSSL, "__hpke", g_hpke, 3);
 #endif
+  rb_define_singleton_method(mOSSL, "__tls_cached_open", g_tls_cached_open, 2);
+  rb_define_singleton_method(mOSSL, "__tls_cache", g_cache, 3);
   rb_define_singleton_method(mOSSL, "__session", g_session, 3);
   rb_define_singleton_method(mOSSL, "__tls", g_tls, 3);
   gruby_define_callback_method(mOSSL, "__tls_events", g_tls, 3);

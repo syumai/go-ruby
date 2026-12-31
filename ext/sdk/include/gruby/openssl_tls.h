@@ -61,7 +61,15 @@ static int g_tls_identity(SSL *ssl, VALUE cert, VALUE key) {
   return ok;
 }
 
-static VALUE g_tls_open(VALUE self, VALUE server, VALUE cert, VALUE key, VALUE verify) {
+#include <gruby/openssl_tls_cache.h>
+
+static X509_STORE *g_tls_store(SSL *ssl) {
+  X509_STORE *store = NULL;
+  SSL_get0_verify_cert_store(ssl, &store);
+  return store ? store : SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl));
+}
+
+static VALUE g_tls_create(VALUE server, VALUE cert, VALUE key, VALUE verify, SSL_CTX *shared) {
   int mode = NUM2INT(verify);
   if (mode != SSL_VERIFY_NONE && mode != SSL_VERIFY_PEER &&
       mode != (SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT))
@@ -77,10 +85,17 @@ static VALUE g_tls_open(VALUE self, VALUE server, VALUE cert, VALUE key, VALUE v
     rb_raise(rb_eArgError, "TLS session limit reached");
 
   ERR_clear_error();
-  SSL_CTX *ctx = SSL_CTX_new(TLS_method());
+  SSL_CTX *ctx = shared ? shared : SSL_CTX_new(TLS_method());
   SSL *ssl = ctx ? SSL_new(ctx) : NULL;
-  SSL_CTX_free(ctx);
+  if (!shared) SSL_CTX_free(ctx);
   if (!ssl) goto fail;
+  if (shared) {
+    X509_STORE *store = X509_STORE_new();
+    if (!store || !SSL_set0_verify_cert_store(ssl, store)) {
+      X509_STORE_free(store);
+      goto fail;
+    }
+  }
   BIO *in = BIO_new(BIO_s_mem()), *out = BIO_new(BIO_s_mem());
   if (!in || !out) {
     BIO_free(in);
@@ -101,6 +116,13 @@ fail:
   gr_ssl_fail(0);
 }
 
+static VALUE g_tls_open(VALUE self, VALUE server, VALUE cert, VALUE key, VALUE verify) {
+  return g_tls_create(server, cert, key, verify, NULL);
+}
+static VALUE g_tls_cached_open(VALUE self, VALUE id, VALUE verify) {
+  return g_tls_create(Qfalse, Qnil, Qnil, verify, (*g_cache_find(NUM2LONG(id)))->ctx);
+}
+
 #include <gruby/openssl_tls_callbacks.h>
 word gr_tls_alpn(SSL *);
 
@@ -108,9 +130,7 @@ word gr_tls_alpn(SSL *);
 // every dispatch, including errors handled by gr_ssl_fail.
 word gr_session_number(long n) { return (word)LONG2NUM(n); }
 long gr_session_long(word n) { return NUM2LONG((VALUE)n); }
-SSL_SESSION *gr_session_read(SSL *, word);
 SSL_SESSION *gr_session_copy(SSL_SESSION *);
-word gr_session_call(SSL_SESSION *, int, word, SSL_SESSION *);
 static VALUE g_session(VALUE self, VALUE data, VALUE operation, VALUE arg) {
   int op = NUM2INT(operation);
   Check_Type(data, T_STRING);
@@ -245,7 +265,8 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   }
   case 50:
     if (SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
-    SSL_CTX_set_cert_verify_callback(SSL_get_SSL_CTX(ssl), g_tls_verify_chain, g_tls_state(ssl));
+    g_tls_state(ssl)->verify_enabled = 1;
+    SSL_CTX_set_cert_verify_callback(SSL_get_SSL_CTX(ssl), g_tls_verify_chain, NULL);
     return Qnil;
   case 51: return g_tls_event(g_tls_state(ssl));
   case 52:
@@ -259,6 +280,10 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
     SSL_set_verify(ssl, mode, NULL);
     return Qnil;
   }
+  case 59:
+    if (!SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
+    gr_cache_mode(SSL_get_SSL_CTX(ssl), (word)arg);
+    return Qnil;
   case 58: {
     gr_ssl_reset();
     SSL_SESSION *session = gr_session_read(ssl, 0);
@@ -322,14 +347,14 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
     }
     return Qnil;
   case 39:
-    g_store_add_crl(SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl)), arg);
+    g_store_add_crl(g_tls_store(ssl), arg);
     return Qnil;
   case 11:
   case 12: {
     const unsigned char *p = g_cert_bytes(arg);
     X509 *x = d2i_X509(NULL, &p, RSTRING_LEN(arg));
     if (!x) gr_ssl_fail(0);
-    int ok = op == 11 ? X509_STORE_add_cert(SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl)), x)
+    int ok = op == 11 ? X509_STORE_add_cert(g_tls_store(ssl), x)
                       : SSL_add1_chain_cert(ssl, x);
     X509_free(x);
     if (ok != 1) gr_ssl_fail(0);
@@ -438,12 +463,22 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
     long verify = SSL_get_verify_result(ssl);
     const char *reason = ERR_reason_error_string(error);
     int alert = ERR_GET_REASON(error) - SSL_AD_REASON_OFFSET;
-    ERR_clear_error();
+    // Drain the queue now, before invoking guest cache callbacks or
+    // allowing another operation to clear this worker's libssl errors.
+    char message[512];
     if (verify != X509_V_OK && ERR_GET_REASON(error) == SSL_R_CERTIFICATE_VERIFY_FAILED)
-      rb_raise(rb_eArgError, "certificate verify failed: %s", X509_verify_cert_error_string(verify));
-    if (ERR_GET_LIB(error) == ERR_LIB_SSL && alert >= 0 && alert <= 255)
-      rb_raise(rb_eArgError, "%s (SSL alert number %d)", reason ? reason : "TLS alert", alert);
-    rb_raise(rb_eArgError, "%s", reason ? reason : "TLS error");
+      snprintf(message, sizeof(message), "certificate verify failed: %s", X509_verify_cert_error_string(verify));
+    else if (ERR_GET_LIB(error) == ERR_LIB_SSL && alert >= 0 && alert <= 255)
+      snprintf(message, sizeof(message), "%s (SSL alert number %d)", reason ? reason : "TLS alert", alert);
+    else
+      snprintf(message, sizeof(message), "%s", reason ? reason : "TLS error");
+    VALUE errors = rb_ary_new();
+    while ((error = ERR_get_error()) != 0) {
+      char line[256];
+      ERR_error_string_n(error, line, sizeof(line));
+      rb_ary_push(errors, rb_str_new_cstr(line));
+    }
+    return rb_ary_new_from_args(2, rb_str_new_cstr(message), errors);
   }
   case SSL_ERROR_ZERO_RETURN: return Qnil;
   default: gr_ssl_fail(0);

@@ -167,7 +167,8 @@ raise unless OpenSSL::OPENSSL_LIBRARY_VERSION.include?("OpenSSL")
 [OpenSSL::X509.method(:__native_name), OpenSSL::X509.method(:__certificate),
  OpenSSL::X509.method(:__request), OpenSSL::ASN1.method(:__decode),
  OpenSSL::PKey.method(:__export), OpenSSL::PKey.method(:__rsa_public),
- OpenSSL::PKey.method(:__operate), OpenSSL.method(:__bn), OpenSSL.method(:__tls_events), OpenSSL.method(:__session), OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__derive),
+ OpenSSL::PKey.method(:__operate), OpenSSL.method(:__bn), OpenSSL.method(:__tls_events), OpenSSL.method(:__session),
+ OpenSSL.method(:__tls_cache), OpenSSL.method(:__tls_cached_open), OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__derive),
  OpenSSL::PKey.method(:__generate_progress), OpenSSL::PKey.method(:__signature)].each do |method|
   raise method.inspect unless method.source_location.first.include?("/gruby_entry_")
 end
@@ -438,7 +439,7 @@ raise unless anchors.error == OpenSSL::X509::V_ERR_CERT_REJECTED
 raise unless anchors.verify(leaf)
 
 require "socket"
-def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil, store: nil, configure: nil)
+def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil, store: nil, configure: nil, context: nil)
   listener = TCPServer.new("127.0.0.1", 0)
   listener.setsockopt(:TCP, :NODELAY, 1)
   local = TCPSocket.new("127.0.0.1", listener.connect_address.ip_port)
@@ -461,7 +462,7 @@ def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil, st
   end
   configure&.call(client_ctx, server_ctx)
   server = OpenSSL::SSL::SSLSocket.new(remote, server_ctx)
-  client = OpenSSL::SSL::SSLSocket.new(local, client_ctx)
+  client = OpenSSL::SSL::SSLSocket.new(local, context || client_ctx)
   client.hostname = host if host
   12.times do
     c = client.connect_nonblock(exception: false)
@@ -491,6 +492,31 @@ raise "session time" unless duplicate.time.to_i == 2**31 + 10 && duplicate.timeo
 raise "shared session state" unless snapshot.to_der == original && duplicate.to_der != original
 raise "session inspect" if snapshot.inspect.include?("@der")
 raise "session ID" unless OpenSSL::SSL::Session.new(original).id == snapshot.id
+
+cache = OpenSSL::SSL::SSLContext.new
+cache.session_cache_mode = OpenSSL::SSL::SSLContext::SESSION_CACHE_CLIENT
+cache.cert_store = OpenSSL::X509::Store.new.add_cert(copy)
+cache.verify_mode = OpenSSL::SSL::VERIFY_PEER
+cache.verify_hostname = true
+created, removed, verified_peers = [], [], []
+cache.session_new_cb = ->(pair) { created << pair }
+cache.session_remove_cb = ->(pair) { removed << pair }
+cache.verify_callback = proc { |ok, _| verified_peers << ok; ok }
+2.times do |index|
+  tls_pair(copy, key, cache.verify_mode, "guest", configure: tls12, context: cache) do |client, _|
+    session = client.session
+    raise "session generation" unless created.last == [client, session]
+    raise "cache context" unless cache.session_cache_stats[:connect_good] == index + 1
+    raise "session removal" unless cache.session_remove(session.dup) && !cache.session_remove(session)
+    raise "remove notification" unless removed.last == [cache, session]
+  end
+end
+raise "shared verification state" unless verified_peers == [true, true]
+begin
+  tls_pair(copy, key, cache.verify_mode, "wrong", configure: tls12, context: cache) { raise "accepted wrong host with cache" }
+rescue OpenSSL::SSL::SSLError
+  raise unless verified_peers.last == false
+end
 
 # An empty signed CRL permits the chain. The same issuer revoking the
 # leaf must stop the handshake with CRL checking enabled.

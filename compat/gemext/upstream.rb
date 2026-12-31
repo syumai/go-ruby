@@ -51,7 +51,7 @@ if name == "openssl"
     []
   end
   methods.concat(%i[__parameters __parameters_progress __from_params __dh_params].map { |m| OpenSSL::PKey.method(m) })
-  sessions = %i[__session __tls_events].map { |m| OpenSSL.method(m) }
+  sessions = %i[__session __tls_events __tls_cache __tls_cached_open].map { |m| OpenSSL.method(m) }
   methods.concat(ec).concat(hpke).concat(sessions)
   abort "wrong OpenSSL bindings" unless methods.all? { |m| m.source_location&.first == origin }
   puts "UPSTREAM_OPENSSL_SESSION #{sessions.map(&:name).join(' ')} #{origin}"
