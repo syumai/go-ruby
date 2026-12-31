@@ -520,6 +520,14 @@ version, cipher, pending plaintext and, where supported by libssl,
 signature algorithms and key exchange group. The upstream C method
 `export_keying_material` accepts a label and optional context after the
 handshake. The SDK limits the requested output to 16 KiB.
+At load time the adapter reads the guest's `OPENSSL_CONF` and follows
+`openssl_conf`, `ssl_conf` and `system_default`. It passes only `MinProtocol`,
+`MaxProtocol` (TLSv1.2 or TLSv1.3) and `Options` (a comma-separated selection
+of `-SessionTicket`, `-Compression`, `ServerPreference` and `-Renegotiation`)
+to libssl's `SSL_CONF_cmd` on a temporary context. The resulting defaults
+apply within that VM. The adapter ignores unrelated directives such as
+certificate paths and provider settings.
+
 The SDK drives libssl through memory BIOs
 for handshakes, record IO and shutdown. Client `enable_fallback_scsv` sets
 libssl's fallback signaling mode. On servers the SDK forwards libssl's
