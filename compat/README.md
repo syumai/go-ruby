@@ -266,11 +266,14 @@ with retained source. Anonymous scalar records are copied by layout and
 bytes. Parent globals, arbitrary methods, closures and native handles
 are outside this transfer protocol.
 
-Tasks run
-cooperatively on join and at selected wait points. A condition wait releases
-the guest mutex. An untimed blocking Queue pop or explicit Mutex lock can
+Tasks run cooperatively on join and at selected wait points. A condition
+wait releases the guest mutex. A worker calling `Mutex#sleep` releases its
+lock and yields. `Thread#wakeup` makes that worker runnable. It reacquires
+the mutex before returning, including on timeout. A worker exiting with
+explicitly acquired mutexes or recursive monitor locks releases them as
+its fiber unwinds. An untimed blocking Queue pop or explicit Mutex lock can
 yield to another runnable task. Nonblocking and timed pops use CRuby's own
-queue operations. A timed sleep blocks the VM and yields after it returns.
+queue operations. A timed `Kernel.sleep` blocks the VM and yields after it returns.
 A timeout cannot preempt another task. There is no parallel scheduling,
 shared writable filesystem, general subprocess support, live Ractor messaging
 or arbitrary block capture. Passing these tests does not establish parallelism or host terminal support.

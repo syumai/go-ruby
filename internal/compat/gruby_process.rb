@@ -422,6 +422,15 @@ module GuestProcess
         self[:gruby_guest_task] = self
         block.call(*args)
       ensure
+        # The WASI thread outlives the guest fiber, so CRuby's normal
+        # thread-exit cleanup cannot unlock locks left by this task.
+        @held_locks&.keys&.reverse_each do |lock|
+          if Thread::Monitor === lock
+            lock.exit while lock.mon_owned?
+          elsif lock.owned?
+            lock.unlock
+          end
+        end
         Task.live.delete(self)
       end
       Task.live << self
@@ -431,6 +440,23 @@ module GuestProcess
       return nil if @error
       return false unless alive?
       @blocked ? "sleep" : "run"
+    end
+    def held_locks = (@held_locks ||= {}.compare_by_identity)
+    def stop? = !alive? || !!@blocked
+    def wakeup
+      Kernel.raise ThreadError, "killed thread" unless alive?
+      @woken = true if @sleeping
+      self
+    end
+    def sleep_on_mutex(timeout)
+      start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      @deadline = start + timeout if timeout
+      @sleeping = true
+      @woken = false
+      suspend(-> { !@woken && (!@deadline || Process.clock_gettime(Process::CLOCK_MONOTONIC) < @deadline) })
+      (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start).to_i if @woken
+    ensure
+      @sleeping = @woken = @deadline = nil
     end
     def runnable? = alive? && !@blocked&.call
     def suspend(blocked)
@@ -458,6 +484,10 @@ module GuestProcess
         if runnable?
           resume
         elsif !Task.step
+          if @deadline
+            Kernel.sleep([@deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max)
+            next
+          end
           Kernel.raise ThreadError, "no runnable guest task can unblock join"
         end
       end
@@ -472,6 +502,7 @@ module GuestProcess
     def kill
       Task.live.delete(self)
       Task.ready.delete(self)
+      @fiber.kill if alive? && !@fiber.equal?(Fiber.current)
       @fiber = nil
       self
     end
@@ -772,14 +803,73 @@ end
 Thread::Queue.prepend(GuestProcess::QueueWait)
 
 module GuestProcess::MutexWait
+  def sleep(timeout = nil)
+    task = Thread.current[:gruby_guest_task]
+    return super unless task
+    raise ThreadError, "mutex is not owned" unless owned?
+    raise ArgumentError, "time interval must not be negative" if timeout && timeout < 0
+    unlock
+    begin
+      task.sleep_on_mutex(timeout)
+    ensure
+      lock
+    end
+  end
+
   def lock
     while locked? && !owned?
       break unless GuestProcess::Task.suspend { locked? }
     end
-    super
+    result = super
+    Thread.current[:gruby_guest_task]&.held_locks&.store(self, true)
+    result
+  end
+
+  def try_lock
+    acquired = super
+    Thread.current[:gruby_guest_task]&.held_locks&.store(self, true) if acquired
+    acquired
+  end
+
+  def unlock
+    result = super
+    Thread.current[:gruby_guest_task]&.held_locks&.delete(self)
+    result
   end
 end
 Thread::Mutex.prepend(GuestProcess::MutexWait)
+
+# Load CRuby's aliases before prepending wrappers. Aliasing a prepended
+# method emits warnings in verbose child VMs and can bypass ownership tracking.
+require "monitor"
+module GuestProcess::MonitorOwnership
+  def enter
+    result = super
+    task = Thread.current[:gruby_guest_task]
+    task.held_locks[self] = true if task
+    result
+  end
+
+  def try_enter
+    acquired = super
+    task = Thread.current[:gruby_guest_task]
+    task.held_locks[self] = true if acquired && task
+    acquired
+  end
+
+  def exit
+    result = super
+    task = Thread.current[:gruby_guest_task]
+    task.held_locks.delete(self) if task && !mon_owned?
+    result
+  end
+
+  alias mon_enter enter
+  alias mon_try_enter try_enter
+  alias try_mon_enter try_enter
+  alias mon_exit exit
+end
+Thread::Monitor.prepend(GuestProcess::MonitorOwnership)
 
 class Thread
   class << self

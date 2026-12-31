@@ -390,3 +390,44 @@ print out
 		t.Fatalf("%+v %v", r, err)
 	}
 }
+
+func TestGuestLockLifetime(t *testing.T) {
+	r, err := Run(t.Context(), `
+require "monitor"
+monitor = Monitor.new
+cv = monitor.new_cond
+monitor.enter
+worker = Thread.new { monitor.enter; monitor.enter; cv.signal }
+cv.wait
+raise unless monitor.mon_owned? && !worker.alive?
+monitor.exit
+
+mutex = Mutex.new
+[nil, 60].each do |timeout|
+  worker = Thread.new do
+    mutex.synchronize { [mutex.sleep(timeout), mutex.owned?] }
+  end
+  Thread.pass
+  raise unless worker.stop? && worker.status == "sleep" && !mutex.locked?
+  raise unless worker.wakeup.equal?(worker)
+  elapsed, owned = worker.value
+  raise unless owned && Integer === elapsed
+  begin
+    worker.wakeup
+    raise "woke a terminated worker"
+  rescue ThreadError
+  end
+end
+worker = Thread.new { mutex.synchronize { [mutex.sleep(0.001), mutex.owned?] } }
+raise unless worker.value == [nil, true]
+
+worker = Thread.new { monitor.try_mon_enter; mutex.lock; Thread.pass }
+Thread.pass
+raise unless monitor.mon_locked? && mutex.locked?
+worker.kill
+raise if monitor.mon_locked? || mutex.locked?
+`, Config{GuestProcesses: true})
+	if err != nil || r.Status != 0 || r.Stderr != "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
