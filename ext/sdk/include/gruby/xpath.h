@@ -46,7 +46,8 @@ static void g_xpath_clear(void *data) {
 typedef struct {
   xmlParserCtxtPtr ctx, probe;
   int waiting;
-  size_t resources;
+  size_t resources, cdata_bytes;
+  cdataBlockSAXFunc cdata;
   unsigned id;
   int html;
   size_t bytes;
@@ -304,7 +305,7 @@ static int g_xml_read_chunk(void *ctx, char *buffer, int count) {
 static xmlDocPtr g_parse_memory(const char *bytes, int n, int html, int recover) {
   xmlStructuredErrorFunc previous = xmlStructuredError;
   void *context = xmlStructuredErrorContext;
-  g_diagnostic[0] = 0;
+  g_error_code = g_entity_loop = g_diagnostic[0] = 0;
   xmlSetStructuredErrorFunc(NULL, g_xml_error);
   int flags = XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING;
   if (recover)
@@ -326,7 +327,12 @@ static xmlDocPtr g_reparse(const char *bytes, int n, int html) {
   // to a strict parser. Keep strict parsing for ordinary snapshots.
   int misplaced = !html && n > 6 && !memcmp(bytes, " <?xml", 6) &&
                   (bytes[6] == ' ' || bytes[6] == '?');
-  return g_parse_memory(bytes, n, html, misplaced);
+  // Recovered documents can retain undeclared entity references.
+  xmlDocPtr doc = g_parse_memory(bytes, n, html, misplaced);
+  if (!doc && !html && !misplaced && !g_entity_loop &&
+      g_error_code == XML_ERR_UNDECLARED_ENTITY)
+    doc = g_parse_memory(bytes, n, html, 1);
+  return doc;
 }
 
 // The callback protocol copies strings because guest memory may move

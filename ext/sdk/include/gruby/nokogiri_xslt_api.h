@@ -46,9 +46,17 @@ static xmlDocPtr gr_xslt_apply(xsltStylesheetPtr sheet, xmlDocPtr doc, const cha
   xsltSetTransformErrorFunc(ctx, NULL, gr_xslt_log);
   xmlGenericErrorFunc previous = xmlGenericError;
   void *context = xmlGenericErrorContext;
+  // A foreign structured handler otherwise receives XPath diagnostics
+  // instead of the generic per-thread logger installed for this transform.
+  xmlStructuredErrorFunc structured = xmlStructuredError;
+  void *structured_context = xmlStructuredErrorContext;
+  xmlSetStructuredErrorFunc(NULL, NULL);
   xmlSetGenericErrorFunc(NULL, gr_xslt_log);
   xmlDocPtr out = xsltApplyStylesheetUser(sheet, doc, params, NULL, NULL, ctx);
+  if (!out && ctx->xpathCtxt && ctx->xpathCtxt->lastError.message)
+    gr_xslt_log(NULL, "%s", ctx->xpathCtxt->lastError.message);
   xmlSetGenericErrorFunc(context, previous);
+  xmlSetStructuredErrorFunc(structured_context, structured);
   ctx->sec = NULL;
   xsltFreeSecurityPrefs(prefs);
   return out;

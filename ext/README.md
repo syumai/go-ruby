@@ -127,10 +127,15 @@ manifests against fresh extractions and exercise the profiles together.
 ### Nokogiri memory readers and SAX
 
 Select the 1.20.0 source gem explicitly. This partial implementation is
-excluded from automatic lockfile selection. Install system libxml2, libxslt and libexslt headers
-and libraries (macOS Command Line Tools or libxml2-dev, libxslt1-dev and pkg-config on Linux).
-Both modes require compatible libxml2, libxslt and libexslt libraries on the target.
-The SDK reports the loaded libxml2 and libxslt versions.
+excluded from automatic lockfile selection. The gem's own extconf and
+mini_portile2 build libxml2 2.13.9 and libxslt/libexslt 1.1.43 from its
+archives with the gem's patches. Both modes bind these libraries privately.
+The isolated schema validator still uses a separate in-memory build of
+libxml2 without network or filesystem resolution. The build needs a C
+toolchain, tar with xz support, patch or git, pkg-config and zlib headers.
+Use compatible zlib, iconv and, when detected, liblzma on the target.
+The SDK reports the document parser's versions and patches. The executable's
+`licenses` command includes the bundled XML library notices.
 
 ```sh
 gruby ext build -o readers.grubyext nokogiri@1.20.0
@@ -201,9 +206,9 @@ Clearing NONET explicitly allows XInclude and XSD import reads from a
 guest `TCPServer` bound to `127.0.0.1` or `localhost`. The SDK resolves the
 listener in the VM's own table, even when host TCP grants are configured.
 It never follows redirects, resolves host DNS or passes remote URLs to a
-native loader. Supported transfers are bounded HTTP 200 responses without
-transfer coding and passive anonymous FTP using EPSV. Both FTP ports must
-belong to guest listeners. The payload must be smaller than 64 KiB.
+native loader. The guest HTTP client accepts status 200 with no transfer coding and
+a payload smaller than 64 KiB. The packaged XML parser does not support
+FTP, so FTP URLs never open a guest connection.
 The upstream network tests therefore measure guest connection attempts.
 They do not monitor arbitrary host traffic from native code.
 
@@ -302,8 +307,7 @@ The adapter rejects snapshots containing a DTD.
 
 The XSD and Relax NG adapters call Nokogiri's original C constructors
 and validators with a private build of libxml2 2.13.9 from the pinned
-source gem. Building this profile requires `tar` with xz support and `nm`
-in addition to the system XML, XSLT and EXSLT development libraries.
+source gem. Building this profile also requires `nm`.
 The extra library is linked into the extension in both modes. Its license
 and additional dict.c and list.c notices are in `LIBXML2-SCHEMA.LICENSE`.
 The build checks that the two schema parsers resolve file reads to the
@@ -383,7 +387,7 @@ markup.
 #### In-memory XSLT
 
 `Nokogiri.XSLT(source)` uses the gem's `xslt_stylesheet.c` parser,
-transform and serializer with system libxslt. The SDK retains the stylesheet
+transform and serializer with the gem’s bundled libxslt. The SDK retains the stylesheet
 source in the guest and recompiles it for each operation. `transform`
 returns a document. `apply_to` returns the serialized output. The adapter
 preserves the original output bytes for an unchanged result. The input,
@@ -432,9 +436,10 @@ and 4 MiB of replacement data per stream. The event limits below
 also apply to expanded text.
 
 XML attribute substitution supports
-plain internal entity values without nested references. Input is limited
-to 1 MiB per document. Each native call can buffer 3 MiB of event text
-and 65,535 entries including metadata. The guest reassembles large SAX
+plain internal entity values without nested references. Streaming SAX input is bounded
+at 16 MiB in total and 1 MiB per input page. The native file helper
+still caps file reads at 1 MiB. Each native call can buffer 4 MiB of
+event text and 131,071 entries including metadata. The guest reassembles large SAX
 strings from slices of up to 32 KiB before invoking Ruby callbacks.
 The remaining event metadata must fit the SDK response limits.
 

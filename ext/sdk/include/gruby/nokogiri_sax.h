@@ -13,10 +13,10 @@ typedef struct {
   size_t size;
   // Callbacks may report both the characters and their enclosing
   // reference, with separate event names and location metadata.
-  char text[3 * 1024 * 1024];
+  char text[4 * 1024 * 1024];
   uint32_t used, count, cursor, inspected;
   int overflow, replace;
-  gr_sax_item items[65536];
+  gr_sax_item items[131072];
 } gr_sax_queue;
 
 #ifdef GR_NOKO_SAX

@@ -18,13 +18,14 @@ static VALUE g_syntax;
 // libxml can invoke this callback while it owns buffers. Never longjmp
 // out of its error handler. Collect the first diagnostic in bounded storage.
 static _Thread_local char g_diagnostic[512];
-static _Thread_local int g_entity_loop, g_error_line, g_error_column, g_error_level;
+static _Thread_local int g_entity_loop, g_error_code, g_error_line, g_error_column, g_error_level;
 #if LIBXML_VERSION >= 21200
 static void g_xml_error(void *context, const xmlError *error) {
 #else
 static void g_xml_error(void *context, xmlError *error) {
 #endif
   (void)context;
+  if (error && !g_diagnostic[0]) g_error_code = error->code;
   if (error && error->code == XML_ERR_ENTITY_LOOP)
     g_entity_loop = 1;
   if (!g_diagnostic[0] && error && error->message &&
@@ -182,6 +183,10 @@ static VALUE g_snapshot_limit(xmlDocPtr doc, int *discarded, int markup_limit) {
   xmlBufferPtr output = xmlBufferCreate();
   int html = doc->type == XML_HTML_DOCUMENT_NODE;
   int n = -1;
+  // libxml 2.13 retains unresolved references even without a DTD.
+  // Under NOENT a recovered document must omit them without loading files.
+  if (!html && !doc->intSubset && g_can_recover && !g_keep_references)
+    g_discard_entity_refs(root);
   if (!html && doc->intSubset && g_can_recover) {
     // Check the complete expansion before mutating the DOM. In recovery
     // mode a rejected NOENT request must not leave half-expanded data.
@@ -353,11 +358,11 @@ static void g_foreign_error(void *ctx, xmlError *error) {
 static int g_xml_dispatch(int (*call)(int, unsigned char *, int, unsigned char *, int),
                           int i, unsigned char *in, int n, unsigned char *out, int size) {
   g_xml_session *session = gruby_sdk_state.vm->data;
-  if (!session || !session->watch)
-    return call(i, in, n, out, size);
+
   xmlStructuredErrorFunc previous = xmlStructuredError;
   void *context = xmlStructuredErrorContext;
-  xmlSetStructuredErrorFunc(session, g_foreign_error);
+  if (session && session->watch)
+    xmlSetStructuredErrorFunc(session, g_foreign_error);
   int result = call(i, in, n, out, size);
   xmlSetStructuredErrorFunc(context, previous);
   return result;
@@ -805,12 +810,15 @@ static VALUE g_reader_rows(VALUE owner, VALUE input, VALUE encoding, VALUE fragm
 #if LIBXML_VERSION >= 21300
   flags |= XML_PARSE_NO_XXE;
 #endif
+  // libxml 2.13 also reports reader diagnostics to the thread handler.
+  // The scoped dispatcher restores it even on SDK exceptions.
+  g_diagnostic[0] = 0;
+  xmlSetStructuredErrorFunc(NULL, g_xml_error);
   s->reader = xmlReaderForMemory(s->source, (int)n, NULL, charset, flags);
   if (s->reader && (xmlTextReaderGetParserProp(s->reader, XML_PARSER_LOADDTD) ||
                     xmlTextReaderGetParserProp(s->reader, XML_PARSER_SUBST_ENTITIES) ||
                     xmlTextReaderGetParserProp(s->reader, XML_PARSER_VALIDATE)))
     rb_raise(g_syntax, "external resources disabled");
-  g_diagnostic[0] = 0;
   if (s->reader)
     xmlTextReaderSetStructuredErrorHandler(s->reader, g_xml_error, NULL);
   VALUE rows = rb_ary_new();

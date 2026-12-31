@@ -219,7 +219,7 @@ Rails サーバーの起動試験と各 Gem の上流全テストは含まない
 
 部分対応の 13 件は `gruby ext build -lock Gemfile.lock -o extra.grubyext nokogiri openssl nio4r prism rbs date msgpack json bigdecimal io-console bootsnap ffi sqlite3` で指定する。
 ロックファイルから指定した Gem のみをビルドし、対象外バージョンやハッシュの不一致で停止する。
-Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers-and-sax) で検証。ビルド時と実行時にシステムの libxml2、libxslt、libexslt が必要。
+Nokogiri は [明示指定の部分ビルド](../ext/README.md#nokogiri-memory-readers-and-sax) で検証。Gem の extconf.rb で同梱の libxml2 2.13.9、libxslt・libexslt 1.1.43 を静的に組み込む。XSD・Relax NG の検証には引き続き独立したメモリ読み込み専用の libxml2 を使用する。
 
 - [ ] **P0** Nokogiri と依存ライブラリを組み込み、上流 Loofah、rails-html-sanitizer、Action Text の試験後に[独自サニタイザー](../internal/compat/rails-html-sanitizer.rb)への依存を解消する。
 - [ ] **P0** OpenSSL の上流拡張と libcrypto、libssl を組み込み、既存アプリの credentials とセッションの互換性を確認する。
@@ -1545,6 +1545,27 @@ Bootsnap の上流 C 関数 `bs_trusted_owner_p` にゲストで取得した所�
 ```sh
 GRUBY_GUEST_UID=1001 python3 -B compat/gem_suites.py --guest-fork --parallel-modes --timeout 720 --seed 60866 bootsnap
 ```
+
+### Nokogiri 1.20.0 の同梱 XML ライブラリでの再検証
+
+Gem の `extconf.rb` が適用する libxml2 用 6 件、libxslt 用 1 件のパッチを含む。
+上流の拡張ソース 88 ファイルが元の Gem と一致し、55 オブジェクトを確認した。
+文書処理用の静的ライブラリは拡張内に閉じ、スキーマ用の独立した読み込み制限を維持した。
+macOS arm64 で共有ライブラリの依存先にシステムの libxml2・libxslt がないことを確認した。
+
+両モードとも seed 55924、ゲスト fork 有効で全 101 ファイルを読み込んだ。
+各 3,083 件中 **3,062 件成功**、11,038 アサーション、失敗 0、エラー 0、スキップ 21。
+上流の終了コードは 0。未完了を示す検証ランナーの終了コードは 1。
+スキップは Java・JRuby 用 7 件、LP64 用 4 件、文字コード関連 7 件、その他 3 件。
+Go テスト、ランナー 29 件、互換試験 67 件、Rails 統合試験、両モードの個別試験とライセンス検査も通過した。
+
+システム版 2.9.13 との比較では、同名のテストのうち 32 件がスキップから成功に変わり、
+成功からの後退はなかった。上流が libxml2 2.10 以降で
+[FTP の試験](https://github.com/sparklemotion/nokogiri/blob/v1.20.0/test/xml/test_schema.rb#L401)
+を 6 件から 4 件に切り替え、
+[HTML コメント 2 件](https://github.com/sparklemotion/nokogiri/blob/v1.20.0/test/html4/test_comments.rb#L25)
+の名前と期待値も変更する。旧版に対する件数比較と個別名比較はこの差を検出する。
+比較ツールの除外規則は追加していない。新しい 6 件も両モードで成功した。
 
 ### 上流テストの最新集計（13 件一括実行）
 

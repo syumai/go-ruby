@@ -1,6 +1,12 @@
+require "nokogiri/version"
+raise unless Nokogiri::VERSION_INFO["libxml"]["source"] == "packaged"
 require "nokogiri"
 raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
+raise unless Nokogiri::PACKAGED_LIBRARIES && !Nokogiri::PRECOMPILED_LIBRARIES
+raise unless Nokogiri::LIBXML_COMPILED_VERSION == "2.13.9" && Nokogiri::LIBXML_LOADED_VERSION == "21309"
+raise unless Nokogiri::LIBXSLT_COMPILED_VERSION == "1.1.43" && Nokogiri::LIBXSLT_LOADED_VERSION == "10143"
+raise unless Nokogiri::LIBXML_ICONV_ENABLED && Nokogiri::LIBXML2_PATCHES.length == 6 && Nokogiri::LIBXSLT_PATCHES.length == 1
 {"ISO-8859-8-I" => "שלום", "Windows-1258" => "ở"}.each do |encoding, text|
   markup = "<p>#{text}</p>".encode(encoding)
   node = Nokogiri::HTML5(markup, nil, encoding).at_css("p")
@@ -352,6 +358,29 @@ begin
   raise "unexpected remote include"
 rescue Nokogiri::XML::SyntaxError
 end
+# The pull parser's text limit is per CDATA section, even if a push
+# callback only receives a slice of that section.
+require "stringio"
+cdata_observer = Class.new(Nokogiri::XML::SAX::Document) do
+  attr_reader :bytes, :errors
+  def initialize
+    @bytes = 0
+    @errors = []
+  end
+  def cdata_block(text) = @bytes += text.bytesize
+  def error(message) = @errors << message
+end
+[[10_000_000], [10_000_001], [5_000_100, 5_000_100]].each do |sizes|
+  doc = cdata_observer.new
+  xml = "<r>" + sizes.map { |size| "<![CDATA[" + "x" * size + "]]>" }.join + "</r>"
+  Nokogiri::XML::SAX::Parser.new(doc).parse(StringIO.new(xml))
+  if sizes.max > 10_000_000
+    raise unless doc.errors.first&.include?("CData section too big") && doc.bytes <= 10_000_000
+  else
+    raise unless doc.errors.empty? && doc.bytes == sizes.sum
+  end
+end
+
 handler = Class.new(Nokogiri::XML::SAX::Document) do
   attr_reader :tags, :text
   def initialize

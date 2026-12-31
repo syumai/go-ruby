@@ -86,8 +86,29 @@ static VALUE g_sax_scan(g_sax_stream *stream, gr_sax_queue *q, xmlCharEncoding e
 typedef struct {
   int count;
   size_t *used;
+  g_sax_stream *stream;
+  unsigned char counted[32];
   struct { const char *path, *data; size_t path_len, length; } files[32];
 } g_sax_files;
+
+// libxml's push parser splits a single CDATA section across callbacks.
+// Apply the pull parser's per-section limit before forwarding each slice.
+#include <libxml/parserInternals.h>
+static void g_sax_cdata(void *opaque, const xmlChar *data, int length) {
+  xmlParserCtxtPtr ctx = opaque;
+  g_sax_files *files = ctx->_private;
+  g_sax_stream *stream = files->stream;
+  if (length < 0 || (size_t)length > XML_MAX_TEXT_LENGTH - stream->cdata_bytes) {
+    ctx->sax->error(opaque, "%s", "CData section too big found\n");
+    xmlStopParser(ctx);
+    return;
+  }
+  stream->cdata_bytes += length;
+  if (ctx->input->cur != data || (ctx->input->end - data >= length + 3 &&
+                                !memcmp(data + length, "]]>", 3)))
+    stream->cdata_bytes = 0;
+  stream->cdata(opaque, data, length);
+}
 
 static void g_sax_decl(void *ctx, const xmlChar *name, int type,
                        const xmlChar *public_id, const xmlChar *system_id, xmlChar *value) {
@@ -114,6 +135,12 @@ static void g_sax_decl(void *ctx, const xmlChar *name, int type,
         xmlFree(bytes);
         return;
       }
+      // The guest already read these bytes. Include each supplied file
+      // once in libxml's input accounting, never once per reference.
+      if (!files->counted[i]) {
+        ((xmlParserCtxtPtr)ctx)->sizeentities += n;
+        files->counted[i] = 1;
+      }
       // xmlSAX2EntityDecl copies the replacement text into the document.
       xmlSAX2EntityDecl(ctx, name, parameter ? XML_INTERNAL_PARAMETER_ENTITY :
                         XML_INTERNAL_GENERAL_ENTITY, NULL, NULL, bytes);
@@ -132,10 +159,8 @@ static xmlEntityPtr g_sax_parameter(void *ctx, const xmlChar *name) {
 
 void gr_sax_reference(void *, const xmlChar *);
 static void g_sax_reference(void *ctx, const xmlChar *name) {
-  // With substitution enabled the character callback already carries
-  // the text. Avoid copying it a second time into the event arena.
-  xmlEntityPtr e = g_sax_entity(ctx, name);
-  if (!gr_sax_current->replace || !e || !e->content) gr_sax_reference(ctx, name);
+  // In substitution mode only the character callbacks are delivered.
+  if (!gr_sax_current->replace) gr_sax_reference(ctx, name);
 }
 
 static xmlParserCtxtPtr g_sax_create(int is_html, xmlCharEncoding enc) {
@@ -205,15 +230,20 @@ static VALUE g_sax_parse(VALUE self, VALUE html, VALUE encoding, VALUE recover, 
     stream->ctx = g_sax_create(is_html, enc);
     if (!stream->ctx)
       rb_raise(g_syntax, "cannot allocate SAX parser");
+    if (!is_html && stream->ctx->sax->cdataBlock) {
+      stream->cdata = stream->ctx->sax->cdataBlock;
+      stream->ctx->sax->cdataBlock = g_sax_cdata;
+    }
     stream->html = is_html;
     if (!last || q->replace)
       stream->id = ++s->next_stream;
   }
-  if (q->size > sizeof(q->source) - stream->bytes) {
+  // Bound cumulative streaming input separately from the per-page arena.
+  if (q->size > (16U << 20) - stream->bytes) {
     g_sax_release(stream);
-    rb_raise(g_syntax, "SAX input exceeds 1 MiB");
+    rb_raise(g_syntax, "SAX stream exceeds 16 MiB");
   }
-  g_sax_files files = {0};
+  g_sax_files files = {.stream = stream};
   int resume = RARRAY_LEN(state) == 4;
   if (resume != stream->waiting || (resume && !q->replace)) {
     g_sax_release(stream);

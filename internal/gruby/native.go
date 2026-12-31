@@ -70,6 +70,7 @@ type gemModule struct {
 	Entry   string
 }
 type sdkGem struct {
+	XMLLZMA  bool
 	Version  string
 	Sha      string
 	Features []gemModule
@@ -83,7 +84,7 @@ type sdkPackage struct {
 // Use only known link directives. A package manifest cannot inject cgo flags.
 var sdkLibraries = map[string]struct{ feature, library, directive string }{
 	"sqlite3":  {"sqlite3/sqlite3_native", "libm", "LDFLAGS: -lm"},
-	"nokogiri": {"nokogiri/nokogiri", "libxml2, libxslt and libexslt", "LDFLAGS: -lexslt -lxslt -lxml2"},
+	"nokogiri": {"nokogiri/nokogiri", "zlib, libm and Darwin iconv", "LDFLAGS: -lz -lm\n// #cgo darwin LDFLAGS: -liconv"},
 	"ffi":      {"ffi_c", "libffi", "pkg-config: libffi"},
 	"openssl":  {"openssl", "openssl", "pkg-config: openssl"},
 }
@@ -126,6 +127,10 @@ func stageGems(dir, pkg, mode string, data []byte, seen map[string]bool) ([]stri
 		}
 		report := fmt.Sprintf("Native gem %s %s\nSHA256 %s\nGRUBYNATIVE=%s\n", name, g.Version, g.Sha, mode)
 		dep, ok := sdkLibraries[name]
+		if name == "nokogiri" && g.XMLLZMA {
+			dep.library += ", liblzma"
+			dep.directive += "\n// #cgo LDFLAGS: -llzma"
+		}
 		if ok {
 			report += fmt.Sprintf("System library %s (review separately if redistributed)\n", dep.library)
 		}

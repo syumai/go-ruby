@@ -147,15 +147,15 @@ def compile(root, name, ext)
     args = Shellwords.split(ENV["GRUBY_BUILD_#{name.upcase.tr('-', '_')}"].to_s)
     # Have extconf include the gem's Gumbo sources in OBJS so both
     # native modes link the same parser without a host libgumbo.
-    args << "--use-system-libraries" << "--gumbo-dev" if name == "nokogiri"
+    args << "--enable-static" << "--gumbo-dev" if name == "nokogiri"
     args << "--enable-system-libffi" if name == "ffi"
-    if name == "sqlite3"
+    if %w[sqlite3 nokogiri].include?(name)
       # extconf uses the archive inside the pinned source gem. The build
       # helper is a host-only dependency, never part of the guest bundle.
       helper = fetch("mini_portile2", "2.8.9", "0cd7c7f824e010c072e33f68bc02d85a00aeb6fce05bb4819c03dfd3c140c289")
       Gem::Package.new(helper).extract_files("#{root}/portile")
       args << "--disable-system-libraries"
-      args << "--with-sqlite-cflags=-DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_COLUMN_METADATA"
+      args << "--with-sqlite-cflags=-DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_COLUMN_METADATA" if name == "sqlite3"
     end
     if name == "racc"
       # SDK VALUEs are descriptors. The upstream error shift passes the raw
@@ -171,7 +171,8 @@ def compile(root, name, ext)
       File.write("cparse.c", src)
     end
     env = name == "puma" ? {"PUMA_DISABLE_SSL" => "1"} : {}
-    env["RUBYLIB"] = "#{root}/portile/lib" if name == "sqlite3"
+    env["RUBYLIB"] = "#{root}/portile/lib" if %w[sqlite3 nokogiri].include?(name)
+    env["MAKEFLAGS"] = "-j4" if name == "nokogiri"
     run(env, RbConfig.ruby, File.basename(ext), *args)
     if name == "sqlite3"
       paths = Dir.glob("#{root}/ports/*/sqlite3/3.55.0/lib/libsqlite3.a")
@@ -305,9 +306,13 @@ def compile(root, name, ext)
     adapter = case name
     when "openssl" then ["-include", "gruby/openssl.h", *Shellwords.split(IO.popen(%w[pkg-config --cflags openssl], &:read))]
     when "nokogiri"
-      inc = darwin ? ["-I#{IO.popen(%w[xcrun --show-sdk-path], &:read).strip}/usr/include/libxml2"] :
-        Shellwords.split(IO.popen(%w[pkg-config --cflags libxml-2.0], &:read))
-      ["-include", "gruby/nokogiri.h", *inc]
+      archives = %w[exslt xslt xml2].map do |lib|
+        paths = Dir.glob("#{root}/ports/*/*/*/lib/lib#{lib}.a")
+        abort "missing packaged lib#{lib}" unless paths.one?
+        paths.first
+      end
+      ["-include", "gruby/nokogiri.h", "-I#{File.dirname(archives.last, 2)}/include/libxml2",
+       "-I#{File.dirname(archives.first, 2)}/include"]
     when "ffi" then ["-include", "gruby/ffi_call.h", *Shellwords.split(IO.popen(%w[pkg-config --cflags libffi], &:read))]
     when "sqlite3" then [sqlite_include, "-include", "gruby/sqlite.h", "-I."]
     when "json" then ["-include", "gruby/json.h", *(feature.end_with?("/generator") ? ["-DGR_JSON_GENERATOR"] : [])]
@@ -340,19 +345,28 @@ def compile(root, name, ext)
       run("ld", "-r", *gc, "-o", obj, *inputs)
       run("objcopy", "--keep-global-symbol=#{entry}", obj)
     end
-    if name == "sqlite3"
+    archives = [sqlite_archive] if name == "sqlite3"
+    if archives
       # The archive contains machine code, so bind it after Darwin LTO.
-      # Keep the SQLite symbols private to this extension.
+      # Keep the bundled library symbols private to this extension.
       File.rename(obj, "adapter-combined.o")
       if darwin
-        run("ld", "-r", "-exported_symbol", "_#{entry}", "-o", obj, "adapter-combined.o", sqlite_archive)
+        run("ld", "-r", "-exported_symbol", "_#{entry}", "-o", obj, "adapter-combined.o", *archives)
       else
-        run("ld", "-r", "-o", obj, "adapter-combined.o", sqlite_archive)
+        run("ld", "-r", "-o", obj, "adapter-combined.o", *archives)
         run("objcopy", "--keep-global-symbol=#{entry}", obj)
       end
     end
     strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-pthread", "-Wl,-z,defs"]
-    libs = name == "nokogiri" ? ["-lexslt", "-lxslt", "-lxml2"] : []
+    libs = []
+    if name == "nokogiri"
+      refs = IO.popen(["nm", "-u", obj], &:read)
+      abort "unresolved packaged XML symbols" unless $?.success? && !refs.match?(/\s_?(?:xml|xslt|exslt)[A-Z]/)
+      libs = %w[-lz -lm]
+      libs << "-liconv" if darwin
+      libs << "-llzma" if refs.match?(/\s_?lzma_/)
+      @xml_lzma = libs.include?("-llzma")
+    end
     libs = ["-lm"] if name == "sqlite3"
     if %w[openssl ffi].include?(name)
       dep = name == "ffi" ? "libffi" : "openssl"
@@ -373,7 +387,7 @@ def nokogiri_schema_library(root, notices)
   Dir.chdir(dir) do
     terms = File.read("Copyright")
     %w[dict.c list.c].each { |file| terms << "\n" << File.read(file).split("*/", 2).first << "*/\n" }
-    File.write("#{notices}/LIBXML2-SCHEMA.LICENSE", "libxml2 2.13.9 (schema engine)\n" + terms)
+    File.write("#{notices}/LIBXML2-SCHEMA.LICENSE", "libxml2 2.13.9 (document and schema engines)\n" + terms)
     flags = RUBY_PLATFORM.include?("darwin") ? "-flto" : "-ffunction-sections -fdata-sections"
     run("./configure", "--disable-shared", "--enable-static", "--with-pic", "--without-python",
         "--without-zlib", "--without-lzma", "--without-iconv", "--without-http", "--without-ftp",
@@ -417,10 +431,18 @@ def nokogiri_readers(root, lib, archive, notices)
     abort "native Nokogiri readers require the 1.20.0 source gem"
   end
   @schema_dir = nokogiri_schema_library(root, notices)
-  warn "Nokogiri native subset: XML/HTML4 memory readers, HTML5 via bundled Gumbo, document XPath, XML reader, HTML4 entities and XSLT (system libxml2, libxslt and libexslt)"
+  warn "Nokogiri native subset: XML/HTML4 memory readers, HTML5 via bundled Gumbo, document XPath, XML reader, HTML4 entities and XSLT (packaged libxml2, libxslt and libexslt)"
   # Keep the gem's entry point and let it load the SDK in place of MRI's
   # extension loader. Its own Ruby API supplies parse, make, Slop and HTML.
-  FileUtils.cp("#{SDK}/include/gruby/nokogiri.rb", "#{lib}/gruby_nokogiri_sdk.rb")
+  terms = IO.popen(["tar", "-xOf", "#{root}/ports/archives/libxslt-1.1.43.tar.xz", "libxslt-1.1.43/Copyright"], &:read)
+  abort "missing libxslt license" unless $?.success? && !terms.empty?
+  File.write("#{notices}/LIBXSLT.LICENSE", "libxslt and libexslt 1.1.43\n" + terms)
+  sdk = File.read("#{SDK}/include/gruby/nokogiri.rb")
+  %w[libxml2 libxslt].each do |library|
+    patches = Dir.glob("#{root}/patches/#{library}/*.patch").sort.map { |path| File.basename(path) }
+    sdk.sub!("[] # #{library} patches", patches.inspect)
+  end
+  File.write("#{lib}/gruby_nokogiri_sdk.rb", sdk)
   File.write("#{lib}/nokogiri/extension.rb", "require_relative '../gruby_nokogiri_sdk'\n")
   ["ext/nokogiri/extconf.rb"]
 end
@@ -1091,6 +1113,7 @@ inputs(sources).each do |archive|
       warn "Verified #{name} upstream sources: #{original.length} unchanged files"
     end
     gems[name] = {version: spec.version.to_s, sha: Digest::SHA256.file(archive).hexdigest, features: features}
+    gems[name][:XMLLZMA] = @xml_lzma if name == "nokogiri"
   end
 end
 abort "no native extensions selected" if gems.empty?

@@ -1,4 +1,6 @@
-require_relative "../../../nokogiri"
+# Loading the base classes by absolute path must leave require "nokogiri"
+# available if the first entry point was "nokogiri/version".
+load File.expand_path("../../../nokogiri.rb", __dir__)
 require "gruby_nokogiri"
 require "objspace"
 
@@ -22,7 +24,10 @@ module Nokogiri
   LIBXML_COMPILED_VERSION, LIBXML_LOADED_VERSION, LIBXSLT_COMPILED_VERSION,
     LIBXSLT_LOADED_VERSION, LIBXML_ICONV_ENABLED, LIBXML_ZLIB_ENABLED,
     LIBXML_HTTP_ENABLED, LIBXSLT_DATETIME_ENABLED = Native.versions
-  PACKAGED_LIBRARIES = PRECOMPILED_LIBRARIES = false
+  PACKAGED_LIBRARIES = true
+  PRECOMPILED_LIBRARIES = false
+  LIBXML2_PATCHES = [] # libxml2 patches
+  LIBXSLT_PATCHES = [] # libxslt patches
   LIBXML_MEMORY_MANAGEMENT = "default"
 end
 require_relative "nokogiri/version"
@@ -137,7 +142,6 @@ module Nokogiri
   end
 end
 require_relative "nokogiri/class_resolver"
-require_relative "nokogiri/css"
 module Nokogiri
   module Test
     def self.__foreign_error_handler(&observer)
@@ -731,7 +735,7 @@ module Nokogiri::XML
     def reader_markup(direction)
       return unless @current
       begin
-        Nokogiri::Native.reader_rows(@input, @encoding, direction * @position)
+        Nokogiri::Native.reader_rows(@input, encoding, direction * @position)
       rescue SyntaxError => error
         retry if read_chunk
         errors << error
@@ -1736,7 +1740,7 @@ module Nokogiri
       # original BOM and consumes the full input including embedded NULs.
       source = source.b unless source.encoding.ascii_compatible?
       input = html ? source : XML::GuestSubset.prepare(source, url, flags)
-      keep = !html && (flags & XML::ParseOptions::NOENT).zero? && source.include?("<!DOCTYPE")
+      keep = !html && (flags & XML::ParseOptions::NOENT).zero?
       markup = text = errors = version = detected = diagnostic = nil
       charset = encoding&.to_s
       buffer = "\0".b * [source.bytesize * 2, 1_048_576].min if source.bytesize >= 32_768
@@ -2052,14 +2056,13 @@ module Nokogiri::XML
 
     def fetch(url, options)
       return unless (options.to_i & ParseOptions::NONET).zero?
-      match = %r{\A(http|ftp)://(127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?(/[^\x00-\x20\x7f#]*)?\z}.match(url)
+      match = %r{\Ahttp://(127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?(/[^\x00-\x20\x7f#]*)?\z}.match(url)
       return unless match
-      scheme, host, port, path = match.captures
-      port = port ? port.to_i : (scheme == "http" ? 80 : 21)
+      host, port, path = match.captures
+      port = port ? port.to_i : 80
       path ||= "/"
       return if path.bytesize > 4096 || !(1..65535).cover?(port)
       stream = open_port(port) or return
-      return ftp(stream, path) if scheme == "ftp"
       stream.write("GET #{path} HTTP/1.0\r\nHost: #{host}:#{port}\r\nConnection: close\r\n\r\n")
       raw = stream.read(81920) or return
       headers, separator, body = raw.partition("\r\n\r\n")
@@ -2075,29 +2078,6 @@ module Nokogiri::XML
       stream&.close
     end
 
-    # Passive anonymous FTP. The data port must also be local to the VM.
-    def ftp(stream, path)
-      return unless stream.gets("\n", 1024)&.start_with?("220 ")
-      stream.write("USER anonymous\r\n")
-      response = stream.gets("\n", 1024)
-      if response&.start_with?("331 ")
-        stream.write("PASS guest@localhost\r\n")
-        response = stream.gets("\n", 1024)
-      end
-      return unless response&.start_with?("230 ")
-      stream.write("TYPE I\r\n")
-      return unless stream.gets("\n", 1024)&.start_with?("200 ")
-      stream.write("EPSV\r\n")
-      port = stream.gets("\n", 1024)&.[](/\A229 .*\(\|\|\|(\d{1,5})\|\)/, 1)
-      return unless port && (1..65535).cover?(port.to_i)
-      data = open_port(port.to_i) or return
-      stream.write("RETR #{path}\r\n")
-      return unless stream.gets("\n", 1024)&.match?(/\A1(?:25|50) /)
-      bytes = data.read(65536)
-      bytes if bytes && bytes.bytesize < 65536
-    ensure
-      data&.close
-    end
   end
 
   class Schema
