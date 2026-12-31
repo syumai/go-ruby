@@ -207,6 +207,7 @@ def compile(root, name, ext)
         file.puts %Q{xml_node.o: override CPPFLAGS += -DGR_NOKO_NODE -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts %Q{xslt_stylesheet.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_xslt_api.h"}
         file.puts %Q{xml_processing_instruction.o: override CPPFLAGS += -DGR_NOKO_PI -include "#{SDK}/include/gruby/nokogiri_api.h"}
+        file.puts %Q{xml_schema.o xml_relax_ng.o: override INCFLAGS := -I"#{@schema_dir}/include" $(INCFLAGS)}
         file.puts %Q{xml_schema.o: override CPPFLAGS += -DGR_NOKO_SCHEMA=0 -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts %Q{xml_relax_ng.o: override CPPFLAGS += -DGR_NOKO_SCHEMA=1 -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts "nokogiri.o: override CPPFLAGS += -DGR_NOKO_INIT"
@@ -310,6 +311,7 @@ def compile(root, name, ext)
         "-DGRUBY_ENTRY=#{entry}", "-c", "#{SDK}/entry.c", "-o", "adapter.o")
     obj = "#{output}/module.o"
     inputs = Shellwords.split(objects) + ["adapter.o"]
+    inputs = isolate_schema_objects(inputs, cc, flags, darwin) if name == "nokogiri"
     inputs.concat(@ffi_objects) if name == "ffi" && @ffi_objects
     if darwin
       combined = prune ? "combined.bc" : obj
@@ -333,10 +335,59 @@ def compile(root, name, ext)
   end
 end
 
-def nokogiri_readers(root, lib, archive)
+# Build the source gem's private schema engine. Older system libxml2
+# versions only offer a global resource loader. Bind file reads in the
+# schema parsers to a memory reader and hide every libxml symbol.
+def nokogiri_schema_library(root, notices)
+  dir = File.join(root, "libxml2-2.13.9")
+  run("tar", "-xf", "#{root}/ports/archives/libxml2-2.13.9.tar.xz", "-C", root)
+  Dir.chdir(dir) do
+    terms = File.read("Copyright")
+    %w[dict.c list.c].each { |file| terms << "\n" << File.read(file).split("*/", 2).first << "*/\n" }
+    File.write("#{notices}/LIBXML2-SCHEMA.LICENSE", "libxml2 2.13.9 (schema engine)\n" + terms)
+    flags = RUBY_PLATFORM.include?("darwin") ? "-flto" : "-ffunction-sections -fdata-sections"
+    run("./configure", "--disable-shared", "--enable-static", "--with-pic", "--without-python",
+        "--without-zlib", "--without-lzma", "--without-iconv", "--without-http", "--without-ftp",
+        "--without-modules", "--without-catalog", "--without-readline", "--without-history",
+        "CFLAGS=-O2 -fPIC #{flags}")
+    File.open("Makefile", "a") do |file|
+      file.puts "libxml2_la-xmlschemas.lo libxml2_la-relaxng.lo: override CPPFLAGS += -DxmlCtxtReadFile=gr_schema_input"
+    end
+    run("make", "-j4", "libxml2.la")
+    %w[xmlschemas relaxng].each do |parser|
+      refs = IO.popen(["nm", "-u", "libxml2_la-#{parser}.o"], &:read)
+      abort "unsafe schema resource loader in #{parser}" unless $?.success? &&
+        refs.match?(/\b_?gr_schema_input$/) && !refs.include?("xmlCtxtReadFile")
+    end
+  end
+  dir
+end
+
+def isolate_schema_objects(inputs, cc, flags, darwin)
+  names = %w[xml_schema.o xml_relax_ng.o]
+  abort "missing upstream schema objects" unless (names - inputs).empty?
+  run(*cc, *flags, "-O2", "-fPIC", "-I#{@schema_dir}/include", "-x", "c", "-c",
+      "#{SDK}/include/gruby/nokogiri_grammar.h", "-o", "grammar.o")
+  objects = names + ["grammar.o"] + Dir["#{@schema_dir}/libxml2_la-*.o"].sort
+  exports = %w[gr_schema_run noko_init_xml_schema noko_init_xml_relax_ng]
+  if darwin
+    output = "schema.bc"
+    run("ld", "-r", *exports.flat_map { |fn| ["-exported_symbol", "_#{fn}"] }, "-o", output, *objects)
+  else
+    output = "schema.o"
+    run("ld", "-r", "--gc-sections", *exports.flat_map { |fn| ["-u", fn] }, "-o", output, *objects)
+    run("objcopy", *exports.map { |fn| "--keep-global-symbol=#{fn}" }, output)
+  end
+  symbols = IO.popen(["nm", "-g", output], &:read)
+  abort "schema engine not isolated" unless $?.success? && !symbols.match?(/\s_?xml[A-Z]/)
+  inputs - names + [output]
+end
+
+def nokogiri_readers(root, lib, archive, notices)
   unless Digest::SHA256.file(archive).hexdigest == NOKOGIRI_SOURCE_SHA
     abort "native Nokogiri readers require the 1.20.0 source gem"
   end
+  @schema_dir = nokogiri_schema_library(root, notices)
   warn "Nokogiri native subset: XML/HTML4 memory readers, HTML5 via bundled Gumbo, document XPath, XML reader, HTML4 entities and XSLT (system libxml2, libxslt and libexslt)"
   # Keep the gem's entry point and let it load the SDK in place of MRI's
   # extension loader. Its own Ruby API supplies parse, make, Slop and HTML.
@@ -955,7 +1006,7 @@ inputs(sources).each do |archive|
       end
     end
     extensions = case name
-    when "nokogiri" then nokogiri_readers(root, lib, archive)
+    when "nokogiri" then nokogiri_readers(root, lib, archive, notices)
     when "bootsnap" then bootsnap_scanner(root, lib, archive)
     when "ffi" then ffi_calls(root, lib, archive, notices)
     when "sqlite3" then sqlite_memory(root, lib, archive)

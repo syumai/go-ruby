@@ -290,19 +290,30 @@ Large selections may exceed XPath or SDK limits. Callback order and
 repeated visibility checks can differ from a live libxml2 document.
 The adapter rejects snapshots containing a DTD.
 
-The XSD and Relax NG adapters call the upstream C schema constructors
-and document validators. Each call parses an in-memory grammar and, for
-validation, a document snapshot (each up to 65,535 bytes). They return
-up to 32 structured diagnostics. The guest retains the grammar bytes.
-For XSD, the guest resolves relative `xs:include` paths against the
-document URL. The SDK copies declarations using libxml2 before calling
-the upstream compiler. Both schemas must have the same target namespace
-and form, block and final defaults. The guest reads up to 16 distinct
-regular files across eight levels. Each merged snapshot is limited to
-60,000 bytes. Repeated paths, symlinks, URI schemes, imports with
-schema locations, DTDs in included files and external Relax NG references
-are unsupported. The native compiler never receives guest file paths
-to resolve.
+The XSD and Relax NG adapters call Nokogiri's original C constructors
+and validators with a private build of libxml2 2.13.9 from the pinned
+source gem. Building this profile requires `tar` with xz support and `nm`
+in addition to the system XML, XSLT and EXSLT development libraries.
+The extra library is linked into the extension in both modes. Its license
+and additional dict.c and list.c notices are in `LIBXML2-SCHEMA.LICENSE`.
+The build checks that the two schema parsers resolve file reads to the
+SDK memory reader and that their private libxml symbols remain isolated.
+The loader never changes the host's process-wide libxml settings.
+
+The guest retains UTF-8 snapshots for the grammar, imports and instance
+document. Each is limited to 65,535 bytes. Up to 32 structured diagnostics
+are returned per call. For XSD, the guest resolves relative `xs:include`
+paths against the document URL. The SDK merges declarations with matching
+target namespaces and form, block and final defaults. A merged snapshot
+is limited to 60,000 bytes. Includes with DTDs remain unsupported.
+
+For `xs:import`, the SDK preserves separate namespaces. Each import must
+name an ordinary file in the same guest directory using an ASCII basename
+of at most 255 bytes. Imports may share a dependency. The guest parses
+imports with NONET and passes normalized snapshots without DTDs to the
+schema compiler. The dependency graph is limited to 16 files and eight
+levels. Cycles, symlinks, URL schemes, xml:base and external Relax NG
+references are unsupported.
 
 The XML reader accepts up to 1 MiB of input. It snapshots
 strings at creation and buffers IO in chunks on demand. A native call

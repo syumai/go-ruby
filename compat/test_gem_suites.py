@@ -242,7 +242,7 @@ class UpstreamReports(unittest.TestCase):
         lines = [marker + origin] + [
             f"UPSTREAM_NATIVE nokogiri {name} {origin}"
             for name in ("document_size", "xpath", "xpath_functions", "stylesheet", "stylesheet_functions",
-                         "html5_document", "html5_output")
+                         "html5_document", "html5_output", "schema_check", "schema_include")
         ]
         self.assertTrue(native_entry("\n".join(lines), "nokogiri", marker))
         for bad in (lines[:-1], lines + lines[:1], lines + lines[-1:],

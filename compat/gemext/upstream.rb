@@ -69,7 +69,7 @@ bindings = case name
 when "sqlite3"
   %i[prepare step enable_load_extension load_extension_internal].map { |m| SQLite3::NativeMemory.method(m) }
 when "nokogiri"
-  %i[document_size xpath xpath_functions stylesheet stylesheet_functions html5_document html5_output].map { |m| Nokogiri::Native.method(m) }
+  %i[document_size xpath xpath_functions stylesheet stylesheet_functions html5_document html5_output schema_check schema_include].map { |m| Nokogiri::Native.method(m) }
 when "openssl"
   [OpenSSL::X509.method(:__crl), OpenSSL::X509.method(:__revoked),
    OpenSSL.method(:__store_verify), OpenSSL.method(:__pkcs12),

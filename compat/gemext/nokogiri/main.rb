@@ -408,6 +408,35 @@ included_schema = Nokogiri::XML::Schema.from_document(includer)
 File.unlink("/tmp/child.xsd")
 raise "schema snapshot" unless included_schema.valid?(good) && !included_schema.valid?(bad)
 raise "mutated schema" unless includer.root.element_children.first.name == "include"
+# Imports retain their own target namespace. The guest snapshot survives
+# removal of the XSD, and a document must satisfy the imported type.
+File.write("/tmp/types.xsd", <<~XML)
+  <!DOCTYPE schema SYSTEM "https://example.invalid/schema.dtd" [<!ENTITY label "local">]>
+  <schema xmlns="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:types">
+    <simpleType name="number"><restriction base="integer"/></simpleType>
+  </schema>
+XML
+importer = <<~XML
+  <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:t="urn:types">
+    <xs:import namespace="urn:types" schemaLocation="types.xsd"/>
+    <xs:element name="count" type="t:number"/>
+  </xs:schema>
+XML
+load_schema = ->(name) do
+  doc = Nokogiri::XML(importer.sub("types.xsd", name), "/tmp/parent.xsd")
+  Nokogiri::XML::Schema.from_document(doc)
+end
+imported = load_schema.call("types.xsd")
+File.symlink("types.xsd", "/tmp/link.xsd")
+%w[link.xsd ../tmp/types.xsd /tmp/types.xsd file:///tmp/types.xsd https://example.invalid/s.xsd].each do |name|
+  begin
+    load_schema.call(name)
+    raise "accepted external schema import #{name}"
+  rescue Nokogiri::XML::SyntaxError
+  end
+end
+File.unlink("/tmp/link.xsd", "/tmp/types.xsd")
+raise "imported schema snapshot" unless imported.valid?(good) && !imported.valid?(bad)
 issues = schema.validate(bad)
 raise unless issues.size == 1 && issues.first.path == "/count" && issues.first.error?
 raise unless schema.errors.empty? && schema.valid?(good)

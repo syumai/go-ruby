@@ -1,64 +1,4 @@
-#include <libxml/xmlschemas.h>
-#include <libxml/relaxng.h>
-
-static word (*g_schema_read[2])(int, word *, word);
-static word (*g_schema_validate[2])(word, word);
-void gr_schema_reader(int rng, word (*fn)(int, word *, word)) {
-  g_schema_read[rng] = fn;
-}
-void gr_schema_validator(int rng, word (*fn)(word, word)) {
-  g_schema_validate[rng] = fn;
-}
-
-// Collect diagnostics while libxml owns the documents. No SDK allocations
-// or exception jumps are permitted until both documents have been released.
-typedef struct {
-  int domain, code, level, line, column;
-  char message[512], path[384];
-} g_schema_issue;
-static _Thread_local g_schema_issue g_issues[32];
-static _Thread_local int g_issue_count;
-int gr_schema_count(void) { return g_issue_count; }
-#if LIBXML_VERSION >= 21200
-void gr_schema_error(void *ctx, const xmlError *err) {
-#else
-void gr_schema_error(void *ctx, xmlError *err) {
-#endif
-  if (!err || g_issue_count >= 32) return;
-  g_schema_issue *item = &g_issues[g_issue_count++];
-  *item = (g_schema_issue){err->domain, err->code, err->level, err->line, err->int2};
-  snprintf(item->message, sizeof(item->message), "%s",
-           err->message ? err->message : "XML schema validation failed");
-  if (err->node) {
-    xmlChar *path = xmlGetNodePath(err->node);
-    if (path) {
-      snprintf(item->path, sizeof(item->path), "%s", path);
-      xmlFree(path);
-    }
-  }
-}
-void gr_schema_fallback(void) {
-  if (!g_issue_count) {
-    g_issues[0] = (g_schema_issue){.level = XML_ERR_ERROR, .message = "Could not validate document"};
-    g_issue_count = 1;
-  }
-}
-
-// Older libxml versions only have a process-wide resource loader. Reject
-// directives that could make the schema compiler open another resource.
-static int g_schema_local(xmlNodePtr node) {
-  for (; node; node = node->next) {
-    if (node->type != XML_ELEMENT_NODE) continue;
-    if (xmlStrEqual(node->name, BAD_CAST "include") ||
-        xmlStrEqual(node->name, BAD_CAST "externalRef") ||
-        xmlStrEqual(node->name, BAD_CAST "redefine") ||
-        xmlStrEqual(node->name, BAD_CAST "override")) return 0;
-    for (xmlAttrPtr a = node->properties; a; a = a->next)
-      if (xmlStrEqual(a->name, BAD_CAST "schemaLocation")) return 0;
-    if (!g_schema_local(node->children)) return 0;
-  }
-  return 1;
-}
+#include "nokogiri_schema_wire.h"
 
 static xmlDocPtr g_schema_doc(VALUE input) {
   if (!input->len || input->len > 65535 || memchr(input->ptr, 0, input->len))
@@ -80,7 +20,7 @@ static int g_xsd_element(xmlNodePtr node, const char *name) {
 static int g_xsd_merge(xmlDocPtr doc, xmlDocPtr included, const xmlChar *href) {
   xmlNodePtr root = xmlDocGetRootElement(doc), other = xmlDocGetRootElement(included);
   if (!g_xsd_element(root, "schema") || !g_xsd_element(other, "schema") ||
-      !g_schema_local(other->children)) return 0;
+      !g_schema_local(other->children, 0)) return 0;
   // Don't reinterpret declarations under different namespace or form defaults.
   const char *attrs[] = {"targetNamespace", "elementFormDefault", "attributeFormDefault",
                          "blockDefault", "finalDefault", NULL};
@@ -143,38 +83,43 @@ static VALUE g_schema_include(VALUE self, VALUE source, VALUE path, VALUE child)
   return result;
 }
 
+static void g_schema_bytes(gr_schema_part *part, VALUE data) {
+  Check_Type(data, T_STRING);
+  part->data = RSTRING_PTR(data);
+  part->size = RSTRING_LEN(data);
+}
+
 static VALUE g_schema_check(VALUE self, VALUE kind, VALUE source, VALUE instance) {
-  int rng = RTEST(kind);
-  Check_Type(source, T_STRING);
-  if (!NIL_P(instance)) Check_Type(instance, T_STRING);
-  if (!g_schema_read[rng] || !g_schema_validate[rng])
-    rb_raise(g_syntax, "missing native schema methods");
-  g_issue_count = 0;
-  xmlDocPtr doc = g_schema_doc(source);
-  if (!doc || !g_schema_local(doc->children)) {
-    if (doc) xmlFreeDoc(doc);
-    rb_raise(g_syntax, "invalid or external schema");
+  gr_schema_part parts[17] = {0}, target = {0};
+  int count = 1;
+  if (RB_TYPE_P(source, T_ARRAY)) {
+    long n = RARRAY_LEN(source);
+    if (RTEST(kind) || n < 3 || n > 33 || !(n & 1))
+      rb_raise(g_syntax, "invalid schema imports");
+    for (int i = 1; i < n; i += 2) {
+      VALUE key = rb_ary_entry(source, i);
+      Check_Type(key, T_STRING);
+      size_t size = RSTRING_LEN(key);
+      if (!size || size >= sizeof(parts[count].name))
+        rb_raise(g_syntax, "invalid schema import name");
+      memcpy(parts[count].name, RSTRING_PTR(key), size);
+      const char *name = parts[count].name;
+      if (name[0] == '.' || strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != size)
+        rb_raise(g_syntax, "invalid schema import name");
+      g_schema_bytes(&parts[count++], rb_ary_entry(source, i + 1));
+    }
+    source = rb_ary_entry(source, 0);
   }
-  word args[] = {(word)doc, 1};
-  word schema = g_schema_read[rng](2, args, 0);
-  if (schema && !NIL_P(instance)) {
-    g_issue_count = 0;
-    xmlDocPtr target = g_schema_doc(instance);
-    if (target) {
-      if (!g_schema_validate[rng](schema, (word)target)) gr_schema_fallback();
-      xmlFreeDoc(target);
-    } else gr_schema_fallback();
-  }
-  if (schema) {
-    if (rng) xmlRelaxNGFree((xmlRelaxNGPtr)schema);
-    else xmlSchemaFree((xmlSchemaPtr)schema);
-  }
-  xmlFreeDoc(doc);
-  if (!schema)
-    rb_raise(g_syntax, "%s", g_issue_count ? g_issues[0].message : "invalid schema");
+  g_schema_bytes(parts, source);
+  if (!NIL_P(instance)) g_schema_bytes(&target, instance);
+  static _Thread_local g_schema_issue issues[32];
+  issues[0].message[0] = 0;
+  int n = gr_schema_run(RTEST(kind) ? 1 : 0, parts, count, NIL_P(instance) ? NULL : &target, issues);
+  if (n < 0)
+    rb_raise(g_syntax, "%s", issues[0].message[0] ? issues[0].message : "invalid or external schema");
   VALUE out = rb_ary_new();
-  for (int i = 0; i < g_issue_count; i++) {
-    g_schema_issue *issue = &g_issues[i];
+  for (int i = 0; i < n; i++) {
+    g_schema_issue *issue = &issues[i];
     rb_ary_push(out, rb_ary_new_from_args(7, rb_utf8_str_new_cstr(issue->message),
       *issue->path ? rb_utf8_str_new_cstr(issue->path) : Qnil, INT2NUM(issue->domain),
       INT2NUM(issue->code), INT2NUM(issue->level), INT2NUM(issue->line), INT2NUM(issue->column)));

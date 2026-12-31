@@ -2049,14 +2049,40 @@ module Nokogiri::XML
     # compiled grammar and releases it before returning to the guest.
     def initialize_schema(document, options)
       @parse_options = options || ParseOptions::DEFAULT_SCHEMA
-      @schema_xml = schema_snapshot(document, {}, 0).freeze
+      imports = {}
+      root = schema_snapshot(document, {}, 0, imports).freeze
+      @schema_xml = imports.empty? ? root : [root, *imports.flatten].freeze
       @errors = check_schema(nil)
     end
 
-    def schema_snapshot(document, visited, depth)
+    def schema_snapshot(document, visited, depth, imports)
       xml = document.instance_variable_get(:@markup).to_s.dup
       return xml if is_a?(RelaxNG) || !xml.include?("schemaLocation")
       ns = {"xsd" => "http://www.w3.org/2001/XMLSchema"}
+      # Keep imports separate. libxml must validate namespace boundaries,
+      # including two branches importing the same schema.
+      document.xpath("/xsd:schema/xsd:import[@schemaLocation]", ns).each do |directive|
+        href = directive["schemaLocation"].to_s
+        base = document.url.to_s
+        unless href.match?(/\A[A-Za-z0-9_-][A-Za-z0-9_.-]{0,254}\z/) &&
+            !base.match?(/[:\\]/) && !base.start_with?("//") &&
+            !directive["xml:base"] && !document.root["xml:base"]
+          raise SyntaxError, "invalid or external schema import"
+        end
+        path = File.expand_path(href, File.dirname(base))
+        next if imports.key?(href) && visited[path] == :import
+        if visited[path] || depth >= 8 || visited.size >= 16 ||
+            !File.file?(path) || File.symlink?(path) || File.realpath(path) != path
+          raise SyntaxError, "invalid or external schema import"
+        end
+        visited[path] = :import
+        input = File.binread(path, 65536)
+        raise SyntaxError, "invalid schema import" unless input && input.bytesize <= 65535
+        child = Document.parse(input, path, nil, ParseOptions::NONET)
+        imports[href] = schema_snapshot(child, visited, depth + 1, imports).freeze
+      rescue SystemCallError
+        raise SyntaxError, "invalid or external schema import"
+      end
       document.xpath("/xsd:schema/xsd:include", ns).each do |directive|
         href = directive["schemaLocation"].to_s
         base = document.url.to_s
@@ -2075,7 +2101,7 @@ module Nokogiri::XML
           raise SyntaxError, "invalid or external schema include"
         end
         child = Document.parse(input, path, nil, ParseOptions::NONET)
-        xml = Nokogiri::Native.schema_include(xml, href, schema_snapshot(child, visited, depth + 1))
+        xml = Nokogiri::Native.schema_include(xml, href, schema_snapshot(child, visited, depth + 1, imports))
       rescue SystemCallError
         raise SyntaxError, "invalid or external schema include"
       end

@@ -21,7 +21,7 @@ RELEASES = dict((name, rest) for name, *rest in
 
 REQUIRED_BINDINGS = {
     "sqlite3": {"prepare", "step", "enable_load_extension", "load_extension_internal"},
-    "nokogiri": {"document_size", "xpath", "xpath_functions", "stylesheet", "stylesheet_functions", "html5_document", "html5_output"},
+    "nokogiri": {"document_size", "xpath", "xpath_functions", "stylesheet", "stylesheet_functions", "html5_document", "html5_output", "schema_check", "schema_include"},
     "openssl": {"__crl", "__revoked", "__store_verify", "__pkcs12", "__ocsp", "__ocsp_constants", "__pkcs7", "__pkcs7_constants", "__spki"},
 }
 
