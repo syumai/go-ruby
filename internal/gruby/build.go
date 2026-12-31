@@ -260,7 +260,7 @@ func buildProgram(ctx context.Context, tree fs.FS, server bool, args []string, o
 	}
 	vm := os.Getenv("GRUBY_VM_PACKAGE")
 	if vm == "" {
-		vm = "p13"
+		vm = "p14"
 	}
 	for _, chunk := range chunks {
 		info, err := os.Stat(chunk)

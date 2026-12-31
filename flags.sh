@@ -1,6 +1,6 @@
 # Keep compiler optimization for smaller functions. The largest translated
 # chunks spend minutes in Go SSA optimization on a cold build.
-vm_package=${GRUBY_VM_PACKAGE:-p13}
+vm_package=${GRUBY_VM_PACKAGE:-p14}
 root=internal/internal/wasm2go
 prefix=github.com/syumai/go-ruby/$root
 if ! test -d "$root"; then

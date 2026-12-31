@@ -18,8 +18,8 @@ not included in those allocation figures.
 * **go** uses the translated Go worker with compiler optimizations disabled
   on the generated packages.
 * **go-mixed** uses the same worker and flags as the current gruby build.
-  Generated chunks over 1,200,000 bytes use -N -l except for p13,
-  which contains the interpreter loop Fn8620. The generated package
+  Generated chunks over 1,200,000 bytes use -N -l except for p14,
+  which contains the interpreter loop Fn10921. The generated package
   index can change after regeneration. [Historical samples](results/before-p11.csv)
   used a smaller build before SQLite and MessagePack were linked, with
   optimization disabled on the old interpreter loop in p11.
