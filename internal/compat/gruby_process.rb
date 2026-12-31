@@ -921,28 +921,37 @@ class Ractor
   # Running the child inline at construction can deadlock the creator
   # before it can send input. A one-shot child runs when joined.
   class Guest
-    attr_reader :name
-    def initialize(name, &run)
-      @name, @run, @messages = name, run, []
+    # CRuby owns the shareable handle and its default port. Keep mutable
+    # execution state in the parent heap, outside the shareable object.
+    States = ObjectSpace::WeakKeyMap.new
+    State = Struct.new(:run, :monitors, :value, :error, :taken)
+    private_constant :States, :State
+
+    def self.build(name, &run)
+      handle = __guest_handle(name)
+      States[handle] = State.new(run, [])
+      handle.freeze
     end
-    def alive? = !@run.nil?
+
+    def alive? = !!States[self]&.run
+
+    def inspect
+      alive? ? super.sub(/ terminated>\z/, " running>") : super
+    end
+    alias to_s inspect
+
     def send(message, move: false)
       raise ClosedError unless alive?
       raise NotImplementedError, "moving guest objects" if move && !Ractor.shareable?(message)
-      @messages << Marshal.dump(message)
+      default_port.send(message)
       self
     end
     alias << send
-    # Ports copy mutable objects. Keep the completed result in this VM
-    # and freeze the handle before publishing it to any observers.
-    Results = ObjectSpace::WeakKeyMap.new
-    Result = Struct.new(:value, :error, :taken)
-    private_constant :Results, :Result
 
     def monitor(port)
       raise TypeError, "expected Ractor::Port" unless Port === port
       if alive?
-        (@monitors ||= []) << port
+        States[self].monitors << port
         true
       else
         notify(port)
@@ -952,28 +961,29 @@ class Ractor
 
     def unmonitor(port)
       raise TypeError, "expected Ractor::Port" unless Port === port
-      @monitors&.delete(port)
+      States[self].monitors&.delete(port)
       self
     end
 
     def join
-      if @run
-        run, @run = @run, nil
-        result = Result.new
+      state = States[self]
+      if state.run
+        run, state.run = state.run, nil
         begin
-          result.value = run.call(@messages)
+          messages = []
+          while (pair = Ractor.select(default_port, timeout: 0))
+            messages << Marshal.dump(pair.last)
+          end
+          state.value = run.call(messages)
         rescue Exception => error
-          result.error = error
+          state.error = error
         ensure
-          ports, @monitors = @monitors, nil
-          @messages = nil
-          @name = @name.dup.freeze if @name
-          Results[self] = result
-          freeze
-          ports&.each { |port| notify(port) }
+          default_port.close
+          ports, state.monitors = state.monitors, nil
+          ports.each { |port| notify(port) }
         end
       end
-      error = Results[self].error
+      error = state.error
       if RemoteError === error
         remote = error.dup
         remote.instance_variable_set(:@ractor, self)
@@ -984,7 +994,7 @@ class Ractor
     end
     def value
       join
-      result = Results[self]
+      result = States[self]
       raise Error, "The value was already taken" if result.taken
       result.taken = true
       value, result.value = result.value, nil
@@ -993,7 +1003,7 @@ class Ractor
 
     private
     def notify(port)
-      port.send([self, Results[self].error ? :aborted : :exited])
+      port.send([self, States[self].error ? :aborted : :exited])
     rescue ClosedError
       nil
     end
@@ -1046,7 +1056,7 @@ class Ractor
       end
       File.binwrite('/.rack-out', output)
     RUBY
-    Guest.new(name) do |messages|
+    Guest.build(name) do |messages|
       inbox = messages.map { |bytes| "Ractor.current.send(Marshal.load(#{bytes.dump}.b))\n" }.join
       run_guest(inbox + setup, args)
     end

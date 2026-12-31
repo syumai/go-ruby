@@ -206,6 +206,25 @@ end`, ":wait_readable\n\"\"\n\"hello\"\n\"\"\n\"world\"\n"},
  require "/ractor_file"
  File.write("/ractor_file.rb", "raise 'reloaded'")
  p run_loaded`, "42\n"},
+		{`r = Ractor.new(name: "parent") { [Ractor.receive, Ractor.receive] }
+ raise unless Ractor === r && Ractor.shareable?(r) && r.inspect.include?("running")
+ message = ["before"]
+ raise unless r.send(message).equal?(r)
+ message << "after"
+ r.default_port.send(nil)
+ GC.start
+ raise unless r.join.equal?(r) && r.default_port.closed? && r.inspect.include?("terminated")
+ p r.value
+ begin
+   r.send(1)
+ rescue Ractor::ClosedError
+   puts :closed
+ end`, "[[\"before\"], nil]\nclosed\n"},
+		{`a = Ractor.new { 7 }
+ b = Ractor.new { 8 }
+ selected, value = Ractor.select(a,b)
+ raise unless Ractor === selected && selected.equal?(a)
+ p value, b.value`, "7\n8\n"},
 		{`r = Ractor.new(name: "box") { Ractor.receive + 1 }
  r.send(41)
  p r.name, r.value, r.alive?`, "\"box\"\n42\nfalse\n"},

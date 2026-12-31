@@ -64,9 +64,13 @@ priority and no core dumps. The identity, process group, priority and
 core limit setters accept their current values. Other values and nonzero
 signals are rejected. No host PID is queried or signalled.
 
-Guest Ractors
-run when joined. Their monitors receive exit or abort messages on join.
-The handles are guest proxies, so CRuby type checks for Ractor still differ.
+Guest Ractors run in separate Wasm instances when joined. The parent
+holds a shareable CRuby `Ractor::Guest` (a subclass of `Ractor`). Its
+default port queues messages in the parent until dispatch. The child
+receives a marshalled copy of each queued message. Monitors receive exit
+or abort messages on join. There is no parallel thread in the parent,
+so `Ractor.count` counts local Ractors only. Live communication during
+execution and mixed or timed selection of guest handles are unsupported.
 Timeout uses cooperative line tracing.
 Use Go deadlines as an outer limit. The OpenSSL compatibility layer uses
 Go crypto for SHA-family HMAC, HKDF, PBKDF2 and single-update AES-256-CTR, CBC or GCM. It does not
