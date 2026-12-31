@@ -352,6 +352,22 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_mo
     return rows
 
 
+def merge_test_pins(shared, suite):
+    """Suite lockfile pins supersede the shared test framework versions."""
+    pins = {}
+    for path in (shared, suite):
+        seen = set()
+        for line in path.read_bytes().splitlines():
+            if not line.strip():
+                continue
+            name = line.split()[0]
+            if name in seen:
+                raise ValueError(f"duplicate test dependency in {path}: {name!r}")
+            seen.add(name)
+            pins[name] = line
+    return b"\n".join(pins.values()) + b"\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gems", nargs="*")
@@ -386,7 +402,7 @@ def main():
             extra = CONFIG / f"{name}-gems.txt"
             if extra.exists():
                 manifest = Path(tmp) / f"{name}.txt"
-                manifest.write_bytes((CONFIG / "test-gems.txt").read_bytes() + extra.read_bytes())
+                manifest.write_bytes(merge_test_pins(CONFIG / "test-gems.txt", extra))
                 dependencies = Path(tmp) / name
                 layout = ["-gem-home"] if name == "rbs" else []
                 subprocess.run([GRUBY, "gem", "install", *layout, "-dir", dependencies, manifest], check=True)

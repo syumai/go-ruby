@@ -145,6 +145,13 @@ The tests can read the collection and create local repositories without
 access to host commands or network transport. The pinned mutex_m gem
 provides the signatures used by the RBS installer tests.
 
+The RBS runner loads the path dependency `rbs-amber` from the release's
+`test/assets/test-gem/amber.gemspec` so the CLI and collection tests can
+find the original signature directory. The [RBS test pins](gemext/rbs-gems.txt)
+select the Minitest, minitest-mock and RSpec versions from the release's
+Gemfile.lock. Suite pins take precedence over the shared test manifest
+only for that suite. Duplicate names within either manifest are errors.
+
 For the CLI tests, gruby installs [nine locked packages](gemext/rbs-bundle.txt)
 into a separate guest gem home. The [index builder](gemext/rbs_index.rb)
 reads those verified archives and [two catalog packages](gemext/rbs-catalog.txt)

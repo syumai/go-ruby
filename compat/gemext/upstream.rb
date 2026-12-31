@@ -27,6 +27,16 @@ if name == "ffi"
   ENV["FFI_TEST_GC"] = "true"
 end
 require "rubygems"
+if name == "rbs"
+  # Register the upstream Gemfile's path dependency in place. Its sig/
+  # location is part of the CLI and collection tests.
+  path = File.expand_path("test/assets/test-gem")
+  fixture = Gem::Specification.load(File.join(path, "amber.gemspec"))
+  abort "missing RBS fixture" unless fixture&.full_name == "rbs-amber-1.0.0"
+  fixture.full_gem_path = path
+  Gem::Specification.add_spec(fixture)
+  fixture.activate
+end
 require(name == "nio4r" ? "nio" : name == "io-console" ? "io/console" : name)
 entry = case name
 when "date" then Date.method(:__native_valid)

@@ -8,10 +8,20 @@ import unittest
 
 from gem_report import checklist, compare_cases, format_row, minitest_problems, unit_problems, regressions, rspec_problems, verbose_cases
 
-from gem_suites import RELEASES, loaded_all, native_entry, rbs_batches, run, run_rbs, summary
+from gem_suites import RELEASES, loaded_all, merge_test_pins, native_entry, rbs_batches, run, run_rbs, summary
 
 
 class UpstreamReports(unittest.TestCase):
+    def test_suite_specific_versions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base, suite = Path(tmp) / "shared", Path(tmp) / "suite"
+            base.write_bytes(b"one 1 abc\ntwo 2 def")
+            suite.write_bytes(b"one 3 xyz\nthree 1 uvw\n")
+            self.assertEqual(merge_test_pins(base, suite), b"one 3 xyz\ntwo 2 def\nthree 1 uvw\n")
+            suite.write_bytes(b"one 3 xyz\none 4 uvw\n")
+            with self.assertRaisesRegex(ValueError, "duplicate test dependency"):
+                merge_test_pins(base, suite)
+
     def test_ffi_companion_origin(self):
         marker = "UPSTREAM ffi 1.17.4 link 37 "
         entry = "/gruby_entry_abc.rb"
