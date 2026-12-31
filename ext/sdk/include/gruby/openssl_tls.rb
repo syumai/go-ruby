@@ -188,6 +188,57 @@ module OpenSSL::SSL
     include IO::WaitWritable
   end
 
+  class Session
+    class SessionError < OpenSSL::OpenSSLError; end
+
+    def initialize(source)
+      raise TypeError, "already initialized" if defined?(@der)
+      if SSLSocket === source
+        begin
+          @der = source.__send__(:native, 58).freeze
+        rescue SSLError
+          raise SessionError, "no session available"
+        end
+      else
+        data = String.try_convert(source) or raise TypeError, "expected a session string"
+        @der = OpenSSL.__session(data, 0, nil).freeze
+      end
+    end
+
+    def initialize_copy(other)
+      super
+      @der = OpenSSL.__session(other.to_der, 9, nil).freeze
+    end
+
+    # Avoid printing session secrets with the default ivar inspection.
+    def inspect = to_s
+    def to_der = @der.dup
+    def to_pem = OpenSSL.__session(@der, 1, nil)
+    def to_text = OpenSSL.__session(@der, 2, nil)
+    def id = OpenSSL.__session(@der, 3, nil)
+    def ==(other)
+      raise TypeError, "expected SSL session" unless Session === other
+      OpenSSL.__session(@der, 8, other.to_der)
+    end
+
+    def time
+      seconds = OpenSSL.__session(@der, 4, nil)
+      Time.at(seconds) if seconds
+    end
+    def time=(value)
+      value = value.to_i if value.instance_of?(Time)
+      seconds = Integer.try_convert(value) or raise TypeError, "expected session time"
+      @der = OpenSSL.__session(@der, 6, seconds).freeze
+      time
+    end
+    def timeout = OpenSSL.__session(@der, 5, nil)
+    def timeout=(value)
+      seconds = Integer.try_convert(value) or raise TypeError, "expected timeout"
+      @der = OpenSSL.__session(@der, 7, seconds).freeze
+      timeout
+    end
+  end
+
   class SSLContext
     undef_method :initialize_copy
     attr_accessor :cert, :key, :verify_mode, :verify_hostname, :cert_store, :ca_file,

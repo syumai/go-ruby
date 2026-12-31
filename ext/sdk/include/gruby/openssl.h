@@ -93,10 +93,13 @@ typedef struct {
   BIO *output;
   char *line;
   PKCS8_PRIV_KEY_INFO *pkcs8;
+  SSL_SESSION *session, *other_session;
   bool key_set;
 } g_crypto;
 static void g_crypto_free(void *storage) {
   g_crypto *state = storage;
+  SSL_SESSION_free(state->session);
+  SSL_SESSION_free(state->other_session);
   OCSP_CERTID_free(state->cid);
   OCSP_REQUEST_free(state->oc_req);
   OCSP_RESPONSE_free(state->oc_res);
@@ -585,6 +588,7 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(mOSSL, "__hpke_setup", g_hpke_setup, 2);
   rb_define_singleton_method(mOSSL, "__hpke", g_hpke, 3);
 #endif
+  rb_define_singleton_method(mOSSL, "__session", g_session, 3);
   rb_define_singleton_method(mOSSL, "__tls", g_tls, 3);
   gruby_define_callback_method(mOSSL, "__tls_events", g_tls, 3);
   rb_define_singleton_method(mOSSL, "__tls_open", g_tls_open, 4);

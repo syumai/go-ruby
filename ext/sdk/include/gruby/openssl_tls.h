@@ -104,6 +104,31 @@ fail:
 #include <gruby/openssl_tls_callbacks.h>
 word gr_tls_alpn(SSL *);
 
+// Guest sessions hold DER snapshots. Release the native references on
+// every dispatch, including errors handled by gr_ssl_fail.
+word gr_session_number(long n) { return (word)LONG2NUM(n); }
+long gr_session_long(word n) { return NUM2LONG((VALUE)n); }
+SSL_SESSION *gr_session_read(SSL *, word);
+SSL_SESSION *gr_session_copy(SSL_SESSION *);
+word gr_session_call(SSL_SESSION *, int, word, SSL_SESSION *);
+static VALUE g_session(VALUE self, VALUE data, VALUE operation, VALUE arg) {
+  int op = NUM2INT(operation);
+  Check_Type(data, T_STRING);
+  if (op == 8) Check_Type(arg, T_STRING);
+  if (op == 6 || op == 7) (void)NUM2LONG(arg);
+  ERR_clear_error();
+  gr_ssl_reset();
+  g_crypto *state = g_crypto_state();
+  state->session = gr_session_read(NULL, (word)data);
+  if (op == 8) state->other_session = gr_session_read(NULL, (word)arg);
+  if (op == 9) state->other_session = gr_session_copy(state->session);
+  word result = op == 9 ? gr_session_call(state->other_session, 0, 0, NULL)
+                        : gr_session_call(state->session, op, (word)arg, state->other_session);
+  gr_ssl_reset();
+  ERR_clear_error();
+  return result ? (VALUE)result : Qnil;
+}
+
 static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   long id = NUM2LONG(handle);
   int op = NUM2INT(operation);
@@ -233,6 +258,14 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
          mode != (SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT))) gr_ssl_fail(0);
     SSL_set_verify(ssl, mode, NULL);
     return Qnil;
+  }
+  case 58: {
+    gr_ssl_reset();
+    SSL_SESSION *session = gr_session_read(ssl, 0);
+    g_crypto_state()->session = session;
+    word result = gr_session_call(session, 0, 0, NULL);
+    gr_ssl_reset();
+    return (VALUE)result;
   }
   case 55:
     if (SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);

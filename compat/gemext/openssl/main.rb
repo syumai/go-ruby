@@ -167,7 +167,7 @@ raise unless OpenSSL::OPENSSL_LIBRARY_VERSION.include?("OpenSSL")
 [OpenSSL::X509.method(:__native_name), OpenSSL::X509.method(:__certificate),
  OpenSSL::X509.method(:__request), OpenSSL::ASN1.method(:__decode),
  OpenSSL::PKey.method(:__export), OpenSSL::PKey.method(:__rsa_public),
- OpenSSL::PKey.method(:__operate), OpenSSL.method(:__bn), OpenSSL.method(:__tls_events), OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__derive),
+ OpenSSL::PKey.method(:__operate), OpenSSL.method(:__bn), OpenSSL.method(:__tls_events), OpenSSL.method(:__session), OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__derive),
  OpenSSL::PKey.method(:__generate_progress), OpenSSL::PKey.method(:__signature)].each do |method|
   raise method.inspect unless method.source_location.first.include?("/gruby_entry_")
 end
@@ -474,6 +474,23 @@ ensure
   remote&.close
   listener&.close
 end
+
+tls12 = proc { |_, server| server.max_version = OpenSSL::SSL::TLS1_2_VERSION }
+snapshot = tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE, configure: tls12) { |client, _| client.session }
+begin
+  OpenSSL::SSL::Session.new("not a session")
+  raise "invalid session accepted"
+rescue ArgumentError
+end
+raise "session snapshot" unless snapshot == OpenSSL::SSL::Session.new(snapshot.to_pem)
+original = snapshot.to_der
+duplicate = snapshot.dup
+duplicate.timeout = 45
+duplicate.time = 2**31 + 10
+raise "session time" unless duplicate.time.to_i == 2**31 + 10 && duplicate.timeout == 45
+raise "shared session state" unless snapshot.to_der == original && duplicate.to_der != original
+raise "session inspect" if snapshot.inspect.include?("@der")
+raise "session ID" unless OpenSSL::SSL::Session.new(original).id == snapshot.id
 
 # An empty signed CRL permits the chain. The same issuer revoking the
 # leaf must stop the handshake with CRL checking enabled.
