@@ -83,6 +83,8 @@ def audit_run(row, text, pattern):
         raise ValueError("invalid suite status")
     if gem == "sqlite3":
         verbose_cases(gem, text, row)
+    if gem == "ffi" and text.splitlines().count("testfunc() called") != 1:
+        raise ValueError("missing or repeated FFI extension call")
     if gem == "ffi" and not all(token in text for token in (
             "UPSTREAM_NATIVE ffi __bound_call /", "Verified prebuilt FFI fixture ",
             "UPSTREAM_FFI_GC enabled")):
@@ -109,6 +111,9 @@ def audit(directory):
             build = (directory / f"{gem}.buildlog").read_text(errors="replace")
             evidence = re.findall(r"^Verified " + re.escape(gem) +
                                   r" upstream sources: ([1-9]\d*) unchanged files$", build, re.M)
+            if gem == "ffi" and not re.search(
+                    r"^Verified FFI companion embed\.c [a-f0-9]{64} embed_test\.so [a-f0-9]{64}$", build, re.M):
+                raise ValueError("missing FFI extension source verification")
             if len(evidence) != 1:
                 raise ValueError("expected one upstream source verification")
         except (OSError, ValueError) as error:

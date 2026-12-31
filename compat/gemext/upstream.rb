@@ -21,6 +21,7 @@ $LOAD_PATH.unshift(*%w[test test/lib spec].map { |path| File.expand_path(path) }
 # RBS invokes Bundler in fresh Ruby children. Expose the same pinned gems there.
 ENV["RUBYLIB"] = libs.join(File::PATH_SEPARATOR) if name == "rbs"
 if name == "ffi"
+  ENV["RUBYLIB"] = "/prebuilt"
   ENV["MAKE"] = "ruby /verify_build.rb"
   ENV["FFI_TEST_GC"] = "true"
 end
@@ -97,6 +98,8 @@ if name == "ffi"
   %i[__bound_call __extra_call __callback_call].each do |method|
     abort "wrong FFI binding #{method}" unless FFI.method(method).source_location.first == origin
   end
+  abort "wrong FFI extension binding" unless FFI::Function.companion_origin == origin
+  puts "UPSTREAM_NATIVE ffi EmbedTest.testfunc #{origin}"
   puts "UPSTREAM_NATIVE ffi __bound_call #{origin}"
 end
 files = if %w[rbs ffi].include?(name) && !ARGV.empty?

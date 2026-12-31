@@ -8,10 +8,19 @@ import unittest
 
 from gem_report import checklist, compare_cases, format_row, minitest_problems, unit_problems, regressions, rspec_problems, verbose_cases
 
-from gem_suites import RELEASES, loaded_all, rbs_batches, run, run_rbs, summary
+from gem_suites import RELEASES, loaded_all, native_entry, rbs_batches, run, run_rbs, summary
 
 
 class UpstreamReports(unittest.TestCase):
+    def test_ffi_companion_origin(self):
+        marker = "UPSTREAM ffi 1.17.4 link 37 "
+        entry = "/gruby_entry_abc.rb"
+        log = f"{marker}{entry}\nUPSTREAM_NATIVE ffi __bound_call {entry}\n"
+        self.assertFalse(native_entry(log, "ffi", marker))
+        log += "UPSTREAM_NATIVE ffi EmbedTest.testfunc "
+        self.assertFalse(native_entry(log + "/gruby_entry_other.rb", "ffi", marker))
+        self.assertTrue(native_entry(log + entry, "ffi", marker))
+
     def test_failed_build_never_runs_ffi_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp)

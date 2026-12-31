@@ -516,7 +516,7 @@ def ffi_bindings(lib, notices)
   spec.fetch("callbacks", {}).each_with_index do |(key, (params, result)), i|
     scalar = %w[char uchar short ushort int uint long ulong long_long ulong_long float double longdouble bool token] + spec.fetch("records", {}).keys + callbacks.keys
     abort "invalid callback" unless /\A[A-Za-z_]\w*\z/.match?(key) && !types.key?(key) &&
-      Array === params && params.size <= 4 && (params - scalar).empty? &&
+      Array === params && params.size <= 4 && (params - scalar - ["cstring"]).empty? &&
       (result == "void" || scalar.include?(result))
     name = "gr_ffi_cb_#{i}"
     ret = types.fetch(result).first
@@ -532,11 +532,17 @@ def ffi_bindings(lib, notices)
         declarations << "  if (v#{j} != #{fn}) gr_ffi_error();"
         arg = "INT2NUM(#{meta[4]})"
       end
+      if params[j] == "cstring"
+        declarations << "  if (!v#{j} || strnlen(v#{j}, 4096) == 4096) gr_ffi_error();"
+        arg = "rb_str_new_cstr(v#{j})"
+      end
       arg = "gr_ffi_token(v#{j})" if params[j] == "token"
       declarations << "  gr_ffi_clear_padding(&v#{j}, #{padding.fetch(params[j])}ULL);" if padding.key?(params[j])
       declarations << "  rb_ary_push(values, #{arg});"
     end
-    declarations << %Q{  VALUE reply = rb_funcall(g_ffi_receiver, "__ffi_dispatch", 2, INT2NUM(#{i}), values);}
+    declarations << "  if (!g_ffi_receiver && !rb_block_given_p()) gr_ffi_error();"
+    declarations << "  VALUE reply = rb_block_given_p() ? rb_yield_values(2, INT2NUM(#{i}), values) :"
+    declarations << %Q{    rb_funcall(g_ffi_receiver, "__ffi_dispatch", 2, INT2NUM(#{i}), values);}
     if result == "void"
       declarations << "  (void)reply;"
     elsif callbacks.key?(result)
@@ -773,6 +779,12 @@ def ffi_bindings(lib, notices)
     functions[set] = [entries.size, [:pointer], :void, 0, nil, nil, [:cell, key]]
     entries << "{(void *)#{shim}, 1, 0, 0, &ffi_type_uint8, {&ffi_type_uint8}, {0}}"
   end
+  if (ext = spec["extension"])
+    init = ext.fetch("init")
+    abort "invalid companion initializer" unless /\AInit_[a-zA-Z0-9_]+\z/.match?(init)
+    declarations << "extern void #{init}(void);"
+    declarations << "#define GR_FFI_EXTENSION_INIT #{init}"
+  end
   File.write("#{SDK}/include/gruby/ffi_bindings.h", <<~C)
     #{declarations.join("\n")}
     static const gr_ffi_extra gr_ffi_extras[] = {
@@ -794,6 +806,13 @@ def ffi_bindings(lib, notices)
     [name, [getter[0], setter[0]]]
   end
   File.open("#{lib}/ffi.rb", "a") do |f|
+    if ext
+      register = ext.fetch("register")
+      binding = functions.delete(register) or abort "missing companion registration"
+      abort "expected one companion callback" unless binding[1].count { |a| Array === a && a.first == :callback } == 1
+      binding[8] = true
+      f.puts "FFI::Function.companion(#{ext.inspect}, #{binding.inspect})"
+    end
     f.puts "FFI::DynamicLibrary.register(#{spec.fetch('library').dump}, #{functions.inspect}, #{variables.merge(cells).inspect})"
   end
   objects

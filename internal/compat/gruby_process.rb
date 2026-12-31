@@ -231,6 +231,15 @@ module GuestProcess
         args = ["echo", *env[match[1]].to_s.split]
       end
     end
+    if args == ["make"] && File.file?(File.join(cwd, ".gruby-make.json"))
+      require_relative "gruby_prebuilt"
+      begin
+        GrubyPrebuilt.verify(cwd)
+        return {"stdout"=>"", "stderr"=>"", "extra"=>"", "status"=>0}
+      rescue LoadError, KeyError, JSON::ParserError, SystemCallError => error
+        return {"stdout"=>"", "stderr"=>error.message + "\n", "extra"=>"", "status"=>1}
+      end
+    end
     if args.first == "git"
       require_relative "gruby_git"
       return Git.run(args.drop(1), cwd)

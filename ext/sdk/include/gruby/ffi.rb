@@ -207,8 +207,32 @@ module FFI
       require "bigdecimal"
       BigDecimal(text)
     end
+    # A companion extension stores only a static C thunk. Its target lives
+    # in this VM and is lent to the next extension method as a Ruby block.
+    def self.companion(spec, binding)
+      require "digest/sha2"
+      path = spec.fetch("library")
+      raise LoadError, "changed FFI companion" unless Digest::SHA256.hexdigest(File.binread(path)) == spec.fetch("sha256")
+      owner = Object.const_get(spec.fetch("module"))
+      method = spec.fetch("method")
+      entry = owner.method(method)
+      raise LoadError, "unexpected companion entry" unless entry.source_location.first == FFI.method(:__native_call).source_location.first
+      @companion_origin = entry.source_location.first
+      targets = (@retained ||= {})
+      owner.define_singleton_method(method) do
+        target = targets.fetch(binding.first)
+        entry.call(&target.method(:__ffi_dispatch))
+      end
+      DynamicLibrary.register(path, {spec.fetch("register") => binding}, {})
+      $LOADED_FEATURES << path
+    end
+    def self.companion_origin = @companion_origin
+    def self.retain(op, invocation)
+      @retained[op] = invocation
+    end
+
     # Only this object is sent as a reference to the resumable SDK call.
-    # Arguments and results are copies of scalar values, never code pointers.
+    # Arguments and results are copies of values, never code pointers.
     class Invocation
       def token(value)
         @reference = value
@@ -241,11 +265,12 @@ module FFI
             table[type] ||= create.call
           end
         end
-        (@targets ||= {})[wire[4]] = [callback, type, wire[2]]
+        (@targets ||= {})[wire[4]] = [callback, type, wire[2], wire[1]]
       end
       def __ffi_dispatch(index, values)
-        callback, signature, output = @targets.fetch(index)
-        args = signature.param_types.zip(values).map do |type, bytes|
+        callback, signature, output, inputs = @targets.fetch(index)
+        args = signature.param_types.zip(values, inputs).map do |type, bytes, input|
+          next bytes if input == :cstring
           next @targets.fetch(bytes).first if FunctionType === type
           if Type::Struct === type
             next type.struct_class.new(MemoryPointer.new(bytes.bytesize).write_bytes(bytes))
@@ -329,7 +354,7 @@ module FFI
       end
       raise TypeError unless Array === name || String === name
       @bound = Array === name
-      @op, expected, returns, @output, identity, @accessor, extra, @nullable = @bound ? name : SIGNATURES.fetch(name)
+      @op, expected, returns, @output, identity, @accessor, extra, @nullable, @retain = @bound ? name : SIGNATURES.fetch(name)
       if extra && extra.first == :cell
         @cell = library.find_variable(extra.last)
       elsif extra && extra.first == :factory
@@ -523,6 +548,7 @@ module FFI
       else
         FFI.__bound_call(@op, packed)
       end
+      Function.retain(@op, invocation) if @retain
       if output_record
         if String === output_record
           output_record.replace((written + output_record.b.byteslice(written.bytesize..)).force_encoding(output_record.encoding))

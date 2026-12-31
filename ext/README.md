@@ -960,6 +960,19 @@ compiler generates a typed C function per declared signature. The SDK
 suspends the native call while the VM invokes the Ruby callable. The
 native function must finish using the callback before returning.
 
+The [ffi integration fixture](../compat/ffi_fixture.py) also demonstrates
+a narrow exception for callbacks used by an explicitly linked extension.
+The trusted manifest names one companion initializer, registration function
+and zero-argument Ruby module method. Compile that object with
+[`ffi_extension.h`](sdk/include/gruby/ffi_extension.h) and ffi_c's SDK module
+identifier. The guest verifies the packaged library digest and registers
+the feature as already loaded. The extension retains a static function
+pointer, while the VM holds the Ruby callable until registration is replaced.
+The method supplies that callable to the SDK on the calling thread.
+A `cstring` callback argument copies a non-null, NUL-terminated string
+of at most 4,095 bytes. This path does not support arbitrary address
+lookups, concurrent registration or detached worker callbacks.
+
 Add a function name to `nullable_callbacks` only if the C function accepts
 a null callback. The SDK rejects calls through incompatible declarations
 even when the declaration is available for Ruby signature introspection.

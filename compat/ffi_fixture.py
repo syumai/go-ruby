@@ -9,6 +9,36 @@ import subprocess
 import sys
 
 
+def build_extension(root, config, objects, log, timeout):
+    # Compile the original companion extension with its own extconf and
+    # Makefile. Link the same object into ffi_c in both native modes.
+    directory = root / "spec/ffi/embed-test/ext"
+    inputs = {p: hashlib.sha256((directory / p).read_bytes()).hexdigest()
+              for p in ("embed.c", "extconf.rb")}
+    headers = config.parents[1] / "ext/sdk/include"
+    state = "gruby_entry_" + hashlib.sha256(b"ffi/ffi_c").hexdigest() + "_state"
+    flags = "-fPIC -O2" + (" -flto" if sys.platform == "darwin" else "")
+    make = ["make", f"CFLAGS={flags}", f"CPPFLAGS=-DGRUBY_MODULE={state}",
+            f'INCFLAGS=-I"{headers}" -include gruby/ffi_extension.h']
+    for cmd in ([os.getenv("GRUBY_RUBY") or "ruby", "extconf.rb"], make):
+        subprocess.run(cmd, cwd=directory, stdout=log, stderr=subprocess.STDOUT,
+                       check=True, timeout=timeout)
+    (directory / "embed.o").rename(objects / "embed.o")
+    target = directory / "embed_test.so"
+    if sys.platform == "darwin":
+        (directory / "embed_test.bundle").rename(target)
+    files = {f.name: hashlib.sha256(f.read_bytes()).hexdigest()
+             for f in directory.iterdir() if f.suffix in (".rb", ".c", ".h", ".so") or f.name == "Makefile"}
+    if any(files[name] != sha for name, sha in inputs.items()):
+        raise ValueError("modified FFI companion source")
+    log.write(f"Verified FFI companion embed.c {files['embed.c']} embed_test.so {files[target.name]}\n".encode())
+    (directory / ".gruby-make.json").write_text(json.dumps({"target": "embed_test", "files": files}))
+    (root / "prebuilt").mkdir()
+    shutil.copyfile(config / "ffi/mkmf.rb", root / "prebuilt/mkmf.rb")
+    return {"library": "/" + target.relative_to(root).as_posix(), "sha256": files[target.name],
+            "init": "Init_embed_test", "module": "EmbedTest", "method": "testfunc", "register": "do_work"}
+
+
 def build(root, config, log, timeout):
     fixture = root / "spec/ffi/fixtures"
     args = ["CPU=wasm32", "OS=wasi"]
@@ -149,9 +179,14 @@ def build(root, config, log, timeout):
     variables["gvar_gstruct"] = ["gvar_gstruct_get", "gvar_gstruct_set"]
     functions["gvar_gstruct_get"] = [[], "ref:gstruct"]
     functions["gvar_gstruct_set"] = [["ref:gstruct"], "void"]
+    extension = build_extension(root, config, objects, log, timeout)
+    callbacks["completion"] = [["cstring", "long", "uchar"], "void"]
+    functions["do_work"] = [["cstring", "completion"], "int"]
     bindings = objects / "bindings.json"
     bindings.write_text(json.dumps({
+        "extension": extension,
         "objects": [str(objects / f) for f in (
+            "embed.o",
             "BoolTest.o", "NumberTest.o", "EnumTest.o", "BitmaskTest.o", "LastErrorTest.o", "UnionTest.o",
             "GlobalVariable.o", "PointerTest.o", "StringTest.o", "FunctionTest.o",
             "PipeHelperPosix.o", "ClosureTest.o", "StructTest.o", "VariadicTest.o")],

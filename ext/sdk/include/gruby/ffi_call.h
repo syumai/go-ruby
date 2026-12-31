@@ -123,6 +123,9 @@ extern void Init_ffi_c(void);
 #define GRUBY_INIT Init_gruby_ffi
 void Init_gruby_ffi(void) {
   Init_ffi_c();
+#ifdef GR_FFI_EXTENSION_INIT
+  GR_FFI_EXTENSION_INIT();
+#endif
   rb_define_singleton_method(rb_define_module("FFI"), "__memory", g_ffi_memory, 2);
 #ifdef GR_FFI_BINDINGS
   rb_define_singleton_method(rb_define_module("FFI"), "__extra_call", g_ffi_extra, 2);

@@ -20,6 +20,7 @@ RELEASES = dict((name, rest) for name, *rest in
 
 
 REQUIRED_BINDINGS = {
+    "ffi": {"__bound_call", "EmbedTest.testfunc"},
     "sqlite3": {"packaged_version", "prepare", "step", "enable_load_extension", "load_extension_internal"},
     "nokogiri": {"document_size", "xpath", "xpath_functions", "stylesheet", "stylesheet_functions", "html5_document", "html5_output", "schema_check", "schema_include"},
     "openssl": {"__crl", "__revoked", "__store_verify", "__pkcs12", "__ocsp", "__ocsp_constants", "__pkcs7", "__pkcs7_constants", "__spki"},
@@ -316,7 +317,8 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_mo
                 row["native"] &= "UPSTREAM_NATIVE nio4r TLS /" in output
             if name == "ffi":
                 row["native"] &= ("UPSTREAM_NATIVE ffi __bound_call /" in output
-                                  and "Verified prebuilt FFI fixture " in output)
+                                  and "Verified prebuilt FFI fixture " in output
+                                  and output.splitlines().count("testfunc() called") == 1)
                 row["gc_enabled"] = "UPSTREAM_FFI_GC enabled" in output
                 row["loaded_all"] &= row["gc_enabled"]
                 if isolate and built:

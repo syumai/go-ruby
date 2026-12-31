@@ -245,6 +245,17 @@ a GC marker in both the combined and individual logs. The suite installs
 Fiddle 1.1.9 from a hash-pinned gem for the interop examples. These run
 through Fiddle's upstream FFI backend. They do not exercise fiddle.so.
 
+The ffi embedding test also builds the upstream `embed.c` using its own
+`extconf.rb`, host mkmf and make. The SDK links `embed.o` into ffi_c and
+calls `Init_embed_test` when ffi_c initializes. The child VM sees a
+[prebuilt mkmf helper](gemext/ffi/mkmf.rb) and a manifest for this target.
+With `GRUBY_GUEST_PROCESSES=1` the bare `make` command checks the saved
+Makefile, extension sources and shared library against that manifest.
+An input change requires a new trusted build. No recipe runs in the VM.
+The test registers its callback with `do_work`, then calls the original
+`EmbedTest.testfunc` outside the FFI call stack. The full-run audit requires
+the C function's diagnostic, matching entry points and build verification.
+
 RSpec stops before running examples when a spec fails to load. To also
 diagnose every pinned ffi file in its own VM, run
 `python3 -B compat/gem_suites.py --isolate-ffi ffi`. Per-file logs and
