@@ -173,8 +173,8 @@ def verbose_cases(gem, text, row):
             if not suite:
                 raise ValueError("test outside a Test::Unit suite")
             name = f"{suite}#{case[1]}"
-        elif gem in ("bootsnap", "sqlite3"):
-            case = re.fullmatch(r"([\w:]+#.+?) = [0-9.]+ s = ([.FES])", line)
+        elif gem in ("bootsnap", "sqlite3", "nokogiri"):
+            case = re.fullmatch(r"(.+#.+?) = [0-9.]+ s = ([.FES])", line)
             if not case:
                 continue
             name = case[1]
@@ -264,7 +264,7 @@ def case_regressions(directory, previous):
         if not row or not row.get("native") or not row.get("loaded_all") or abnormal_exit(row):
             raise ValueError(f"incomplete native result in {root}")
         log = (root / f"{gem}.{mode}.log").read_text(errors="replace")
-        if gem in verbose or (gem == "sqlite3" and not legacy):
+        if gem in verbose or (gem in ("sqlite3", "nokogiri") and not legacy):
             return verbose_cases(gem, log, row)
         if gem in ("nokogiri", "sqlite3"):
             return minitest_problems(log, row)
@@ -279,9 +279,12 @@ def case_regressions(directory, previous):
         for mode in ("link", "load"):
             try:
                 current[mode] = read(directory, gem, mode)
-                # Older sqlite3 reports only identify failures and errors.
-                legacy = gem == "sqlite3" and "UPSTREAM_NATIVE sqlite3 " not in (
-                    previous / f"{gem}.{mode}.log").read_text(errors="replace")
+                # Older Minitest logs only identify failures and errors.
+                legacy = False
+                if gem in ("sqlite3", "nokogiri"):
+                    log = (previous / f"{gem}.{mode}.log").read_text(errors="replace")
+                    legacy = ("UPSTREAM_NATIVE sqlite3 " not in log if gem == "sqlite3"
+                              else "Run options: --verbose" not in log)
                 before = read(previous, gem, mode, legacy)
             except (OSError, ValueError) as error:
                 yield f"{gem} {mode}: {error}"
@@ -291,7 +294,7 @@ def case_regressions(directory, previous):
                     if outcome in ("F", "E") and name not in before:
                         yield f"{gem} {mode}: new {outcome} for {name}"
                 continue
-            if gem not in verbose and gem != "sqlite3":
+            if gem not in verbose and gem not in ("sqlite3", "nokogiri"):
                 for name in sorted(current[mode].keys() - before.keys()):
                     yield f"{gem} {mode}: new {current[mode][name]} for {name}"
                 continue

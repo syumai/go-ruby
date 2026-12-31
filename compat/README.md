@@ -200,13 +200,14 @@ comparison only means the counts did not regress. Use the checkboxes and
 the exit status of `gem_suites.py` for the full pass criterion. Review
 failures individually because unchanged counts can hide different failures.
 
-For OpenSSL, Bootsnap and sqlite3, keep the previous JSON reports and verbose logs
+For OpenSSL, Bootsnap, sqlite3 and Nokogiri, keep the previous JSON reports and verbose logs
 and run `python3 -B compat/gem_report.py --compare --compare-cases PREVIOUS`
 with that directory. This also checks for missing names, duplicate results,
 new failures or skips of previously passing cases, and mismatches between
 link and load. The parsed results must agree with each framework's totals.
 For sqlite3, a previous log from before the native binding markers only
-identifies failures and errors. Current sqlite3 logs must be verbose.
+identifies failures and errors. The same limitation applies to earlier
+Nokogiri logs without `--verbose`. Current sqlite3 and Nokogiri logs must be verbose.
 Both directories must contain verbose logs for OpenSSL and Bootsnap. For each other
 gem present in either directory, keep the matching reports and logs in both.
 Test::Unit names failures, errors, omissions and pending cases. RSpec names

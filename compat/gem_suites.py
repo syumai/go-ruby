@@ -296,7 +296,7 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_mo
                         run_rbs(row, project, pattern, binary, log, timeout, rbs_jobs)
                         return
                     args = [binary, name, version, mode, pattern]
-                    if name in ("bootsnap", "sqlite3"):
+                    if name in ("bootsnap", "sqlite3", "nokogiri"):
                         args.append("--verbose")
                     if seed is not None and name in ("sqlite3", "bootsnap", "nokogiri"):
                         args.extend(["--seed", str(seed)])

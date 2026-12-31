@@ -1,6 +1,11 @@
 require "nokogiri"
 raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
+{"ISO-8859-8-I" => "שלום", "Windows-1258" => "ở"}.each do |encoding, text|
+  markup = "<p>#{text}</p>".encode(encoding)
+  node = Nokogiri::HTML5(markup, nil, encoding).at_css("p")
+  raise unless node.text == text && node.inner_html(encoding: encoding) == text.encode(encoding)
+end
 raise unless ObjectSpace.memsize_of(nil).zero?
 sized = Nokogiri::XML("<root/>")
 before_size = ObjectSpace.memsize_of(sized)

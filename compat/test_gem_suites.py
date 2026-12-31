@@ -63,6 +63,13 @@ class UpstreamReports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "disagree"):
             unit_problems(log, dict(row, pending=1))
 
+    def test_nokogiri_nested_suite(self):
+        name = "Nokogiri::XML::NodeSet::#[]#test_0001_slice with range"
+        log = f"{name} = 0.02 s = S\n"
+        self.assertEqual(verbose_cases("nokogiri", log, dict(tests=1, skipped=1)), {name: "S"})
+        with self.assertRaises(ValueError):
+            verbose_cases("nokogiri", log, dict(tests=2, skipped=1))
+
     def test_verbose_cases(self):
         log = "OpenSSL::TestCipher: \n  test_1: .: (0.1)\n  test_2: O\n"
         row = dict(tests=2, skipped=1)
