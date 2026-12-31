@@ -1352,6 +1352,20 @@ sqlite3 は `ff906cf`、RBS は `56a9c40`、Nokogiri は `5300186`、
 232 件スキップ・省略、3 件保留。`--audit --compare --compare-cases`、
 `make test`、`make compat`（67/67）、ffi 個別試験が通過した。
 
+### Prism の正規表現リテラルの文字コード
+
+`cef9328` で Prism 2.3.0 の上流 79 ファイルを両モードで再実行した。
+SDK は libprism の正規表現検証を呼び出し、コメントの非 ASCII バイトが
+文字コードの推定から落ちる場合に、シリアライズ前に US-ASCII 強制フラグを外す。
+上流の 120 ファイルは無変更。個別試験でも parse と dump/load の結果を照合した。
+両モードで Rails の 19 API 試験、Active Support、Active Record が成功し、
+`make test`、`make compat`（67/67）と集計の監査・差分検査が通過した。
+
+ffi は `a69c529`、sqlite3 は `ff906cf`、RBS は `56a9c40`、
+Nokogiri は `5300186`、他の 8 件は `2b165db` の結果を使用した。
+各モードで **38,706 件中 38,456 件成功**、1 件失敗、14 件エラー、
+232 件スキップ・省略、3 件保留。
+
 ### 上流テストの最新集計
 
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
@@ -1366,7 +1380,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [x] json 3.3.2 | 742 / 0 / 0 / 0 / 0 | 742 / 0 / 0 / 0 / 0 |
 | [x] io-console 0.9.6 | 9 / 0 / 0 / 0 / 0 | 9 / 0 / 0 / 0 / 0 |
 | [ ] openssl 4.1.0 | 688 / 1 / 2 / 2 / 0 | 688 / 1 / 2 / 2 / 0 |
-| [ ] prism 2.3.0 | 22623 / 1 / 0 / 0 / 0 | 22623 / 1 / 0 / 0 / 0 |
+| [x] prism 2.3.0 | 22623 / 0 / 0 / 0 / 0 | 22623 / 0 / 0 / 0 / 0 |
 | [ ] rbs 4.4.1 | 4798 / 0 / 5 / 61 / 0 | 4798 / 0 / 5 / 61 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
@@ -1383,7 +1397,7 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 - **json** は GC 圧縮中の生成・解析コールバックを含む 742 件、4,760 アサーションが成功した。
 - **msgpack** は [上流の spec](https://github.com/msgpack/msgpack-ruby/blob/v1.8.8/spec/msgpack_spec.rb#L119) に無条件の `skip` がある。未変更のままでは保留 0 件にならない。
 - **bigdecimal** では wasm32 の指数範囲を超える演算にエラーが出る。上流は `EXPONENT_MAX` の値によって 1 件を省略する。
-- **prism** は各 2,530,034 アサーションを完走。正規表現のコメント中の非 ASCII 文字をめぐり、parse.y と Prism が返すエンコーディングが異なる。同じ [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) がホスト版 CRuby 4.1.0 と Prism 2.3.0 でも失敗した。
+- **prism** は [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) を含む各 22,623 件、2,530,034 アサーションが成功した。
 - **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。外部通信・名前解決（Net::HTTP、URI.open、Resolv::DNS）で 3 件、OpenSSL の AES-GCM と keylog_cb で 2 件のエラーが残る。
 - **ffi** は go-ruby `a69c529` で上流 255 ファイルの一致を確認した。
   上流の GNUmakefile で事前にビルドし、テスト用の 14 オブジェクトと別途ビルドした embed.o を組み込んだ。
