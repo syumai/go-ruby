@@ -51,8 +51,10 @@ if name == "openssl"
     []
   end
   methods.concat(%i[__parameters __parameters_progress __from_params __dh_params].map { |m| OpenSSL::PKey.method(m) })
-  methods.concat(ec).concat(hpke)
+  sessions = %i[__session __tls_events].map { |m| OpenSSL.method(m) }
+  methods.concat(ec).concat(hpke).concat(sessions)
   abort "wrong OpenSSL bindings" unless methods.all? { |m| m.source_location&.first == origin }
+  puts "UPSTREAM_OPENSSL_SESSION #{sessions.map(&:name).join(' ')} #{origin}"
   puts "UPSTREAM_OPENSSL_BINDINGS #{(ec + hpke).map(&:name).join(' ')} #{origin}"
 end
 abort "wrong extension" unless origin.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})

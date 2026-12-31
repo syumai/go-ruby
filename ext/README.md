@@ -581,8 +581,16 @@ When a server requests a client certificate, libssl can suspend the
 handshake. The guest `client_cert_cb` receives the socket, can inspect
 `client_ca` and can supply a certificate and private key or decline with
 `nil`. The SDK resumes the same connection after the callback. The upstream
-C getters expose both Finished messages and session reuse status. Session
-resumption and server name callbacks remain incomplete.
+C getters expose both Finished messages and session reuse status.
+
+`SSLSocket#session` returns a snapshot. The SDK uses the upstream
+`ossl_ssl_session.c` initializer for live sockets and for PEM or DER input.
+It calls the same file's copy, comparison, ID, time, timeout and export
+methods. Ruby holds a frozen DER string and converts timestamps to and
+from seconds. Each call releases its temporary native session references.
+Changing a snapshot does not change the socket. Session data and text
+exports contain secrets. Keep them out of logs. Session caches and
+resumption across connections are not supported yet.
 
 The tests cover explicit trust, an untrusted peer, hostname mismatch,
 certificate expiry, missing and signed CRLs, revoked peers, callback

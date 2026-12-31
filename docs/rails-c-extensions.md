@@ -82,7 +82,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |
 | sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間および Wasm ファイル DB との双方向バックアップ。ファイル DB は Wasm の VFS で再読込 |
 | nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性・XML 断片取得、HTML4 実体参照と要素情報。DTD の属性・要素・実体宣言には上流 C の取得関数を、検証には libxml2 を使用。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。XSD・Relax NG は上流 C のメモリ内検証に対応。同一名前空間の XSD の相対 include と SAX の外部実体（置換を明示した場合）はゲスト内で解決。ノード順序比較と特殊文字の変換に上流 xml_node.c を使用。XPathContext、XPath・CSS の独自関数、メモリ内 XSLT と EXSLT の一部に対応。名前空間の削除は上流 xml_document.c を使用。隣接テキストの結合と HTML4 出力時の Content-Type 更新は SDK から libxml2 を呼び出す。ノード移動時の名前空間の再宣言、属性内の実体参照、XML 宣言の読み取り、インデント指定は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5 は未対応。XSLT の外部ファイル参照とネットワークアクセスは許可しない |
-| openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、scrypt、HMAC、AES（GCM・GCM-SIV・CCM・OCB・CBC・CTR・ECB・CFB・OFB・鍵ラップ）、乱数、固定長比較、Digest、BN 演算、RSA・EC・DSA・DH 鍵生成、EC の点演算、HPKE の base モード、OCSP の要求と応答の署名・検証、PKCS#7・S/MIME、Netscape SPKI、鍵の読み込みと暗号化出力、署名・検証、鍵共有、DHKEM・ML-KEM のカプセル化と復号、HMAC 鍵による署名、暗号化・復号、ASN.1、PKCS#12、X.509 証明書と署名要求、Config に上流 C または libcrypto を使用。上流の SSL・Buffering と libssl のメモリ BIO でゲスト内 TLS に対応。信頼ストアでの証明書チェーン検証、CRL の署名・検索・失効確認、クライアント証明書の選択、複数の証明書チェーン、TLS の一時鍵取得に対応。SNI による証明書選択と ALPN に対応。検証コールバックはストア単体、OCSP、PKCS#7、TLS クライアントで対応。サーバー側の検証コールバックと TLS のセッション再開は未対応 |
+| openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、scrypt、HMAC、AES（GCM・GCM-SIV・CCM・OCB・CBC・CTR・ECB・CFB・OFB・鍵ラップ）、乱数、固定長比較、Digest、BN 演算、RSA・EC・DSA・DH 鍵生成、EC の点演算、HPKE の base モード、OCSP の要求と応答の署名・検証、PKCS#7・S/MIME、Netscape SPKI、鍵の読み込みと暗号化出力、署名・検証、鍵共有、DHKEM・ML-KEM のカプセル化と復号、HMAC 鍵による署名、暗号化・復号、ASN.1、PKCS#12、X.509 証明書と署名要求、Config に上流 C または libcrypto を使用。上流の SSL・Buffering と libssl のメモリ BIO でゲスト内 TLS に対応。信頼ストアでの証明書チェーン検証、CRL の署名・検索・失効確認、クライアント証明書の選択、複数の証明書チェーン、TLS の一時鍵取得に対応。セッションの取得、複製、比較、時刻・有効期間の設定、入出力は上流 ossl_ssl_session.c を使用。SNI による証明書選択と ALPN に対応。検証コールバックはストア単体、OCSP、PKCS#7、TLS クライアントで対応。サーバー側の検証コールバックと TLS のセッション再開は未対応 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby。VM 内の TCP・UDP とパイプ、OpenSSL 拡張併用時の TLS 1.2・1.3 の監視に対応。libev とホスト FD 操作は未対応 |
 | bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流 C でパスとハッシュを計算し、ISeq・YAML のキャッシュをゲスト内に保存。再利用は同じ VM が生成したメモリ上の値に限定 |
 | ffi 1.17.4 | 部分 | 部分 | libffi 経由で libc の strlen、strcmp、memcmp、abs、strspn、strcspn、strncmp。上流の AbstractMemory.c で数値の読み書き。同期コールバック、終了待ちを伴う別スレッドからの整数通知、関数ポインタの表、型を制限した可変長引数とブロッキング処理に対応。追加オブジェクトと型をビルド時に指定可能。任意の動的ロードやホストポインタの参照は対象外 |
@@ -751,6 +751,24 @@ OpenSSL を組み込む RBS と nio4r も両モードで再実行した。RBS �
 照合し、名前で比較できる範囲で新たな失敗はなかった。`make test`、
 `make compat`（67 件）、OpenSSL の追加テストと Rails 統合テストも成功した。
 
+`bb5c8ca` で OpenSSL 4.1.0 の上流 `ossl_ssl_session.c` を接続した。
+上流ソース 57 ファイルは無変更。34 オブジェクトをビルドし、
+`OpenSSL::SSL::Session` の読み込み、ソケットからの取得、複製、比較、
+時刻と有効期間の設定、出力を両モードで確認した。ゲストには DER 形式の
+スナップショットを保持する。接続をまたぐキャッシュと再開は未対応。
+`test_resumption` はセッション取得を通過し、`SESSION_CACHE_OFF` 未定義で
+失敗からエラーに変わった。各モードで 688 件、5,947 アサーション、
+669 件成功（6 件増）、12 件失敗、5 件エラー、2 件省略。
+
+上流テスト起動時に `__session` と `__tls_events` が同じネイティブ拡張に
+登録されたことを確認し、`UPSTREAM_OPENSSL_SESSION` に記録した。
+OpenSSL を組み込む RBS と nio4r も両モードで再実行し、結果に変化はなかった。
+他 10 Gem は `d93379b` の結果を引き継いだ。各モードで 588 ファイル、
+37,976 件中 **37,598 件成功**、48 件失敗、75 件エラー、252 件スキップ・省略、
+3 件保留。上流テストの変更・独自除外はない。`--audit --compare --compare-cases`
+で照合し、名前で比較できる範囲で新たな失敗はなかった。
+`make test`、`make compat`（67 件）、OpenSSL の追加テストと Rails 統合テストも成功した。
+
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
 両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
@@ -762,7 +780,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] bigdecimal 4.1.4 | 286 / 0 / 7 / 1 / 0 | 286 / 0 / 7 / 1 / 0 |
 | [ ] json 3.3.2 | 742 / 0 / 0 / 2 / 0 | 742 / 0 / 0 / 2 / 0 |
 | [x] io-console 0.9.6 | 9 / 0 / 0 / 0 / 0 | 9 / 0 / 0 / 0 / 0 |
-| [ ] openssl 4.1.0 | 688 / 15 / 8 / 2 / 0 | 688 / 15 / 8 / 2 / 0 |
+| [ ] openssl 4.1.0 | 688 / 12 / 5 / 2 / 0 | 688 / 12 / 5 / 2 / 0 |
 | [ ] prism 2.3.0 | 22623 / 1 / 0 / 0 / 0 | 22623 / 1 / 0 / 0 / 0 |
 | [ ] rbs 4.4.1 | 4798 / 22 / 57 / 61 / 0 | 4798 / 22 / 57 / 61 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
