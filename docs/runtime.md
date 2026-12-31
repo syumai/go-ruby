@@ -7,6 +7,13 @@ external network sockets and host subprocesses are unavailable by default. SQL p
 are opt-in. IO.pipe uses single-threaded streams in the guest filesystem.
 [GuestProcesses](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles) enables cooperative
 tasks and synchronous Ruby children in separate Wasm sessions.
+All live tasks share the reactor's single guest thread. `Thread#native_thread_id`
+returns its guest process ID while alive and `nil` after termination. This
+value is local to the session and does not identify a host scheduler thread.
+`system` and `spawn` accept output descriptors `1` and `2` as aliases for
+`:out` and `:err`, including a shared destination such as
+`[1, 2] => IO::NULL`. Duplicate destinations for the same descriptor raise
+`ArgumentError` before the child starts.
 With `ruby -`, the child reads its script from stdin and receives subsequent
 arguments in `ARGV`. If `OPENSSL_CONF` points to a regular file under the
 guest's `/tmp`, the child receives a copy before loading libraries. This

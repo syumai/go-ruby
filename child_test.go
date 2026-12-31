@@ -98,6 +98,17 @@ func TestGuestProcesses(t *testing.T) {
    t = s.public_send(method) { raise "stopped task ran" }
    raise unless t.class == s && Thread.kill(t).equal?(t) && !t.alive?
  end`, "true\n[Worker, 42]\n"},
+		{`id = Thread.current.native_thread_id
+ raise id.inspect unless Integer === id && id.positive?
+ child = Thread.new { Thread.pass; Thread.current.native_thread_id }
+ raise unless child.native_thread_id == id
+ Thread.pass
+ raise unless child.native_thread_id == id && child.value == id
+ raise unless child.native_thread_id.nil?
+ stopped = Thread.new { raise "unexpected execution" }
+ stopped.kill
+ raise unless stopped.native_thread_id.nil?
+ p Thread.main.native_thread_id == id`, "true\n"},
 		{`parent = Thread.current
  parent[:key] = :main
  child = Thread.new do
@@ -150,6 +161,17 @@ func TestGuestProcesses(t *testing.T) {
  p a.join(0), a.value, b.alive?
  m.synchronize { cv.wait(m, 0); p m.owned? }
 `, "nil\ntrue\nfalse\ntrue\n"},
+		{`args = ["ruby", "-e", "puts :out; warn :err"]
+ opts = {1 => "/tmp/stdout", 2 => IO::NULL}.freeze
+ p system(*args, opts), File.read("/tmp/stdout")
+ pid = spawn(*args, [2, 1] => "/tmp/both")
+ Process.wait(pid)
+ p File.read("/tmp/both")
+ begin
+   system(*args, 2 => IO::NULL, err: IO::NULL)
+   raise "duplicate accepted"
+ rescue ArgumentError
+ end`, "true\n\"out\\n\"\n\"out\\nerr\\n\"\n"},
 		{`p system("rdoc -q; echo hello"), system("rdoc", "--version")
  puts "guest"`, "nil\nnil\nguest\n"},
 		{`require "tmpdir"

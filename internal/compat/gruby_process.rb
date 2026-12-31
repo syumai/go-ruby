@@ -301,11 +301,25 @@ module GuestProcess
     child.complete(signal)
   end
 
-  def self.spawn(args)
-    opts = Hash === args.last ? args.pop.dup : {}
-    if combined = opts.delete([:out, :err])
-      opts[:out] = opts[:err] = combined
+  # Normalize standard output descriptors before spawn looks for an
+  # additional pipe. Never pass numeric descriptors to the host.
+  def self.output_options(args)
+    raw = Hash === args.last ? args.pop : {}
+    opts = {}
+    raw.each do |key, value|
+      keys = Array === key && !key.empty? && key.all? { |k| [1, 2, :out, :err].include?(k) } ? key : [key]
+      keys.each do |name|
+        name = :out if name == 1
+        name = :err if name == 2
+        raise ArgumentError, "duplicate output redirection" if opts.key?(name)
+        opts[name] = value
+      end
     end
+    opts
+  end
+
+  def self.spawn(args)
+    opts = output_options(args)
     cwd = File.expand_path(opts.fetch(:chdir, Dir.pwd))
     input = opts[:in]
     extra = opts.keys.reject { |key| Symbol === key }
@@ -593,7 +607,7 @@ module Kernel
 
   def spawn(*args) = GuestProcess.spawn(args)
   def system(*args)
-    opts = Hash === args.last ? args.pop.dup : {}
+    opts = GuestProcess.output_options(args)
     exception = opts.delete(:exception)
     cwd = File.expand_path(opts.delete(:chdir) || Dir.pwd)
     out = opts.delete(:out) || $stdout
@@ -872,6 +886,12 @@ end
 Thread::Monitor.prepend(GuestProcess::MonitorOwnership)
 
 class Thread
+  # The reactor has a single WASI execution thread. Cooperative tasks
+  # share its guest identity while alive, even across fiber switches.
+  def native_thread_id
+    Process.pid if alive?
+  end
+
   class << self
     alias guest_native_new new
     alias guest_native_kill kill
