@@ -1,5 +1,22 @@
 require_relative "../../../nokogiri"
 require "gruby_nokogiri"
+require "objspace"
+
+module Nokogiri
+  # Documents retain a guest snapshot, not a host pointer. Estimate the
+  # cost of materializing the current tree only on explicit inspection.
+  module DocumentMemory
+    def memsize_of(object)
+      size = super
+      return size unless XML::Document === object
+      markup = object.instance_variable_get(:@markup)
+      return size unless String === markup
+      html = object.instance_variable_get(:@format) == "html"
+      size + (Native.document_size(markup, html) || markup.bytesize)
+    end
+  end
+  ObjectSpace.singleton_class.prepend(DocumentMemory)
+end
 require "rubygems" unless defined?(Gem::Platform)
 module Nokogiri
   LIBXML_COMPILED_VERSION, LIBXML_LOADED_VERSION, LIBXSLT_COMPILED_VERSION,

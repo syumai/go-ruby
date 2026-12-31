@@ -20,7 +20,7 @@ RELEASES = dict((name, rest) for name, *rest in
 
 
 REQUIRED_BINDINGS = {
-    "nokogiri": {"xpath", "xpath_functions", "stylesheet", "stylesheet_functions", "html5_document", "html5_output"},
+    "nokogiri": {"document_size", "xpath", "xpath_functions", "stylesheet", "stylesheet_functions", "html5_document", "html5_output"},
     "openssl": {"__crl", "__revoked", "__store_verify", "__pkcs12", "__ocsp", "__ocsp_constants", "__pkcs7", "__pkcs7_constants", "__spki"},
 }
 

@@ -388,6 +388,23 @@ static VALUE g_element_html(VALUE owner, VALUE input) {
   return data;
 }
 
+size_t gr_document_size(xmlDocPtr);
+static VALUE g_document_size(VALUE owner, VALUE input, VALUE html) {
+  (void)owner;
+  Check_Type(input, T_STRING);
+  long length = RSTRING_LEN(input);
+  if (!length || length > 8 * 1024 * 1024) return Qnil;
+  // Upstream recursively follows children. Never walk through shared
+  // entity declarations, and retain libxml's normal depth limits.
+  xmlDocPtr doc = g_reparse(RSTRING_PTR(input), (int)length, RTEST(html));
+  if (!doc) return Qnil;
+  size_t bytes = 0;
+  if (!doc->extSubset && (!doc->intSubset || !doc->intSubset->children))
+    bytes = gr_document_size(doc);
+  xmlFreeDoc(doc);
+  return bytes ? ULL2NUM(bytes) : Qnil;
+}
+
 void gr_remove_namespaces(xmlDocPtr);
 static VALUE g_strip_namespaces(VALUE owner, VALUE input) {
   (void)owner;
@@ -1016,6 +1033,8 @@ void Init_gruby_nokogiri(void) {
                              g_xml_versions, 0);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "watch_errors",
                              g_watch, 1);
+  rb_define_singleton_method(rb_define_module_under(noko, "Native"), "document_size",
+                             g_document_size, 2);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "strip_namespaces",
                              g_strip_namespaces, 1);
   rb_define_singleton_method(rb_define_module_under(noko, "Native"), "format_html",

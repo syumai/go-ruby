@@ -117,6 +117,10 @@ VALUE gr_xml_content(xmlElementContentPtr);
   __VA_OPT__(noko_init_test_global_handlers(void))
 #endif
 #ifdef GR_NOKO_XML_DOC
+// Use the same estimator as xml_doc_type.function.dsize.
+static size_t memsize(const void *);
+size_t gr_document_size(xmlDocPtr doc) { return memsize(doc); }
+
 // remove_namespaces! pins each unlinked xmlNs in an MRI st_table.
 // These documents are private to one call. Chain the pins through the
 // otherwise unused _private field without disturbing the ns->next walk.

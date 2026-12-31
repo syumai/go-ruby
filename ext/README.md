@@ -259,6 +259,16 @@ Attribute values retain text and entity references as separate child nodes.
 Replacing an attribute detaches these children. The guest tracks inherited
 `xml:lang`, explicit line numbers and document decorators. Converting XML
 elements to HTML uses libxml2's HTML serialization rules for empty elements.
+For native Nokogiri documents the SDK extends `ObjectSpace.memsize_of`
+to include the estimated size of the tree when materialized. The adapter
+reparses the current guest snapshot on demand, calls the upstream
+`xml_document.c` size callback and frees the temporary tree. This estimates
+the cost of a native tree, which is only live during native calls. It does
+not measure resident memory or change the totals in `memsize_of_all`.
+Snapshots over 8 MiB, failed reparses and documents with DTD declarations
+use the snapshot byte count instead. The DTD fallback avoids following
+shared entity declarations in the recursive size callback.
+
 For XML snapshots without a DTD, `remove_namespaces!` calls the original
 `xml_document.c` implementation. The SDK holds detached namespace declarations
 until the walk finishes and releases them before returning the new snapshot.
