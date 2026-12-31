@@ -1442,6 +1442,26 @@ rubywasm2go [35491ba](https://github.com/syumai/rubywasm2go/commit/35491ba) に�
 対象 13 Gem のソースとテストは無変更。RBS は各 238 ファイル、4,804 件、
 78,258 アサーション。Net::HTTP、URI.open、Resolv::DNS の 3 件が両モードで通った。
 
+### SQLite の Ractor コールバックと Nokogiri の ZIP 出力
+
+go-ruby `6692bbb` で 13 件すべてを再ビルドし、上流 C ソースとテストを変更せず
+全 588 ファイルを link・load の両方で再実行した。独自除外と前回結果の流用はない。
+各モード **38,743 件中 38,536 件成功**、失敗 0 件、エラー 11 件、
+スキップ・省略 193 件、保留 3 件。Go テスト、通常の互換試験 67 件、
+Rails 統合試験の各 19 API と Active Support・Active Record が通った。
+
+sqlite3 は SDK で上流の rb_ext_ractor_safe 宣言を受け取り、ゲストプロセスを有効にした
+独立 VM でメモリ DB、集約、照合、子から親への通知と終了時の解放を検証した。
+各 465 件、872 アサーション、447 件成功。IntegrationRactorTestCase の 10 件はすべて成功。
+`--audit --compare` は通過した。前回との `--compare-cases` は両モードで
+`test_non_main_ractor_cannot_open_a_database_unless_ractor_safe` の成功からスキップへの
+変化だけを報告し、非ゼロで終了した。上流が Ractor 非対応ビルドだけを対象にする試験で、
+今回の成功数に含めていない。ゲスト Ractor は協調実行で、ホストの並列実行は検証していない。
+
+Nokogiri の上流 Gemfile が指定する rubyzip 2.3.2 をテスト依存に追加した。
+XML を Zip::OutputStream へ書き出して再読込する試験が両モードで成功した。
+各 3,085 件、10,886 アサーション、2,965 件成功。
+
 ### 上流テストの最新集計
 
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
@@ -1462,8 +1482,8 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 5054 / 0 / 0 / 0 / 1 | 5054 / 0 / 0 / 0 / 1 |
 | [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
-| [ ] nokogiri 1.20.0 | 3085 / 0 / 0 / 121 / 0 | 3085 / 0 / 0 / 121 / 0 |
-| [ ] sqlite3 2.12.0 | 465 / 0 / 0 / 27 / 0 | 465 / 0 / 0 / 27 / 0 |
+| [ ] nokogiri 1.20.0 | 3085 / 0 / 0 / 120 / 0 | 3085 / 0 / 0 / 120 / 0 |
+| [ ] sqlite3 2.12.0 | 465 / 0 / 0 / 18 / 0 | 465 / 0 / 0 / 18 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
 個々の呼び出しでは上表の範囲で Wasm・Ruby・Go への委譲がある。
@@ -1502,10 +1522,10 @@ date のアサーションは各 162,807 件、io-console は各 150 件。
   当時は TLS 1.2 で 5 件失敗、TLS 1.3 が未実行だった。今回の検証では両方とも成功した。
   [上流の UDP テスト](https://github.com/socketry/nio4r/blob/v2.8.1/spec/nio/selectables/udp_socket_spec.rb#L51)
   は書き込み不能なソケットを用意する箇所で `pending` を呼ぶ。
-- **sqlite3** は fork 10 件、Ractor 対応ビルド 10 件、文字列長制限 7 件がスキップ。ネイティブ接続ではホストファイルを開く ATTACH と任意の拡張ロードを許可していない。
+- **sqlite3** は fork 10 件、Ractor 非対応ビルド専用 1 件、文字列長制限 7 件がスキップ。ネイティブ接続ではホストファイルを開く ATTACH と任意の拡張ロードを許可していない。
 - **openssl** は AES-GCM のタグ長指定と鍵ログの通知にエラーが残る。省略された 2 件は FIPS モード専用。
 - **bootsnap** は fork、所有者判定、YJIT などに未対応部分がある。
-- **nokogiri** は HTML5 の複製上限のテストも成功した。上流のスキップが 121 件残る。
+- **nokogiri** は HTML5 の複製上限のテストも成功した。上流のスキップが 120 件残る。
 
 再現手順は [テストランナーの説明](../compat/README.md) を参照。
 各 VM のメモリ上限は 1 GiB。今回の ffi は全体実行のみ。Nokogiri の seed は両モードとも 55924、sqlite3 と Bootsnap は seed 60866 で実行した。
