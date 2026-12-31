@@ -149,7 +149,14 @@ def compile(root, name, ext)
     # native modes link the same parser without a host libgumbo.
     args << "--use-system-libraries" << "--gumbo-dev" if name == "nokogiri"
     args << "--enable-system-libffi" if name == "ffi"
-    args << "--enable-system-libraries" if name == "sqlite3"
+    if name == "sqlite3"
+      # extconf uses the archive inside the pinned source gem. The build
+      # helper is a host-only dependency, never part of the guest bundle.
+      helper = fetch("mini_portile2", "2.8.9", "0cd7c7f824e010c072e33f68bc02d85a00aeb6fce05bb4819c03dfd3c140c289")
+      Gem::Package.new(helper).extract_files("#{root}/portile")
+      args << "--disable-system-libraries"
+      args << "--with-sqlite-cflags=-DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_COLUMN_METADATA"
+    end
     if name == "racc"
       # SDK VALUEs are descriptors. The upstream error shift passes the raw
       # token number instead of the VALUE used in the other error paths.
@@ -164,7 +171,14 @@ def compile(root, name, ext)
       File.write("cparse.c", src)
     end
     env = name == "puma" ? {"PUMA_DISABLE_SSL" => "1"} : {}
+    env["RUBYLIB"] = "#{root}/portile/lib" if name == "sqlite3"
     run(env, RbConfig.ruby, File.basename(ext), *args)
+    if name == "sqlite3"
+      paths = Dir.glob("#{root}/ports/*/sqlite3/3.55.0/lib/libsqlite3.a")
+      abort "missing packaged SQLite" unless paths.one?
+      sqlite_archive = paths.first
+      sqlite_include = "-I#{File.dirname(sqlite_archive, 2)}/include"
+    end
     File.open("Makefile", "a") do |file|
       file.puts 'puma_http11.o: override CPPFLAGS += -include gruby/puma.h' if name == "puma"
       file.puts 'cparse.o: override CPPFLAGS += -include gruby/racc.h' if name == "racc"
@@ -223,7 +237,9 @@ def compile(root, name, ext)
         file.puts "Platform.o: override CPPFLAGS += -DGR_FFI_PLATFORM"
         file.puts %Q{AbstractMemory.o: override CPPFLAGS += -include "#{SDK}/include/gruby/ffi_memory.h"}
       elsif name == "sqlite3"
+        file.puts %Q{override INCFLAGS := "#{sqlite_include}" $(INCFLAGS)}
         file.puts %Q{$(OBJS): override CPPFLAGS += -include "#{SDK}/include/gruby/sqlite_api.h"}
+        file.puts "sqlite3.o: override CPPFLAGS += -DGR_SQL_INIT"
         file.puts "database.o: override CPPFLAGS += -DGR_SQL_DB"
         file.puts "backup.o: override CPPFLAGS += -DGR_SQL_BACKUP"
         file.puts "aggregator.o: override CPPFLAGS += -DGR_SQL_AGG"
@@ -292,7 +308,7 @@ def compile(root, name, ext)
         Shellwords.split(IO.popen(%w[pkg-config --cflags libxml-2.0], &:read))
       ["-include", "gruby/nokogiri.h", *inc]
     when "ffi" then ["-include", "gruby/ffi_call.h", *Shellwords.split(IO.popen(%w[pkg-config --cflags libffi], &:read))]
-    when "sqlite3" then ["-include", "gruby/sqlite.h", "-I."]
+    when "sqlite3" then [sqlite_include, "-include", "gruby/sqlite.h", "-I."]
     when "json" then ["-include", "gruby/json.h", *(feature.end_with?("/generator") ? ["-DGR_JSON_GENERATOR"] : [])]
     when "msgpack" then ["-include", "gruby/msgpack.h"]
     when "bigdecimal" then ["-include", "gruby/bigdecimal.h"]
@@ -323,9 +339,20 @@ def compile(root, name, ext)
       run("ld", "-r", *gc, "-o", obj, *inputs)
       run("objcopy", "--keep-global-symbol=#{entry}", obj)
     end
+    if name == "sqlite3"
+      # The archive contains machine code, so bind it after Darwin LTO.
+      # Keep the SQLite symbols private to this extension.
+      File.rename(obj, "adapter-combined.o")
+      if darwin
+        run("ld", "-r", "-exported_symbol", "_#{entry}", "-o", obj, "adapter-combined.o", sqlite_archive)
+      else
+        run("ld", "-r", "-o", obj, "adapter-combined.o", sqlite_archive)
+        run("objcopy", "--keep-global-symbol=#{entry}", obj)
+      end
+    end
     strict = RUBY_PLATFORM.include?("darwin") ? [] : ["-pthread", "-Wl,-z,defs"]
     libs = name == "nokogiri" ? ["-lexslt", "-lxslt", "-lxml2"] : []
-    libs = ["-lsqlite3"] if name == "sqlite3"
+    libs = ["-lm"] if name == "sqlite3"
     if %w[openssl ffi].include?(name)
       dep = name == "ffi" ? "libffi" : "openssl"
       libs = Shellwords.split(IO.popen(["pkg-config", "--libs", dep], &:read))
@@ -796,8 +823,12 @@ def sqlite_memory(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == SQLITE_SOURCE_SHA
     abort "native SQLite requires the 2.12.0 source gem"
   end
-  warn "SQLite native subset: memory databases with system SQLite, files use Wasm"
-  File.open("#{lib}/sqlite3.rb", "a") { |f| f.puts "\n", File.read("#{SDK}/include/gruby/sqlite.rb") }
+  warn "SQLite native subset: memory databases with packaged SQLite, files use Wasm"
+  path = "#{lib}/sqlite3.rb"
+  source = File.read(path)
+  loader = File.read("#{SDK}/include/gruby/sqlite.rb")
+  source.sub!(%r{^require "sqlite3/version_info"$}) { |line| loader + "\n" + line } or abort "missing version info"
+  File.write(path, source)
   ["ext/sqlite3/extconf.rb"]
 end
 
@@ -1026,6 +1057,11 @@ inputs(sources).each do |archive|
       abort "changed extension targets for #{name}"
     end
     features = extensions.map { |ext| compile(root, name, ext) }
+    if name == "sqlite3"
+      header = Dir.glob("#{root}/ports/*/sqlite3/3.55.0/include/sqlite3.h").fetch(0)
+      notice = File.read(header).split(/^\*{20,}/, 2).first
+      File.write("#{notices}/SQLITE.LICENSE", "SQLite 3.55.0 (packaged engine)\n" + notice + "*/\n")
+    end
     unless original.empty?
       original.each do |path, sha|
         abort "modified upstream file #{path}" unless Digest::SHA256.file(File.join(root, path)).hexdigest == sha

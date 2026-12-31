@@ -1,5 +1,8 @@
 #include "mri.h"
 #include <sqlite3_ruby.h>
+#ifndef USING_PACKAGED_LIBRARIES
+#error Expected SQLite from the packaged archive
+#endif
 #define rb_define_singleton_method(...) ((void)0)
 #define rb_define_attr(...) ((void)0)
 #define rb_define_virtual_variable(...) ((void)0)
@@ -102,6 +105,15 @@ static inline int gr_sql_type(VALUE v) {
   }
 }
 #define TYPE gr_sql_type
+#ifdef GR_SQL_INIT
+// Relay the source gem's build flag during Init_sqlite3_native.
+void gr_sql_packaged(int);
+#undef rb_define_const
+#define rb_define_const(mod, name, value) do {                                \
+  if (!strcmp(name, "SQLITE_PACKAGED_LIBRARIES"))                             \
+    gr_sql_packaged(RTEST(value));                                             \
+} while (0)
+#endif
 #undef ALLOCV_N
 #undef ALLOCV_END
 #define ALLOCV_N(type, tmp, n) ((tmp) = Qnil, (type[256]){0})

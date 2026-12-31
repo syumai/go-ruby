@@ -1072,8 +1072,21 @@ Run `sh scripts/test-ffi.sh` to verify both modes with and without bindings.
 
 ### SQLite in memory
 
-`gruby ext build -o db.grubyext sqlite3@2.12.0` requires system SQLite
-headers and libraries. The adapter extends the original Database and
+`gruby ext build -o db.grubyext sqlite3@2.12.0` builds SQLite 3.55.0
+from the archive shipped inside the source gem. The upstream `extconf.rb`
+uses `pkg-config`, a C toolchain and mini_portile2 2.8.9. The CLI fetches
+and verifies this build helper separately. Cache both gems before building
+offline. The helper stays on the build host. The SQLite engine is statically
+linked into each native module and its notice is in `licenses -strict`.
+
+Native memory connections support `dbstat` and read access to
+`sqlite_dbpage`. Defensive mode restricts raw page writes. Temporary
+storage stays in memory and the engine omits dynamic extension loading.
+File URIs use the Wasm SQLite VFS with the URI flag, including `mode=ro`.
+Both engines come from the same gem archive. At startup the SDK checks
+the native build options and compares the engine version to Wasm.
+
+The adapter extends the original Database and
 Statement instances with guest-side handle management. Their classes
 stay unchanged. Closing a database invalidates its connection ID and
 finishes backups writing to it. Existing statements keep their connection
@@ -1160,10 +1173,8 @@ frame storage between rows.
 
 The memory adapter supports errmsg, errcode, busy_timeout=,
 statement_timeout= and extended_result_codes=. Database serialization
-requires a system SQLite build with serialization enabled and images
-that fit a 64,000-byte frame. Deserialization requires SQLite 3.54 or
-later, targets main only and rejects outstanding statements and transactions.
-The host library version can differ from SQLite in Wasm.
+requires images that fit a 64,000-byte frame. Deserialization targets
+main only and rejects outstanding statements and transactions.
 
 Run `sh scripts/test-sqlite3.sh` for binding, GC, constraints, transaction
 rollback, handle lifetime, backup, callbacks and reopening a guest database

@@ -42,6 +42,14 @@ targets.each do |name, feature, *objects|
   abort "wrong archive for #{id}" unless Digest::SHA256.file(archive).hexdigest == gem.fetch("sha")
   mod = gem.fetch("features").find { |m| m.fetch("feature") == feature } or abort "missing #{feature}"
   abort "wrong target for #{id}" unless mod.fetch("feature") == feature
+  if name == "sqlite3"
+    # Both load and link artifacts must resolve SQLite calls privately.
+    %w[module.o module.so].each do |file|
+      path = File.join(dir, "modules", mod.fetch("entry"), file)
+      refs = IO.popen(["nm", "-u", path], &:read)
+      abort "unresolved SQLite dependency in #{file}" unless $?.success? && !refs.match?(/\b_?sqlite3_/)
+    end
+  end
   Dir.mktmpdir do |root|
     Gem::Package.new(archive).extract_files(root)
     if name == "openssl"

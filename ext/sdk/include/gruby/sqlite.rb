@@ -1,6 +1,21 @@
 require "gruby_sqlite3"
 
 module SQLite3
+  # Both engines come from the pinned source gem. File connections keep
+  # using the guest VFS. Request the packaged URI behavior explicitly
+  # because the WASI build does not enable it globally.
+  remove_const(:SQLITE_PACKAGED_LIBRARIES)
+  SQLITE_PACKAGED_LIBRARIES = NativeMemory.packaged_version == SQLITE_VERSION_NUMBER
+  raise LoadError, "SQLite version mismatch" unless SQLITE_PACKAGED_LIBRARIES
+  module GuestURI
+    private
+    def open_v2(file, mode, vfs)
+      mode |= Constants::Open::URI if file.start_with?("file:")
+      super(file, mode, vfs)
+    end
+  end
+  Database.prepend(GuestURI)
+
   # Reclaim unreachable handles outside GC. A finalizer must never re-enter
   # the extension while another call is using its frame.
   module MemoryHandles

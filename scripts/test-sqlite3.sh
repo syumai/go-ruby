@@ -11,5 +11,6 @@ for mode in link load; do
   grep -Fx "ok wasm32-wasi $mode sqlite3 2.12.0 memory" "$tmp/result"
   "$tmp/test" licenses -strict > "$tmp/notices"
   grep -q 'SQLite version-3.49.1 ext/misc/uint.c' "$tmp/notices"
+  grep -Fq 'SQLite 3.55.0 (packaged engine)' "$tmp/notices"
   grep -q 'Native gem sqlite3 2.12.0' "$tmp/notices"
 done

@@ -1,11 +1,25 @@
 require "sqlite3"
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("sqlite3") == "2.12.0"
-%w[open prepare step bind receive supply errmsg errcode_ enable_load_extension load_extension_internal set_busy_timeout backup_init register_function register_collation callback_step callback_batch authorized_prepare].each do |op|
+%w[open packaged_version prepare step bind receive supply errmsg errcode_ enable_load_extension load_extension_internal set_busy_timeout backup_init register_function register_collation callback_step callback_batch authorized_prepare].each do |op|
   raise op unless SQLite3::NativeMemory.method(op).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 db = SQLite3::Database.new(":memory:")
 raise unless db.instance_of?(SQLite3::Database) && db.is_a?(SQLite3::MemoryDatabase)
+raise unless SQLite3::VERSION_INFO.dig(:sqlite, :packaged)
+raise unless db.get_first_value("select sqlite_version()") == SQLite3::SQLITE_VERSION
+raise unless db.get_first_value("select count(*) from sqlite_dbpage").is_a?(Integer)
+raise unless db.execute("select * from dbstat").is_a?(Array)
 raise unless db.errcode == 0 && db.errmsg.is_a?(String)
+SQLite3::Database.new(":memory:") do |pages|
+  pages.execute("CREATE TABLE sample(value)")
+  raise unless pages.get_first_value("SELECT count(*) FROM sqlite_dbpage") > 0
+  begin
+    pages.execute("UPDATE sqlite_dbpage SET data=data WHERE pgno=1")
+    raise "raw page write accepted"
+  rescue SQLite3::Exception => error
+    raise unless error.message.include?("read-only")
+  end
+end
 def rejects_extension
   yield
   raise "unexpected extension access"
@@ -248,6 +262,15 @@ SQLite3::Database.new(file) do |disk|
 end
 SQLite3::Database.new(file) do |disk|
   raise unless disk.execute("select id from saved") == [[42]]
+end
+SQLite3::Database.new("file:#{file}?mode=ro") do |disk|
+  raise if disk.is_a?(SQLite3::MemoryDatabase)
+  raise unless disk.execute("select id from saved") == [[42]]
+  begin
+    disk.execute("delete from saved")
+    raise "read-only URI allowed a write"
+  rescue SQLite3::ReadOnlyException
+  end
 end
 if SQLite3::NativeMemory.can_deserialize
   SQLite3::Database.new(":memory:") do |conn|

@@ -401,7 +401,8 @@ static VALUE g_sql_open(VALUE mod) {
     sqlite3_limit(d->db, SQLITE_LIMIT_COLUMN, 256);
     sqlite3_limit(d->db, SQLITE_LIMIT_ATTACHED, 0);
     sqlite3_limit(d->db, SQLITE_LIMIT_LENGTH, G_SQL_TRANSFER_LIMIT);
-    if (sqlite3_exec(d->db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL) !=
+    if (sqlite3_db_config(d->db, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL) != SQLITE_OK ||
+        sqlite3_exec(d->db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL) !=
             SQLITE_OK ||
         sqlite3_set_authorizer(d->db, g_sql_auth, d) != SQLITE_OK) {
       g_sql_close(state, d);
@@ -964,6 +965,20 @@ static VALUE g_sql_backup_finish(VALUE mod, VALUE v) {
     return Qfalse;
   gr_backup_finish(b);
   return Qtrue;
+}
+static VALUE g_sql_packaged_version(VALUE self) {
+  if (!sqlite3_compileoption_used("ENABLE_DBSTAT_VTAB") ||
+      !sqlite3_compileoption_used("ENABLE_DBPAGE_VTAB") ||
+      !sqlite3_compileoption_used("USE_URI") ||
+      !sqlite3_compileoption_used("OMIT_LOAD_EXTENSION"))
+    rb_raise(rb_eArgError, "incompatible packaged SQLite options");
+  return INT2NUM(sqlite3_libversion_number());
+}
+void gr_sql_packaged(int packaged) {
+  if (packaged) {
+    VALUE mod = rb_define_module_under(rb_define_module("SQLite3"), "NativeMemory");
+    rb_define_singleton_method(mod, "packaged_version", g_sql_packaged_version, 0);
+  }
 }
 extern void Init_sqlite3_native(void);
 #undef GRUBY_INIT
