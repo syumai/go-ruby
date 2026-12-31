@@ -390,6 +390,16 @@ generation and selected raw keys, subject to the linked OpenSSL provider.
 The guest holds DER copies, including private bytes for private keys.
 `PKey#compare?` passes decoded public keys to the gem's comparison function.
 
+`PKey.generate_parameters` uses the gem's generator and progress callback.
+It accepts named EC curves, DSA sizes of 1024, 2048 or 3072 bits and DH
+sizes from 512 to 4096 bits with generator 2 or 5. It also accepts DH
+groups ffdhe2048, ffdhe3072 and ffdhe4096. Provider restrictions still
+apply. Parameter-only DH and DSA objects store DER separately from public
+and private keys. The adapter uses `ossl_pkey_dh.c` to read components,
+export DH parameters and check them. TLS servers use automatic DH selection
+unless `SSLContext#tmp_dh=` supplies parameters. `SSLSocket#tmp_key` uses
+the gem's accessor. Dynamic DH callbacks are still unsupported.
+
 The EC adapter calls the original `ossl_pkey_ec.c` for curve listing,
 key checks, group properties, point conversion and point operations.
 It reconstructs groups and points from guest data for each call. Key
@@ -435,6 +445,14 @@ for handshakes, record IO and shutdown. The host library receives bytes
 from the guest transport and never opens a network socket. Each VM has
 128 session slots. Close sockets explicitly to release them. Closing only
 the transport releases the slot at the next session allocation.
+
+`SSLContext#add_certificate` registers a certificate, key and optional
+chain for each key type. `SSLSocket#add_certificate` can override these
+before the handshake. Replacing a certificate clears its previous chain.
+The adapter uses the libssl default security level unless the context
+sets a level from 0 to 5. The same level applies when registering a
+certificate and when configuring the connection. `ecdh_curves=` is an
+alias for `groups=`.
 
 The raw SSLContext default is VERIFY_NONE. For peer authentication, call
 `set_params`, supply the expected `hostname` and add trusted certificates
