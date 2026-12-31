@@ -219,6 +219,41 @@ func TestGuestPortDeadline(t *testing.T) {
 	}
 }
 
+func TestGuestPipeCapacity(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+		require "fcntl"
+		get, set = Fcntl::F_GETPIPE_SZ, Fcntl::F_SETPIPE_SZ
+		IO.pipe do |r, w|
+		  raise unless r.fcntl(get) == 65536 && Integer === w.fcntl(Fcntl::F_GETFL)
+		  raise unless w.fcntl(set, 4097) == 8192 && r.fcntl(get) == 8192
+		  raise unless w.write_nonblock("a" * 9000) == 8192
+		  raise unless w.write_nonblock("b", exception: false) == :wait_writable
+		  begin
+		    r.fcntl(set, 4096)
+		    raise "shrank below unread data"
+		  rescue Errno::EBUSY
+		  end
+		  raise unless r.read(4096) == "a" * 4096
+		  raise unless r.fcntl(set, 1) == 4096 && w.fcntl(get) == 4096
+		  raise unless w.write_nonblock("b", exception: false) == :wait_writable
+		  raise unless r.fcntl(set, 8192) == 8192
+		  raise unless w.write_nonblock("b" * 4096) == 4096
+		  [-1, 1048577].zip([Errno::EINVAL, Errno::EPERM]).each do |n, error|
+		    begin
+		      w.fcntl(set, n)
+		      raise "resize succeeded"
+		    rescue error
+		    end
+		  end
+		  w.close
+		  raise unless r.fcntl(get) == 8192 && r.read == ("a" * 4096 + "b" * 4096)
+		end
+	`, ruby.Config{})
+	if err != nil || r.Status != 0 {
+		t.Fatal(r, err)
+	}
+}
+
 func TestGuestPipeAtomicWrites(t *testing.T) {
 	r, err := ruby.Run(t.Context(), `
 		require "etc"

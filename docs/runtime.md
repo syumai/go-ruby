@@ -6,10 +6,14 @@ Supply vendored pure Ruby dependencies. Dynamic extensions, native threads,
 external network sockets and host subprocesses are unavailable by default. SQL pools
 are opt-in. IO.pipe uses single-threaded streams in the guest filesystem.
 Both ends report 4,096 bytes for `pathconf(Etc::PC_PIPE_BUF)`. When the
-64 KiB nonblocking buffer has insufficient space, a write at or below
+nonblocking buffer has insufficient space, a write at or below
 that limit returns `:wait_writable` with
 `exception: false` or raises `IO::WaitWritable`. Larger writes can be
-partial.
+partial. The default capacity is 64 KiB. With `require "fcntl"`, both
+ends support `F_GETPIPE_SZ` and `F_SETPIPE_SZ`. The guest rounds capacity
+up to a power of two between 4 KiB and 1 MiB. A resize below the unread
+byte count raises `Errno::EBUSY`. This limit applies to nonblocking writes
+within the current guest VM.
 [GuestProcesses](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles) enables cooperative
 tasks and synchronous Ruby children in separate Wasm sessions.
 All live tasks share the reactor's single guest thread. `Thread#native_thread_id`

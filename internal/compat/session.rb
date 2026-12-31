@@ -53,6 +53,39 @@ class IO
     # writes must fit in full, independent of the total pipe capacity.
     ATOMIC_WRITE = 4096
 
+    # Both ends share a size and the read offset. The backing file grows
+    # on demand, so changing capacity never allocates a host buffer.
+    class Buffer
+      attr_reader :capacity
+      def initialize(reader)
+        @reader = reader
+        @capacity = CAPACITY
+      end
+
+      def unread(size)
+        offset = @reader.guest_read_offset
+        offset ? size - offset : 0
+      end
+
+      def resize(bytes, size)
+        n = Integer.try_convert(bytes) or raise TypeError, "expected integer"
+        raise Errno::EINVAL if n < 0
+        raise Errno::EPERM if n > 1_048_576
+        target = [ATOMIC_WRITE, 1 << (n - 1).bit_length].max
+        raise Errno::EBUSY if target < unread(size)
+        @capacity = target
+      end
+    end
+
+    def fcntl(command, *args)
+      return super unless defined?(Fcntl::F_GETPIPE_SZ) &&
+        (command == Fcntl::F_GETPIPE_SZ || command == Fcntl::F_SETPIPE_SZ)
+      raise ArgumentError if args.length > 1
+      raise IOError, "closed stream" if closed?
+      return @pipe_buffer.capacity if command == Fcntl::F_GETPIPE_SZ
+      @pipe_buffer.resize(args.fetch(0, 0), stat.size)
+    end
+
     def pathconf(name)
       raise IOError, "closed stream" if closed?
       require "etc"
@@ -116,7 +149,9 @@ class IO
     begin
       reader = IO.open(IO.sysopen(path, File::RDONLY), "r")
       writer.sync = true
+      buffer = GuestPipe::Buffer.new(reader)
       [reader, writer].each do |io|
+        io.instance_variable_set(:@pipe_buffer, buffer)
         io.extend(GuestPipe)
         io.instance_variable_set(:@writing, io == writer)
       end
@@ -138,11 +173,11 @@ class IO
     reader.define_singleton_method(:guest_readable?) { !eof? || writer.guest_writer_closed? }
     reader.define_singleton_method(:guest_writable?) { false }
     writer.define_singleton_method(:guest_readable?) { false }
-    writer.define_singleton_method(:guest_writable?) { !reader.guest_read_offset || stat.size - reader.guest_read_offset < GuestPipe::CAPACITY }
+    writer.define_singleton_method(:guest_writable?) { !reader.guest_read_offset || buffer.unread(stat.size) < buffer.capacity }
     writer.define_singleton_method(:write_nonblock) do |bytes, exception: true|
       raise IOError, "closed stream" if closed?
       raise Errno::EPIPE unless reader.guest_read_offset
-      available = GuestPipe::CAPACITY - (stat.size - reader.guest_read_offset)
+      available = buffer.capacity - buffer.unread(stat.size)
       required = bytes.bytesize <= GuestPipe::ATOMIC_WRITE ? bytes.bytesize : 1
       if required > 0 && available < required
         raise IO::EAGAINWaitWritable if exception
