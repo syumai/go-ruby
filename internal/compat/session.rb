@@ -48,6 +48,19 @@ require "rbconfig" if defined?(GRUBY_NATIVE_GEMS) && GRUBY_NATIVE_GEMS.key?("boo
 # provide a byte stream while retaining CRuby's IO and io/nonblock methods.
 class IO
   module GuestPipe
+    CAPACITY = 65_536
+    # Match PIPE_BUF from the guest WASI SDK's limits.h. Short nonblocking
+    # writes must fit in full, independent of the total pipe capacity.
+    ATOMIC_WRITE = 4096
+
+    def pathconf(name)
+      raise IOError, "closed stream" if closed?
+      require "etc"
+      key = Integer.try_convert(name) or raise TypeError, "expected integer"
+      return ATOMIC_WRITE if key == Etc::PC_PIPE_BUF
+      super(key)
+    end
+
     def closed_read? = closed? || @writing
     def closed_write? = closed? || !@writing
 
@@ -125,12 +138,13 @@ class IO
     reader.define_singleton_method(:guest_readable?) { !eof? || writer.guest_writer_closed? }
     reader.define_singleton_method(:guest_writable?) { false }
     writer.define_singleton_method(:guest_readable?) { false }
-    writer.define_singleton_method(:guest_writable?) { !reader.guest_read_offset || stat.size - reader.guest_read_offset < 65536 }
+    writer.define_singleton_method(:guest_writable?) { !reader.guest_read_offset || stat.size - reader.guest_read_offset < GuestPipe::CAPACITY }
     writer.define_singleton_method(:write_nonblock) do |bytes, exception: true|
       raise IOError, "closed stream" if closed?
       raise Errno::EPIPE unless reader.guest_read_offset
-      available = 65536 - (stat.size - reader.guest_read_offset)
-      if available <= 0 && !bytes.empty?
+      available = GuestPipe::CAPACITY - (stat.size - reader.guest_read_offset)
+      required = bytes.bytesize <= GuestPipe::ATOMIC_WRITE ? bytes.bytesize : 1
+      if required > 0 && available < required
         raise IO::EAGAINWaitWritable if exception
         next :wait_writable
       end

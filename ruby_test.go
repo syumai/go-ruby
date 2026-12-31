@@ -219,6 +219,36 @@ func TestGuestPortDeadline(t *testing.T) {
 	}
 }
 
+func TestGuestPipeAtomicWrites(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+		require "etc"
+		IO.pipe do |reader, writer|
+		  limit = writer.pathconf(Etc::PC_PIPE_BUF)
+		  raise unless limit == 4096 && reader.pathconf(Etc::PC_PIPE_BUF) == limit
+		  writer.write("x" * (65536 - limit + 1))
+		  chunk = "y" * limit
+		  raise unless writer.write_nonblock(chunk, exception: false) == :wait_writable
+		  begin
+		    writer.write_nonblock(chunk)
+		    raise "expected back pressure"
+		  rescue IO::WaitWritable
+		  end
+		  raise unless reader.read(1) == "x"
+		  raise unless writer.write_nonblock(chunk) == limit
+		  writer.close
+		  raise unless reader.read == ("x" * (65536 - limit)) + chunk
+		  begin
+		    writer.pathconf(Etc::PC_PIPE_BUF)
+		    raise "closed pipe"
+		  rescue IOError
+		  end
+		end
+	`, ruby.Config{})
+	if err != nil || r.Status != 0 {
+		t.Fatal(r, err)
+	}
+}
+
 func TestGuestPipe(t *testing.T) {
 	r, err := ruby.Run(t.Context(), `
 		require "io/nonblock"
