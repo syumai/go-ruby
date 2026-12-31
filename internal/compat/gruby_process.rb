@@ -357,7 +357,7 @@ module GuestProcess
 
   def self.wait(pid, flags, publish: true)
     pid = Integer.try_convert(pid) or raise TypeError, "expected an integer pid"
-    flags = 0 if flags.nil?
+    flags = 0 if nil.equal?(flags)
     flags = Integer.try_convert(flags) or raise TypeError, "expected integer flags"
     raise ArgumentError, "unsupported guest wait flags" unless (flags & ~Process::WNOHANG).zero?
     if pid == -1

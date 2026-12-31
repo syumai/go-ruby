@@ -29,7 +29,8 @@ func TestGuestProcesses(t *testing.T) {
  Thread.pass
  begin; Process.wait(pid); rescue Errno::ECHILD; p :reaped; end`, "true\n3\ntrue\n7\ntrue\nnil\ntrue\n9\nnil\ntrue\n:reaped\n"},
 		{`pid = Process.spawn("ruby", "-e", "exit 4")
- p Process.waitpid(pid, Process::WNOHANG)
+ flags = Class.new(BasicObject) { def to_int = ::Process::WNOHANG }.new
+ p Process.waitpid(pid, flags)
  Thread.pass
  p Process.waitpid2(pid, Process::WNOHANG).last.exitstatus
  IO.pipe do |reader,writer|
