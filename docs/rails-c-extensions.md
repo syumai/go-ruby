@@ -1406,6 +1406,26 @@ sqlite3 は `ff906cf`、Nokogiri は `5300186`、他の 6 件は `2b165db` の�
 各モードで **38,743 件中 38,513 件成功**、失敗 0 件、14 件エラー、
 213 件スキップ・省略、3 件保留。
 
+### HTML5 の文字コード変換と 13 件の再検証
+
+ruby-wasm [20c4f40](https://github.com/syumai/ruby-wasm/commit/20c4f40) で
+ISO-8859-8-I を ISO-8859-8 の別名として登録し、CRuby の変換テーブル生成器で
+Windows-1258 に対応した。基底文字と声調記号を別々の入力で受け取った場合も合成する。
+rubywasm2go [3f3e4ad](https://github.com/syumai/rubywasm2go/commit/3f3e4ad) に変換し、
+go-ruby `de56033` で同じセッションの 2 回の Eval の間に GC を挟んで検証した。
+
+13 件すべての固定リリースを再ビルドし、各モードで全 588 ファイルの読み込みと
+ネイティブ登録を確認した。上流テストと C ソースは無変更。
+**各 38,743 件中 38,523 件成功**、失敗 0 件、エラー 14 件、
+スキップ・省略 203 件、保留 3 件。前回結果の流用はない。
+
+Nokogiri は各 3,085 件、10,883 アサーション。
+以前の link 詳細ログと両モードの全テスト名を照合し、2 文字コードの各 5 件が
+スキップから成功に変わった。以降は両モードの詳細ログを保存する。
+`npm test`、生成物とライセンスの照合、Go テスト、互換試験 67 件、
+Nokogiri 個別試験、Rails 統合試験（各 19 API と Active Support・Active Record）、
+集計処理の単体試験 24 件と `--audit --compare --compare-cases` が通過した。
+
 ### 上流テストの最新集計
 
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
@@ -1426,7 +1446,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 5054 / 0 / 0 / 0 / 1 | 5054 / 0 / 0 / 0 / 1 |
 | [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
-| [ ] nokogiri 1.20.0 | 3085 / 0 / 0 / 131 / 0 | 3085 / 0 / 0 / 131 / 0 |
+| [ ] nokogiri 1.20.0 | 3085 / 0 / 0 / 121 / 0 | 3085 / 0 / 0 / 121 / 0 |
 | [ ] sqlite3 2.12.0 | 465 / 0 / 0 / 27 / 0 | 465 / 0 / 0 / 27 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
@@ -1469,16 +1489,15 @@ date のアサーションは各 162,807 件、io-console は各 150 件。
 - **sqlite3** は fork 10 件、Ractor 対応ビルド 10 件、文字列長制限 7 件がスキップ。ネイティブ接続ではホストファイルを開く ATTACH と任意の拡張ロードを許可していない。
 - **openssl** は AES-GCM のタグ長指定と鍵ログの通知にエラーが残る。省略された 2 件は FIPS モード専用。
 - **bootsnap** は fork、所有者判定、YJIT などに未対応部分がある。
-- **nokogiri** は HTML5 の複製上限のテストも成功した。上流のスキップが 131 件残る。
+- **nokogiri** は HTML5 の複製上限のテストも成功した。上流のスキップが 121 件残る。
 
 再現手順は [テストランナーの説明](../compat/README.md) を参照。
-各 VM のメモリ上限は 1 GiB。今回の ffi は全体実行のみ。Nokogiri の seed は link が 65264、load が 28841、sqlite3 と Bootsnap は seed 60866 で実行した。
+各 VM のメモリ上限は 1 GiB。今回の ffi は全体実行のみ。Nokogiri の seed は両モードとも 55924、sqlite3 と Bootsnap は seed 60866 で実行した。
 
 ```sh
 make gruby
 python3 compat/gem_suites.py --timeout 2400 --rbs-jobs 2 --parallel-modes --seed 60866 \
   date bigdecimal json io-console openssl prism rbs msgpack nio4r ffi bootsnap sqlite3
-python3 compat/gem_suites.py --timeout 2400 --parallel-modes --seed 65264 nokogiri
-python3 compat/gem_suites.py --timeout 2400 --parallel-modes --seed 28841 nokogiri
+python3 compat/gem_suites.py --timeout 2400 --parallel-modes --seed 55924 nokogiri
 python3 compat/gem_report.py --audit --compare
 ```
