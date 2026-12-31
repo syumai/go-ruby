@@ -96,3 +96,44 @@ func (f *guestFS) openGuest(name string, flags int, perm os.FileMode) (base.File
 	}
 	return f.FS.OpenFile(name, flags, perm)
 }
+
+// Flock implements base.LockFS only for handles owned by the guest's
+// memory filesystem. The MemFS checks the handle's origin before locking.
+func (f *guestFS) Flock(file base.File, how int) error {
+	mem, ok := f.memoryFor(".")
+	if !ok {
+		return syscall.ENOTSUP
+	}
+	return mem.Flock(file, how)
+}
+
+// Fd_flock returns negative WASI errno values. Never wait in the host or
+// pass standard streams and host-backed descriptors to the POSIX extension.
+func (r *Reactor) tryFlock(fd int, mode string) response {
+	if fd < 3 || fd > 1<<31-1 {
+		return response{"error": "ENOTSUP"}
+	}
+	if _, host := r.wasi.HostDescriptor(int32(fd)); host {
+		return response{"error": "ENOTSUP"}
+	}
+	var lock int32
+	switch mode {
+	case "unlock":
+	case "shared":
+		lock = 1
+	case "exclusive":
+		lock = 2
+	default:
+		return response{"error": "EINVAL"}
+	}
+	switch r.wasi.Fd_flock(r.m.g, int32(fd), lock, 0) {
+	case 0:
+		return response{"value": 0}
+	case -6:
+		return response{"error": "EAGAIN"}
+	case -8:
+		return response{"error": "EBADF"}
+	default:
+		return response{"error": "ENOTSUP"}
+	}
+}

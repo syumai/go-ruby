@@ -91,6 +91,13 @@ func TestGuestHardLinks(t *testing.T) {
     raise unless File.stat("/tmp/b").nlink == 1
     if File.directory?("/data")
       File.write("/data/file","disk")
+      File.open("/data/file") do |disk|
+        begin
+          disk.flock(File::LOCK_SH | File::LOCK_NB)
+          raise "host lock accepted"
+        rescue Errno::ENOTSUP
+        end
+      end
       [["/tmp/b","/data/new"],["/data/file","/tmp/new"],["/data/file","/data/alias"]].each do |src,dst|
         begin
           File.link(src,dst)

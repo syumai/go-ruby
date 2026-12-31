@@ -31,6 +31,7 @@ type guestFS struct {
 	sendMail  func(string, []string, []byte) error
 
 	checkModes bool
+	tryFlock   func(int, string) response
 }
 
 func (f *guestFS) Close() error {

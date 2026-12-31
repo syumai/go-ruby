@@ -188,6 +188,11 @@ Hard links share contents and metadata within one guest. The first write
 detaches the inode from the immutable application image. Hard links to,
 from or within the host-backed `/data` mount are denied.
 
+`File#flock` uses the guest memory filesystem's advisory locks. Shared and
+exclusive locks cover all names of the same inode. Closing the open file
+releases its lock. Nonblocking requests return false on contention. Blocking
+requests retry cooperatively. Host-backed files are unsupported.
+
 ## Exporting bundled licenses
 
 ```sh

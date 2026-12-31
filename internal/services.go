@@ -139,6 +139,11 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	}
 	var text string
 	switch q.Op {
+	case "flock":
+		if f.tryFlock == nil {
+			return f.respond(name, flags, response{"error": "ENOTSUP"})
+		}
+		return f.respond(name, flags, f.tryFlock(q.ID, q.Mode))
 	case "chmod":
 		return f.respond(name, flags, f.chmodGuest(q.Payload, q.ID))
 	case "ruby":

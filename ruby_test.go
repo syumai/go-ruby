@@ -130,11 +130,18 @@ File.open("/tmp/metadata", "w") do |file|
     raise "mode change silently accepted"
   rescue Errno::ENOTSUP, Errno::ENOSYS
   end
-  begin
-    file.flock(File::LOCK_EX | File::LOCK_NB)
-    raise "unsupported lock silently acquired"
-  rescue Errno::ENOTSUP
+  File.link(file.path, "/tmp/metadata-link")
+  File.open("/tmp/metadata-link") do |other|
+    raise unless file.flock(File::LOCK_EX | File::LOCK_NB) == 0
+    raise unless other.flock(File::LOCK_SH | File::LOCK_NB) == false
+    raise unless file.flock(File::LOCK_UN) == 0
+    lock = Object.new
+    def lock.to_int = File::LOCK_SH
+    raise unless other.flock(lock) == 0
+    raise unless file.flock(File::LOCK_SH | File::LOCK_NB) == 0
+    raise unless file.flock(File::LOCK_EX | File::LOCK_NB) == false
   end
+  raise unless file.flock(File::LOCK_EX | File::LOCK_NB) == 0
   begin
     file.flock(123)
     raise "invalid lock accepted"

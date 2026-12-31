@@ -120,16 +120,32 @@ class IO
   end
 end
 
-# WASI lacks advisory locking. CRuby's fallback reports EINVAL even for
-# valid operations. Report unsupported locks so callers such as RubyGems
-# can apply their own fallback without assuming a lock was acquired.
 module WASIFileOperations
+  # WASI preview1 lacks flock. Retry contended locks on the Ruby side so
+  # another guest fiber can release its descriptor between attempts.
   def flock(operation)
-    super
+    flags = Integer.try_convert(operation) or raise TypeError, "expected an integer lock operation"
+    super(flags)
   rescue Errno::EINVAL
-    raise unless Integer === operation &&
-      [File::LOCK_SH, File::LOCK_EX, File::LOCK_UN].include?(operation & ~File::LOCK_NB)
-    raise Errno::ENOTSUP, "flock"
+    mode = case flags & ~File::LOCK_NB
+           when File::LOCK_SH then "shared"
+           when File::LOCK_EX then "exclusive"
+           when File::LOCK_UN then "unlock"
+           else raise
+           end
+    require "go_services"
+    flush unless closed?
+    loop do
+      result = GoServices.request(op: "flock", id: fileno, mode: mode)
+      case result["error"]
+      when nil then return 0
+      when "EAGAIN"
+        return false unless (flags & File::LOCK_NB).zero?
+        sleep 0.01
+      when "EBADF" then raise Errno::EBADF, "flock"
+      else raise Errno::ENOTSUP, "flock"
+      end
+    end
   end
 
   # WASI has no ownership setter. Preserve existing metadata only when
