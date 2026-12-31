@@ -602,6 +602,7 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(mOSSL, "__store_verify", g_store_verify, 4);
   rb_define_singleton_method(mOSSL, "__store_constants", g_store_constants, 0);
   rb_define_singleton_method(mOSSL, "__ssl_constants", g_ssl_constants, 0);
+  rb_define_singleton_method(mOSSL, "__tls_defaults", g_tls_defaults, 3);
   rb_define_singleton_method(mOSSL, "__tls_options", g_tls_options, 0);
   rb_define_singleton_method(mOSSL, "__tls_check", g_tls_check, 2);
   rb_define_singleton_method(mOSSL, "__bn", g_bn_call, 4);

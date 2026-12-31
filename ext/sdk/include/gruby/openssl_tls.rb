@@ -358,7 +358,28 @@ module OpenSSL::SSL
       raise TypeError, "expected DH parameters" unless OpenSSL::PKey::DH === value
       @tmp_dh = value
     end
-    attr_reader :ca_path, :min_version, :max_version
+    # Read only the guest's TLS defaults. Do not activate providers, engines,
+    # certificate paths or other process-wide OpenSSL configuration.
+    def self.system_defaults
+      path = ENV["OPENSSL_CONF"]
+      return unless path && File.file?(path)
+      config = OpenSSL::Config.new(path)
+      section = "default"
+      %w[openssl_conf ssl_conf system_default].each do |key|
+        section = config[section][key]
+        return unless section
+      end
+      fields = config[section].transform_keys(&:downcase)
+      options = fields["options"]&.split(",")&.map(&:strip)&.join(",")
+      OpenSSL.__tls_defaults(options, fields["minprotocol"], fields["maxprotocol"])
+    rescue ArgumentError => error
+      raise OpenSSL::ConfigError, error.message
+    end
+    SYSTEM_DEFAULTS = (system_defaults || [DEFAULT_OPTIONS, nil, nil]).freeze
+    private_constant :SYSTEM_DEFAULTS
+    attr_reader :ca_path
+    def min_version = defined?(@min_version) ? @min_version : SYSTEM_DEFAULTS[1]
+    def max_version = defined?(@max_version) ? @max_version : SYSTEM_DEFAULTS[2]
     VERSIONS = {SSL3: SSL3_VERSION, TLS1: TLS1_VERSION, TLS1_1: TLS1_1_VERSION,
                 TLS1_2: TLS1_2_VERSION, TLS1_3: TLS1_3_VERSION}.freeze
     def min_version=(value)
@@ -411,7 +432,7 @@ module OpenSSL::SSL
     ensure
       OpenSSL.__tls(id, 0, nil) if id
     end
-    def options = @options || DEFAULT_OPTIONS
+    def options = @options || SYSTEM_DEFAULTS[0]
     def options=(mask)
       @options = mask || OP_ALL
     end

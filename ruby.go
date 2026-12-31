@@ -171,7 +171,9 @@ func (s *Session) eval(ctx context.Context, code, filename string, script bool) 
 	s.out.Reset()
 	s.err.Reset()
 	if s.child != nil {
-		ctx = internal.WithChild(ctx, s.child)
+		var finish func()
+		ctx, finish = internal.WithChild(ctx, s.child)
+		defer finish()
 	}
 	raw, err := s.vm.Eval(ctx, code, filename, script)
 	r := Result{Stdout: s.out.String(), Stderr: s.err.String()}
@@ -212,7 +214,9 @@ func (s *Session) Close(ctx context.Context) (Result, error) {
 	s.out.Reset()
 	s.err.Reset()
 	if s.child != nil {
-		ctx = internal.WithChild(ctx, s.child)
+		var finish func()
+		ctx, finish = internal.WithChild(ctx, s.child)
+		defer finish()
 	}
 	raw, err := s.vm.Close(ctx)
 	r := Result{Stdout: s.out.String(), Stderr: s.err.String()}

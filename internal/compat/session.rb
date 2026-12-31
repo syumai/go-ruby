@@ -27,8 +27,14 @@ class IO
 
     def take_child_end
       io, @child_end = @child_end, nil
-      io || raise(IOError, "pipe already redirected")
+      raise IOError, "pipe already redirected" unless io
+      @redirected_writer = io if @writing
+      io
     end
+
+    # Closing the parent's writer does not imply EOF while its child
+    # still holds the redirected write end of this guest pipe.
+    def guest_writer_closed? = closed? && (!@redirected_writer || @redirected_writer.closed?)
 
     def wait_priority(timeout = nil)
       super
@@ -72,7 +78,7 @@ class IO
     ensure
       File.unlink(path)
     end
-    reader.define_singleton_method(:guest_readable?) { !eof? || writer.closed? }
+    reader.define_singleton_method(:guest_readable?) { !eof? || writer.guest_writer_closed? }
     reader.define_singleton_method(:guest_writable?) { false }
     writer.define_singleton_method(:guest_readable?) { false }
     writer.define_singleton_method(:guest_writable?) { reader.closed? || stat.size - reader.guest_offset < 65536 }
@@ -86,9 +92,9 @@ class IO
       end
       write(bytes.byteslice(0, [available, 0].max))
     end
-    reader.define_singleton_method(:writer_closed?) { writer.closed? }
+    reader.define_singleton_method(:writer_closed?) { writer.guest_writer_closed? }
     reader.define_singleton_method(:read_nonblock) do |length, buffer = nil, exception: true|
-      if !writer.closed? && eof? && length > 0
+      if !writer.guest_writer_closed? && eof? && length > 0
         raise IO::EAGAINWaitReadable if exception
         next :wait_readable
       end

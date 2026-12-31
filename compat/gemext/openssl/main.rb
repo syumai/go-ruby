@@ -3,7 +3,7 @@ raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("openssl") == "4.1.0"
 raise unless OpenSSL.errors == [] && [true, false].include?(OpenSSL.fips_mode)
 raise unless OpenSSL::Cipher.ciphers.include?("aes-128-gcm")
-[OpenSSL.method(:__tls), OpenSSL.method(:errors), OpenSSL.method(:fips_mode),
+[OpenSSL.method(:__tls_defaults), OpenSSL.method(:__tls), OpenSSL.method(:errors), OpenSSL.method(:fips_mode),
  OpenSSL.method(:fixed_length_secure_compare), OpenSSL::Random.method(:random_bytes),
  OpenSSL::KDF.method(:__native_pbkdf2_hmac), OpenSSL::KDF.method(:__native_hkdf),
  OpenSSL::HMAC.method(:__native_digest), OpenSSL::PKey.method(:__native_read)].each do |m|
@@ -703,6 +703,34 @@ begin
 rescue OpenSSL::ASN1::ASN1Error
   raise unless events == [[0, 0, 2, 2, true, :UNIVERSAL, 16]]
 end
+previous = ENV["OPENSSL_CONF"]
+begin
+  guest_conf = "/tmp/tls-guest.cnf"
+  ENV["OPENSSL_CONF"] = guest_conf
+  File.write(guest_conf, <<~CONF)
+    openssl_conf = guest
+    [guest]
+    ssl_conf = contexts
+    [contexts]
+    system_default = defaults
+    [defaults]
+    Options = -SessionTicket, -Compression
+    MinProtocol = TLSv1.2
+    MaxProtocol = TLSv1.3
+  CONF
+  opts, min, max = OpenSSL::SSL::SSLContext.system_defaults
+  raise "guest session ticket option" if (opts & OpenSSL::SSL::OP_NO_TICKET).zero?
+  raise "guest protocol bounds" unless [min, max] == [OpenSSL::SSL::TLS1_2_VERSION, OpenSSL::SSL::TLS1_3_VERSION]
+  begin
+    OpenSSL.__tls_defaults("Certificate=/tmp/ignored", nil, nil)
+    raise "unexpected config command"
+  rescue ArgumentError
+  end
+ensure
+  ENV["OPENSSL_CONF"] = previous
+  File.unlink(guest_conf) if File.exist?(guest_conf)
+end
+
 config = OpenSSL::Config.parse("[guest]\nbase=example.org\nname=www.$base\n")
 raise unless config["guest"]["name"] == "www.example.org"
 [".include /etc/hosts", "foo=\u0024ENV::HOME", ".pragma abspath:on", "x=a\\\n.include other"].each do |text|

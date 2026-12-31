@@ -9,24 +9,122 @@ import (
 )
 
 type childKey struct{}
+type parentKey struct{}
 type ChildRunner func(context.Context, string) (map[string]any, error)
 
-func WithChild(ctx context.Context, run ChildRunner) context.Context {
-	return context.WithValue(ctx, childKey{}, run)
+// Only the parent evaluator accesses pending. A child can exchange messages
+// with its immediate parent, never with another session or a host socket.
+type childScope struct {
+	run     ChildRunner
+	next    int
+	pending map[int]*childRelay
 }
+type childRelay struct {
+	out    chan response
+	in     chan string
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func WithChild(ctx context.Context, run ChildRunner) (context.Context, func()) {
+	scope := &childScope{run: run, pending: make(map[int]*childRelay)}
+	return context.WithValue(ctx, childKey{}, scope), func() {
+		for _, relay := range scope.pending {
+			relay.stop()
+		}
+	}
+}
+
+func (r *childRelay) stop() {
+	r.cancel()
+	<-r.done
+}
+
 func (f *guestFS) childProcess(name string, flags int, q serviceRequest) (base.File, error) {
 	ctx := f.db.ctx
-	run, ok := ctx.Value(childKey{}).(ChildRunner)
+	scope, ok := ctx.Value(childKey{}).(*childScope)
 	if !ok {
 		return nil, os.ErrPermission
 	}
-	code, err := base64.StdEncoding.DecodeString(q.Payload)
-	if err != nil {
+	if q.Action == "socket" {
+		parent, _ := ctx.Value(parentKey{}).(*childRelay)
+		if parent == nil || len(q.Payload) > 96<<10 {
+			return nil, os.ErrPermission
+		}
+		select {
+		case parent.out <- response{"socket": q.Payload}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		select {
+		case data := <-parent.in:
+			return f.respond(name, flags, response{"data": data})
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	id := q.ID
+	var relay *childRelay
+	switch q.Action {
+	case "resume", "cancel":
+		relay = scope.pending[id]
+		if relay == nil || len(q.Payload) > 96<<10 {
+			return nil, os.ErrInvalid
+		}
+		if q.Action == "cancel" {
+			delete(scope.pending, id)
+			relay.stop()
+			return f.respond(name, flags, response{})
+		}
+		select {
+		case relay.in <- q.Payload:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	case "", "start":
+		code, err := base64.StdEncoding.DecodeString(q.Payload)
+		if err != nil {
+			return nil, os.ErrInvalid
+		}
+		run := func(child context.Context, parent *childRelay) response {
+			result, err := scope.run(context.WithValue(child, parentKey{}, parent), string(code))
+			if err != nil {
+				return response{"error": err.Error()}
+			}
+			return result
+		}
+		if q.Action == "" {
+			return f.respond(name, flags, run(ctx, nil))
+		}
+		if len(scope.pending) >= 8 {
+			return nil, os.ErrPermission
+		}
+		child, cancel := context.WithCancel(ctx)
+		relay = &childRelay{make(chan response), make(chan string), cancel, make(chan struct{})}
+		scope.next++
+		id = scope.next
+		scope.pending[id] = relay
+		go func() {
+			defer close(relay.done)
+			result := run(child, relay)
+			select {
+			case relay.out <- result:
+			case <-child.Done():
+			}
+		}()
+	default:
 		return nil, os.ErrInvalid
 	}
-	result, err := run(ctx, string(code))
-	if err != nil {
-		result = response{"error": err.Error()}
+	select {
+	case result := <-relay.out:
+		if _, waiting := result["socket"]; waiting {
+			result["id"] = id
+		} else {
+			delete(scope.pending, id)
+			relay.stop()
+		}
+		return f.respond(name, flags, result)
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	return f.respond(name, flags, result)
 }

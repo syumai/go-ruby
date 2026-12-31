@@ -40,7 +40,7 @@ if name == "openssl"
              OpenSSL::ASN1.method(:__decode), OpenSSL::ASN1.method(:__encode),
              OpenSSL::X509.method(:__certificate), OpenSSL::X509.method(:__request),
              OpenSSL::PKey.method(:__signature), OpenSSL.method(:__config),
-             OpenSSL.method(:__bn), OpenSSL.method(:__tls), OpenSSL::PKey.method(:__derive), OpenSSL::PKey.method(:__compare),
+             OpenSSL.method(:__bn), OpenSSL.method(:__tls_defaults), OpenSSL.method(:__tls), OpenSSL::PKey.method(:__derive), OpenSSL::PKey.method(:__compare),
              OpenSSL::PKey.method(:__param), OpenSSL::PKey.method(:__generate),
              OpenSSL::PKey.method(:__export), OpenSSL::PKey.method(:__rsa_public),
              OpenSSL::PKey.method(:__generate_progress), OpenSSL::PKey.method(:__operate)]

@@ -3,10 +3,18 @@ package ruby
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestGuestProcesses(t *testing.T) {
 	for _, test := range []struct{ script, want string }{
+		{`require "open3"
+ ["-", "--"].each do |separator|
+   args = separator == "-" ? ["-"] : ["--", "-"]
+   out, err, status = Open3.capture3("ruby", "-rjson", *args, "49152", "-w", stdin_data: 'puts $0, ARGV, JSON.generate([1])')
+   raise err unless status.success?
+   print out
+ end`, "-\n49152\n-w\n[1]\n-\n49152\n-w\n[1]\n"},
 		{`out = %x(/usr/local/bin/ruby -Ilib -e 'print "tea"; exit 7')
  p out, $?.exitstatus, out.encoding == Encoding.default_external
  p Kernel.send(:"\x60", "ruby -e 'print 123'")
@@ -274,5 +282,70 @@ func TestGuestProcessMetadata(t *testing.T) {
 `, Config{GuestProcesses: true})
 	if err != nil || r.Status != 0 {
 		t.Fatal(r, err)
+	}
+}
+
+func TestGuestChildTCP(t *testing.T) {
+	r, err := Run(context.Background(), `
+require "socket"
+require "open3"
+TCPServer.open("127.0.0.1", 0) do |server|
+  worker = Thread.new do
+    sock = server.accept
+    sock.write(sock.read(70001).reverse)
+    sock.close
+  end
+  script = <<~'RUBY'
+    begin
+      TCPSocket.new("192.0.2.1", ARGV.first.to_i)
+      raise "unexpected external connection"
+    rescue NotImplementedError
+    end
+    client = TCPSocket.new("localhost", ARGV.first.to_i)
+    data = "a" * 70000 + "b"
+    client.write(data)
+    client.close_write
+    raise "bad reply" unless client.read == data.reverse
+    client.close
+    puts "ok"
+  RUBY
+  out, err, status = Open3.capture3("ruby", "-rsocket", "-", server.local_address.ip_port.to_s, stdin_data: script)
+  raise err unless status.success?
+  print out
+  worker.join
+end
+`, Config{GuestProcesses: true})
+	if err != nil || r.Status != 0 || r.Stdout != "ok\n" {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestGuestChildRelayCancellation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	r, err := Run(ctx, `
+require "go_services"
+script = %q{require "go_services"; GoServices.request(op: "ruby", action: "socket", payload: "pending")}
+reply = GoServices.request(op: "ruby", action: "start", payload: [script].pack("m0"))
+puts reply.fetch("socket")
+# End the evaluation without responding to the waiting child.
+`, Config{GuestProcesses: true})
+	if err != nil || r.Status != 0 || r.Stdout != "pending\n" || ctx.Err() != nil {
+		t.Fatalf("%+v %v %v", r, err, ctx.Err())
+	}
+}
+
+func TestGuestChildConfig(t *testing.T) {
+	r, err := Run(context.Background(), `
+require "open3"
+File.write("/tmp/child.cnf", "guest")
+File.write("/tmp/hidden", "private")
+script = 'puts File.read(ENV.fetch("OPENSSL_CONF")), File.exist?("/tmp/hidden")'
+out, err, status = Open3.capture3({"OPENSSL_CONF"=>"/tmp/child.cnf"}, "ruby", "-e", script)
+raise err unless status.success?
+print out
+`, Config{GuestProcesses: true})
+	if err != nil || r.Status != 0 || r.Stdout != "guest\nfalse\n" {
+		t.Fatalf("%+v %v", r, err)
 	}
 }

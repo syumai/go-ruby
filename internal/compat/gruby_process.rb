@@ -19,7 +19,13 @@ module GuestProcess
 
   def self.run(code)
     require "go_services"
-    reply = GoServices.request(op: "ruby", payload: [code].pack("m0"))
+    listeners = BasicSocket::BINDINGS[:tcp].select { |_, s| s.respond_to?(:enqueue, true) && s.respond_to?(:accept) } if defined?(BasicSocket::BINDINGS)
+    reply = if listeners && !listeners.empty?
+      require_relative "gruby_socket/parent"
+      SocketRelay.new(listeners).run(code)
+    else
+      GoServices.request(op: "ruby", payload: [code].pack("m0"))
+    end
     raise IOError, reply["error"] if reply["error"]
     %w[stdout stderr extra].each { |key| reply[key] = reply.fetch(key).unpack1("m0") }
     reply
@@ -190,7 +196,7 @@ module GuestProcess
     # options that refer to files inside the guest.
     # The base reactor boots without RubyGems or diagnostic plugins.
     # --disable=all additionally suppresses inherited Ruby options.
-    switches = args.take_while { |arg| String === arg && arg.start_with?("-") && arg != "--" }
+    switches = args.take_while { |arg| String === arg && arg.start_with?("-") && arg != "--" && arg != "-" }
     if env["RUBYOPT"] && !switches.intersect?(%w[--disable=all --disable=rubyopt])
       require "shellwords"
       options = Shellwords.split(env["RUBYOPT"])
@@ -203,12 +209,23 @@ module GuestProcess
     search = false
     setup = +"ENV.update(#{env.inspect})\n"
     setup << snapshot
+    # Ruby -ropenssl reads its configuration before the script starts.
+    # Carry an explicitly named temporary guest file, never its siblings.
+    if (config = env["OPENSSL_CONF"]) && String === config
+      file = File.expand_path(config, cwd)
+      if file.start_with?("/tmp/") && File.file?(file) && File.realpath(file) == file
+        bytes = File.binread(file, 65536) || "".b
+        raise IOError, "guest TLS configuration too large" if bytes.bytesize > 65535
+        setup << "require 'fileutils'\nFileUtils.mkdir_p(#{File.dirname(file).dump})\n"
+        setup << "File.binwrite(#{file.dump}, [#{bytes.unpack1("H*").dump}].pack('H*'))\n"
+      end
+    end
     setup << "Dir.chdir(#{cwd.dump})\n"
     setup << "GuestProcess.fd = #{Integer(fd)}\n" if fd
-    while (arg = args.first) && arg.start_with?("-")
+    while (arg = args.first) && arg != "-" && arg.start_with?("-")
       args.shift
       case arg
-      when "-", "--" then break
+      when "--" then break
       when "-S" then search = true
       when "-w" then setup << "$VERBOSE = true\n"
       when "-W0" then setup << "$VERBOSE = nil\n"
@@ -227,7 +244,10 @@ module GuestProcess
       else raise ArgumentError, "unsupported Ruby option #{arg}"
       end
     end
+    # A lone dash consumes the script slot. The rest belongs to ARGV,
+    # including option-looking strings or numbers after stdin.
     path = source.empty? ? args.shift : "-e"
+    path = nil if path == "-"
     paths = paths.flat_map { |path| path.split(File::PATH_SEPARATOR) }
     paths.concat(env.fetch("RUBYLIB", "").to_s.split(File::PATH_SEPARATOR))
     setup << "$LOAD_PATH.unshift(*#{paths.inspect})\nARGV.replace(#{args.inspect})\n"
@@ -294,9 +314,16 @@ module GuestProcess
       writer.define_singleton_method(:close) do
         unless closed?
           super()
-          if task = pending.delete(pid)
-            status = task.call
-            pending[pid] = -> { status }
+          if task = pending[pid]
+            # Socket traffic can resume Process::Waiter before this call
+            # returns. Keep the pid visible until its status is ready.
+            pending[pid] = :running
+            begin
+              status = task.call
+              pending[pid] = -> { status }
+            ensure
+              pending.delete(pid) if pending[pid] == :running
+            end
           end
         end
       end
@@ -307,6 +334,9 @@ module GuestProcess
   def self.wait(pid, flags)
     raise ArgumentError, "unsupported guest wait flags" unless !flags || flags == 0
     pid = @pending.each_key.first if pid == -1
+    while @pending[pid] == :running
+      raise ThreadError, "child still running" unless Task.suspend { @pending[pid] == :running }
+    end
     task = @pending.delete(pid)
     raise Errno::ECHILD unless task
     [pid, GrubyExtension.__child_status(pid, task.call & 255)]

@@ -514,3 +514,51 @@ static VALUE g_tls_options(VALUE self) {
   return rb_ary_new_from_args(5, LONG2NUM(SSL_OP_ALL),
       LONG2NUM(SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS), LONG2NUM(SSL_OP_NO_COMPRESSION), LONG2NUM(defaults), INT2NUM(level));
 }
+
+// Resolve guest system_default settings on a temporary libssl context.
+// Neither guest command names nor paths reach the native config loader.
+static VALUE g_tls_defaults(VALUE self, VALUE options, VALUE minimum, VALUE maximum) {
+  const char *values[3] = {
+    NIL_P(options) ? NULL : g_cert_text(options),
+    NIL_P(minimum) ? NULL : g_cert_text(minimum),
+    NIL_P(maximum) ? NULL : g_cert_text(maximum)
+  };
+  const char *names[] = {"Options", "MinProtocol", "MaxProtocol"};
+  for (int i = 1; i < 3; ++i)
+    if (values[i] && strcmp(values[i], "TLSv1.2") && strcmp(values[i], "TLSv1.3"))
+      rb_raise(rb_eArgError, "unsupported TLS version in system_default");
+  if (values[0]) {
+    const char *p = values[0];
+    while (*p) {
+      size_t n = strcspn(p, ",");
+      static const char *const allowed[] = {
+        "-SessionTicket", "-Compression", "ServerPreference", "-Renegotiation"
+      };
+      bool known = false;
+      for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); ++i)
+        if (strlen(allowed[i]) == n && !memcmp(p, allowed[i], n)) known = true;
+      if (!known)
+        rb_raise(rb_eArgError, "unsupported TLS option in system_default");
+      p += n;
+      if (*p) ++p;
+    }
+  }
+  ERR_clear_error();
+  SSL_CTX *ctx = SSL_CTX_new(TLS_method());
+  SSL_CONF_CTX *conf = SSL_CONF_CTX_new();
+  int ok = ctx && conf;
+  if (ok) {
+    SSL_CONF_CTX_set_flags(conf, SSL_CONF_FLAG_FILE | SSL_CONF_FLAG_CLIENT | SSL_CONF_FLAG_SERVER);
+    SSL_CONF_CTX_set_ssl_ctx(conf, ctx);
+    for (int i = 0; i < 3 && ok; ++i)
+      if (values[i]) ok = SSL_CONF_cmd(conf, names[i], values[i]) == 2;
+    if (ok) ok = SSL_CONF_CTX_finish(conf) == 1;
+  }
+  long flags = ok ? SSL_CTX_get_options(ctx) : 0;
+  int min = ok ? SSL_CTX_get_min_proto_version(ctx) : 0;
+  int max = ok ? SSL_CTX_get_max_proto_version(ctx) : 0;
+  SSL_CONF_CTX_free(conf);
+  SSL_CTX_free(ctx);
+  if (!ok || (min && max && min > max)) gr_ssl_fail(0);
+  return rb_ary_new_from_args(3, LONG2NUM(flags), min ? INT2NUM(min) : Qnil, max ? INT2NUM(max) : Qnil);
+}

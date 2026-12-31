@@ -387,6 +387,12 @@ module GuestStreamSocket
     raise Errno::EISCONN if @peer
     address = endpoint(host, port)
     server = BasicSocket::BINDINGS[:tcp][address.ip_port]
+    if !server && defined?(GuestProcess) && GuestProcess.respond_to?(:parent_ports) &&
+        GuestProcess.parent_ports&.include?(address.ip_port)
+      require_relative "gruby_socket/parent"
+      extend GuestParentStream
+      return connect_parent(address)
+    end
     raise NotImplementedError, "network sockets unavailable" unless server && server.respond_to?(:enqueue)
     connect_pair(server, @local || endpoint(host, rand(49152..65535)), address, TCPSocket)
   end
