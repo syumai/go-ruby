@@ -62,7 +62,7 @@ Active Record の SQLite メモリ DB も両モードで確認した。
 - [x] json 3.3.2 — `Init_generator` と `Init_parser`。UTF-8 の生成とオプションなしの解析。
 - [x] msgpack 1.8.8 — `Init_msgpack`。12 オブジェクト。Packer#write でゲストの値を符号化。復号と登録型は Wasm 版。
 - [x] ffi 1.17.4 — `Init_ffi_c`。23 オブジェクト。`rbffi_SetupCallParams` と `call_blocking_function`。固定の libc 関数とビルド時に型を指定した関数。
-- [x] sqlite3 2.12.0 — `Init_sqlite3_native`。6 オブジェクト。接続、SQL の準備・実行、バインドと結果取得。メモリ DB に限定。
+- [x] sqlite3 2.12.0 — `Init_sqlite3_native`。6 オブジェクト。Gem 同梱の SQLite 3.55.0 でメモリ DB の接続、SQL の準備・実行、バインドと結果取得。ファイル URI は Wasm の VFS を使用。
 - [x] nokogiri 1.20.0 — `Init_nokogiri`。55 オブジェクト（うち Gumbo 19）。HTML5 の解析・出力、XML・HTML4 のメモリ読み込み、XPath 変換、文字実体の検索、処理命令、XSD・Relax NG 検証。
 - [x] openssl 4.1.0 — `Init_openssl`。34 オブジェクト。PBKDF2、HKDF、scrypt、HMAC、AES、乱数、固定長比較、Digest、BN、PKey、EC、HPKE、OCSP、PKCS#7、SPKI、ASN.1、X.509、Config、ゲスト内 TLS。libssl と libcrypto が必要。
 
@@ -87,7 +87,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | date 3.7.1 | 部分 | 部分 | 上流 date_core.c の暦日・通日・ISO 週日・うるう年判定、曜日・年内通算日・ISO 週の取得。Date の生成、解析、特殊な引数は上流 Wasm 版 |
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |
-| sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、組み込み uint 拡張のロード、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間および Wasm ファイル DB との双方向バックアップ。ファイル DB は Wasm の VFS で再読込 |
+| sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、組み込み uint 拡張のロード、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間および Wasm ファイル DB との双方向バックアップ。dbstat と sqlite_dbpage の読み取り。ファイル DB と file: URI は Wasm の VFS で再読込 |
 | nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性・XML 断片取得、HTML4 実体参照と要素情報。DTD の属性・要素・実体宣言には上流 C の取得関数を、検証には libxml2 を使用。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。XSD・Relax NG は上流 C のメモリ内検証に対応。同一名前空間の XSD の相対 include、同一ディレクトリの XSD import と SAX の外部実体（置換を明示した場合）はゲスト内で解決。ノード順序比較と特殊文字の変換に上流 xml_node.c を使用。XPathContext、XPath・CSS の独自関数、メモリ内 XSLT と EXSLT の一部に対応。名前空間の削除は上流 xml_document.c を使用。隣接テキストの結合と HTML4 出力時の Content-Type 更新は SDK から libxml2 を呼び出す。ノード移動時の名前空間の再宣言、属性内の実体参照、XML 宣言の読み取り、インデント指定は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5 は同梱の Gumbo と上流 gumbo.c・xml_node.c で文書・断片の解析と出力に部分対応。XSLT の外部ファイル参照とネットワークアクセスは許可しない |
 | openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、scrypt、HMAC、AES（GCM・GCM-SIV・CCM・OCB・CBC・CTR・ECB・CFB・OFB・鍵ラップ）、乱数、固定長比較、Digest、BN 演算、RSA・EC・DSA・DH 鍵生成、EC の点演算、HPKE の base モード、OCSP の要求と応答の署名・検証、PKCS#7・S/MIME、Netscape SPKI、鍵の読み込みと暗号化出力、署名・検証、鍵共有、DHKEM・ML-KEM のカプセル化と復号、HMAC 鍵による署名、暗号化・復号、ASN.1、PKCS#12、X.509 証明書と署名要求、Config に上流 C または libcrypto を使用。ゲストの OPENSSL_CONF から TLS 1.2・1.3 の上下限と一部の Options を読み込む。上流の SSL・Buffering と libssl のメモリ BIO でゲスト内 TLS に対応。信頼ストアでの証明書チェーン検証、CRL の署名・検索・失効確認、クライアント証明書の選択、複数の証明書チェーン、TLS の一時鍵取得に対応。セッションの取得、複製、比較、時刻・有効期間の設定、入出力は上流 ossl_ssl_session.c を使用。SNI による証明書選択と ALPN に対応。検証コールバックはストア単体、OCSP、PKCS#7、TLS クライアントで対応。クライアント側でセッションのキャッシュ、生成・削除の通知、統計取得に対応。固定証明書のサーバーでセッションの再開、外部検索、期限切れの処理に対応。クライアントで相手を検証するときは再接続時も検証を実行する。サーバー側の検証コールバックは未対応 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby。VM 内の TCP・UDP とパイプ、OpenSSL 拡張併用時の TLS 1.2・1.3 の監視に対応。libev とホスト FD 操作は未対応 |
@@ -1305,6 +1305,29 @@ Nokogiri は `5300186`、他の 11 件は `2b165db` の結果を使用した。
 237 件スキップ・省略、3 件保留。`--audit --compare --compare-cases`、
 `make test`、`make compat`（67/67）が通過した。
 
+### sqlite3 の同梱エンジンとファイル URI
+
+`ff906cf` で sqlite3 2.12.0 の上流 22 ファイルを変更・除外せず、
+link、load ともに seed 60866 で実行した。各 465 件、855 アサーション、
+**438 件成功**、失敗・エラーなし、27 件スキップ。実装途中の seed 19300 も同数。
+上流ソース 14 ファイルが無変更で、6 オブジェクトすべてを確認した。
+
+上流の `extconf.rb` が Gem に含まれる SQLite 3.55.0 をビルドする。
+`module.o` と `module.so` に外部 SQLite への未解決参照がないことを確認した。
+`Init_sqlite3_native` の定数登録時に SDK が公開する `packaged_version` で、
+ビルド設定と Wasm 側とのバージョン一致を確認する。
+メモリ DB はネイティブで `dbstat` と `sqlite_dbpage` を読み取れる。
+ファイル DB はゲスト側の SQLite に URI フラグを渡す。上流の相対・絶対・
+読み取り専用 URI 3 件と仮想テーブル 2 件がスキップから成功に変わった。
+個別試験で生ページへの書き込み拒否と `licenses -strict` の配布注記を確認した。
+[ビルド要件と制約](../ext/README.md#sqlite-in-memory)を参照。
+
+RBS は `56a9c40`、Nokogiri は `5300186`、他の 10 件は `2b165db` の結果を使用した。
+各モードで **38,706 件中 38,454 件成功**、3 件失敗、14 件エラー、
+232 件スキップ・省略、3 件保留。`--audit --compare --compare-cases`、
+`make test`、`make compat`（67/67）、Rails 統合試験（各モード 19 件と
+Active Support、Active Record）が通過した。
+
 ### 上流テストの最新集計
 
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
@@ -1326,7 +1349,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] ffi 1.17.4 | 5054 / 1 / 0 / 0 / 1 | 5054 / 1 / 0 / 0 / 1 |
 | [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
 | [ ] nokogiri 1.20.0 | 3085 / 0 / 0 / 131 / 0 | 3085 / 0 / 0 / 131 / 0 |
-| [ ] sqlite3 2.12.0 | 465 / 0 / 0 / 32 / 0 | 465 / 0 / 0 / 32 / 0 |
+| [ ] sqlite3 2.12.0 | 465 / 0 / 0 / 27 / 0 | 465 / 0 / 0 / 27 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
 個々の呼び出しでは上表の範囲で Wasm・Ruby・Go への委譲がある。
@@ -1369,7 +1392,7 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
   当時は TLS 1.2 で 5 件失敗、TLS 1.3 が未実行だった。今回の検証では両方とも成功した。
   [上流の UDP テスト](https://github.com/socketry/nio4r/blob/v2.8.1/spec/nio/selectables/udp_socket_spec.rb#L51)
   は書き込み不能なソケットを用意する箇所で `pending` を呼ぶ。
-- **sqlite3** のネイティブ接続ではホストファイルを開く ATTACH と任意の拡張ロードを許可していない。
+- **sqlite3** は fork 10 件、Ractor 対応ビルド 10 件、文字列長制限 7 件がスキップ。ネイティブ接続ではホストファイルを開く ATTACH と任意の拡張ロードを許可していない。
 - **openssl** は AES-GCM のタグ長指定、大域的な FIPS モード変更、鍵ログの通知に失敗が残る。省略された 2 件は FIPS モード専用。
 - **bootsnap** は fork、所有者判定、YJIT などに未対応部分がある。
 - **nokogiri** は HTML5 の複製上限のテストも成功した。上流のスキップが 131 件残る。
