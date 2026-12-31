@@ -514,9 +514,17 @@ passed to `Store#verify`. Each callback runs in the guest after libcrypto
 returns. The SDK verifies the same inputs at a fixed time and replays
 earlier decisions, checking the preverification result, error and depth.
 This costs one extra verification pass per callback, up to 128 callbacks.
-A callback's context expires on return. TLS rejects stores with a custom
-verification callback because it cannot run that callback during the
-handshake.
+A callback's context expires on return. A TLS client can use
+`SSLContext#verify_callback` or the store's verification callback.
+The SDK uses libssl's retry mechanism to pause verification, pass a
+snapshot of the current certificate and chain into the guest and resume
+with its decision. Server-side verification callbacks are unsupported.
+
+For SNI and ALPN, libssl pauses at ClientHello while guest Ruby selects
+the server context, credentials and protocol. The SDK limits each
+extension to 16 KiB and checks that the selected protocol was offered.
+Each SSL connection owns its callback state. The upstream C accessor
+returns the negotiated protocol.
 
 When a server requests a client certificate, libssl can suspend the
 handshake. The guest `client_cert_cb` receives the socket, can inspect
