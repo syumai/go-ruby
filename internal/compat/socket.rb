@@ -119,6 +119,21 @@ class BasicSocket < IO
     Addrinfo.new("127.0.0.1", port, UDPSocket === self ? Socket::SOCK_DGRAM : Socket::SOCK_STREAM)
   end
 
+  def bind_unix(path)
+    check_open
+    raise Errno::EINVAL if @bound
+    path = File.path(path)
+    raise Errno::ENOENT if path.empty?
+    Socket.sockaddr_un(path)
+    key = File.expand_path(path)
+    raise Errno::EADDRINUSE if BINDINGS[:unix].key?(key) || File.exist?(key) || File.symlink?(key)
+    raise Errno::ENOENT unless File.directory?(File.dirname(key))
+    @local = Addrinfo.unix(key)
+    @bound = :unix
+    BINDINGS[:unix][key] = self
+    0
+  end
+
   def bind_guest(kind, host, port)
     check_open
     raise Errno::EINVAL if @bound
@@ -402,6 +417,7 @@ module GuestStreamSocket
     raise Errno::EISCONN if @peer
     server = BasicSocket::BINDINGS[:unix][File.expand_path(path)]
     raise Errno::ENOENT unless server
+    raise Errno::ECONNREFUSED unless GuestListener === server
     connect_pair(server, Addrinfo.unix(""), server.local_address, UNIXSocket)
   end
 
@@ -554,6 +570,20 @@ class Socket < BasicSocket
         socket.close if block_given?
       end
     end
+    def unix_server_socket(path)
+      server = new(AF_UNIX, SOCK_STREAM)
+      begin
+        server.bind(Addrinfo.unix(File.path(path)))
+        server.listen(SOMAXCONN)
+        return server unless block_given?
+        yield server
+      rescue Exception
+        server.close
+        raise
+      ensure
+        server.close if block_given?
+      end
+    end
     def sockaddr_un(path)
       raise ArgumentError, "invalid UNIX address" if path.include?("\0") || path.bytesize > 107
       [AF_UNIX, path].pack("SZ108")
@@ -576,7 +606,7 @@ class Socket < BasicSocket
 
   def bind(address)
     raise Errno::EAFNOSUPPORT unless address.afamily == @family
-    raise NotImplementedError unless @family == AF_INET
+    return bind_unix(address.unix_path) if @family == AF_UNIX
     bind_guest(:tcp, *address.ip_unpack)
   end
 
@@ -614,15 +644,24 @@ end
 class UNIXServer < UNIXSocket
   include GuestListener
   def initialize(path)
-    path = File.expand_path(path)
-    raise Errno::EADDRINUSE if BINDINGS[:unix].key?(path)
     @family = Socket::AF_UNIX
-    @local = Addrinfo.unix(path)
-    @bound = :unix
-    BINDINGS[:unix][path] = self
+    bind_unix(path)
     listen(Socket::SOMAXCONN)
   end
 end
+
+# Guest endpoints have no host inode. Resolve live bindings in the same
+# namespace as UNIXSocket, preserving normal IO and filesystem queries.
+module GuestSocketPaths
+  def socket?(path)
+    io = IO.try_convert(path)
+    return super(io) if io
+    path = File.path(path)
+    BasicSocket::BINDINGS[:unix].key?(File.expand_path(path)) || super(path)
+  end
+end
+File.singleton_class.prepend(GuestSocketPaths)
+FileTest.singleton_class.prepend(GuestSocketPaths)
 
 # Route guest endpoints through the same readiness predicate for Kernel,
 # IO.select and the upstream NIO Ruby selector.

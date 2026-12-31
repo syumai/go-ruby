@@ -138,3 +138,47 @@ Resolv::DNS.open(nameserver: ["127.0.0.1"]) do |resolver|
   raise unless resolver.getname("127.0.0.1").to_s == "localhost"
   raise unless resolver.getaddresses("missing.invalid").empty?
 end
+
+# Both UNIX server APIs share the guest binding and accept queue.
+path = "/tmp/stream.sock"
+result = Socket.unix_server_socket(path) do |listener|
+  raise unless listener.instance_of?(Socket) && File.socket?(path)
+  raise unless FileTest.socket?("/tmp/./stream.sock")
+  [:to_str, :to_path].each do |conversion|
+    wrapper = Class.new(BasicObject) { define_method(conversion) { path } }.new
+    raise unless File.socket?(wrapper) && FileTest.socket?(wrapper)
+  end
+  begin
+    UNIXServer.new(path)
+    raise "duplicate UNIX binding"
+  rescue Errno::EADDRINUSE
+  end
+  UNIXSocket.open(path) do |client|
+    peer, address = listener.accept
+    raise unless peer.instance_of?(Socket) && address.afamily == Socket::AF_UNIX
+    client.write("ping")
+    raise unless peer.read(4) == "ping"
+    peer.write("pong")
+    raise unless client.read(4) == "pong"
+    peer.close
+  end
+  :done
+end
+raise unless result == :done && !File.socket?(path)
+begin
+  Socket.unix_server_socket(path) { raise IOError }
+rescue IOError
+end
+raise if File.socket?(path)
+listener = Socket.unix_server_socket(path)
+raise unless File.socket?(path)
+listener.close
+raise if File.socket?(path)
+File.write(path, "existing")
+begin
+  Socket.unix_server_socket(path)
+  raise "overwrote guest file"
+rescue Errno::EADDRINUSE
+end
+raise unless File.read(path) == "existing" && !File.socket?(path)
+File.unlink(path)
