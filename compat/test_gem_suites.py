@@ -238,7 +238,8 @@ class UpstreamReports(unittest.TestCase):
         origin = "/gruby_entry_" + "a" * 64 + ".rb"
         lines = [marker + origin] + [
             f"UPSTREAM_NATIVE nokogiri {name} {origin}"
-            for name in ("xpath", "xpath_functions", "stylesheet", "stylesheet_functions")
+            for name in ("xpath", "xpath_functions", "stylesheet", "stylesheet_functions",
+                         "html5_document", "html5_output")
         ]
         self.assertTrue(native_entry("\n".join(lines), "nokogiri", marker))
         for bad in (lines[:-1], lines + lines[:1], lines + lines[-1:],

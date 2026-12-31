@@ -304,6 +304,20 @@ VALUE gr_xml_convert(xmlXPathObjectPtr o, xmlXPathContextPtr ctx) {
 #endif
 
 #ifdef GR_NOKO_NODE
+static void output_node(VALUE, xmlNodePtr, bool, bool);
+static bool should_prepend_newline(xmlNodePtr);
+#undef rb_enc_str_buf_cat
+#define rb_enc_str_buf_cat(out, p, len, enc) gr_gumbo_append((xmlBufferPtr)(out), (p), (len))
+static void gr_gumbo_append(xmlBufferPtr buf, const char *str, size_t len) {
+  if (len > 1048576 || xmlBufferLength(buf) > 1048576 - len ||
+      xmlBufferAdd(buf, BAD_CAST str, (int)len))
+    gr_xml_fail(Qnil);
+}
+int gr_gumbo_output(xmlBufferPtr buf, xmlNodePtr node, int newline, int scripting) {
+  if (!buf) return should_prepend_newline(node);
+  output_node((VALUE)buf, node, newline, scripting);
+  return 0;
+}
 // Both arguments to compare belong to the same live XPath snapshot.
 #undef Noko_Node_Get_Struct
 #define Noko_Node_Get_Struct(obj, type, ptr) ((ptr) = (type *)(obj))

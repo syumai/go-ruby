@@ -145,7 +145,9 @@ end
 def compile(root, name, ext)
   Dir.chdir(File.join(root, File.dirname(ext))) do
     args = Shellwords.split(ENV["GRUBY_BUILD_#{name.upcase.tr('-', '_')}"].to_s)
-    args << "--use-system-libraries" if name == "nokogiri"
+    # Have extconf include the gem's Gumbo sources in OBJS so both
+    # native modes link the same parser without a host libgumbo.
+    args << "--use-system-libraries" << "--gumbo-dev" if name == "nokogiri"
     args << "--enable-system-libffi" if name == "ffi"
     args << "--enable-system-libraries" if name == "sqlite3"
     if name == "racc"
@@ -194,6 +196,7 @@ def compile(root, name, ext)
         file.puts "ossl.o: override CPPFLAGS += -DGR_OSSL_INIT"
         file.puts "ossl_cipher.o: override CPPFLAGS += -DGR_OSSL_CIPHER"
       elsif name == "nokogiri"
+        file.puts %Q{gumbo.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_gumbo_api.h"}
         file.puts %Q{nokogiri.o xml_sax_parser.o html4_sax_parser.o html4_element_description.o xml_encoding_handler.o xml_reader.o xml_document.o html4_document.o xml_xpath_context.o html4_entity_lookup.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts "html4_element_description.o: override CPPFLAGS += -DGR_NOKO_ELEMENT"
         file.puts "xml_encoding_handler.o: override CPPFLAGS += -DGR_NOKO_ENCODING"
@@ -334,7 +337,7 @@ def nokogiri_readers(root, lib, archive)
   unless Digest::SHA256.file(archive).hexdigest == NOKOGIRI_SOURCE_SHA
     abort "native Nokogiri readers require the 1.20.0 source gem"
   end
-  warn "Nokogiri native subset: XML/HTML4 memory readers, document XPath, XML reader, HTML4 entities and XSLT (system libxml2, libxslt and libexslt)"
+  warn "Nokogiri native subset: XML/HTML4 memory readers, HTML5 via bundled Gumbo, document XPath, XML reader, HTML4 entities and XSLT (system libxml2, libxslt and libexslt)"
   # Keep the gem's entry point and let it load the SDK in place of MRI's
   # extension loader. Its own Ruby API supplies parse, make, Slop and HTML.
   FileUtils.cp("#{SDK}/include/gruby/nokogiri.rb", "#{lib}/gruby_nokogiri_sdk.rb")
@@ -942,7 +945,7 @@ inputs(sources).each do |archive|
     File.write("#{notices}/REVIEW.txt", "Check #{spec.full_name} license") if Dir.empty?(notices)
     original = {}
     if %w[nio4r io-console bootsnap prism rbs date bigdecimal msgpack json sqlite3 ffi nokogiri openssl].include?(name)
-      Dir.glob("{ext,src,include,wasm}/**/*", base: root).sort.each do |path|
+      Dir.glob(name == "nokogiri" ? "{ext,src,include,wasm,gumbo-parser}/**/*" : "{ext,src,include,wasm}/**/*", base: root).sort.each do |path|
         next unless File.file?(File.join(root, path))
         original[path] = Digest::SHA256.file(File.join(root, path)).hexdigest
       end

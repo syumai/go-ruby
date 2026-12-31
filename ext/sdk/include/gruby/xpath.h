@@ -189,7 +189,12 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
         node->type != XML_TEXT_NODE && node->type != XML_CDATA_SECTION_NODE &&
         node->type != XML_COMMENT_NODE && node->type != XML_PI_NODE)
       rb_raise(g_syntax, "unsupported XPath node type");
-    VALUE attrs = rb_ary_new(), definitions = rb_ary_new();
+    // Each response uses a fixed slot arena. Reserve the attribute list
+    // once so geometric growth cannot exhaust it on wide HTML elements.
+    int attribute_count = 0;
+    if (node->type == XML_ELEMENT_NODE)
+      for (xmlAttrPtr a = node->properties; a; a = a->next) attribute_count++;
+    VALUE attrs = rb_ary_new2(attribute_count), definitions = rb_ary_new();
     if (node->type == XML_ELEMENT_NODE) {
       for (xmlAttrPtr a = node->properties; a; a = a->next)
         rb_ary_push(attrs, rb_ary_new_from_args(4, NOKOGIRI_STR_NEW2(a->name),

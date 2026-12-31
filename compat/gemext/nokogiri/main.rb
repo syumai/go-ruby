@@ -4,6 +4,18 @@ raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
 [Nokogiri::Native.method(:schema_include), Nokogiri::Native.method(:insert_text), Nokogiri::Native.method(:html_charset), Nokogiri::Native.method(:stylesheet), Nokogiri::Native.method(:compare_nodes), Nokogiri::Native.method(:encode_special_chars), Nokogiri::Native.method(:schema_check), Nokogiri::Native.method(:pi_markup), Nokogiri::Native.method(:subset), Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
+raise unless Nokogiri.uses_gumbo? && Nokogiri::HTML5::Document != Nokogiri::HTML4::Document
+[:html5_document, :html5_output].each do |name|
+  raise unless Nokogiri::Native.method(name).source_location.first == Nokogiri::Native.method(:read_memory).source_location.first
+end
+html5 = Nokogiri.HTML5("<!DOCTYPE html><table><tr><td>x</table><svg><circle /></svg>")
+raise unless html5.at_css("table tbody td").text == "x"
+raise unless html5.at_css("circle").namespace.href == "http://www.w3.org/2000/svg"
+raise unless html5.xpath("//circle").empty? && html5.to_html.include?("<circle></circle>")
+raise unless html5.internal_subset.name == "html" && html5.quirks_mode == 0
+part = Nokogiri::HTML5.fragment("<p>one<p>two")
+raise unless part.css("p").map(&:text) == ["one", "two"]
+raise unless Nokogiri::HTML5.fragment("&#0;", max_errors: 1).errors.length == 1
 recovered = Nokogiri.XML(" \n<?xml version='1.0'?><root/>")
 pi, root = recovered.children.to_a
 raise unless pi.is_a?(Nokogiri::XML::ProcessingInstruction) && pi.name == "xml" && root.name == "root"

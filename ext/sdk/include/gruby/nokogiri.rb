@@ -9,8 +9,101 @@ module Nokogiri
   LIBXML_MEMORY_MANAGEMENT = "default"
 end
 require_relative "nokogiri/version"
-# The SDK does not register Gumbo handlers.
-def Nokogiri.uses_gumbo? = false
+module Nokogiri
+  remove_const(:HTML5) if HTML5.equal?(HTML4)
+  def self.uses_gumbo? = true
+  module Gumbo
+    NAMESPACES = {"svg"=>"http://www.w3.org/2000/svg", "math"=>"http://www.w3.org/1998/Math/MathML",
+                  "xlink"=>"http://www.w3.org/1999/xlink"}.freeze
+
+    def self.snapshot(input, context, max_attributes:, max_errors:, max_tree_depth:, parse_noscript_content_as_text: false)
+      tag = context.respond_to?(:name) ? context.name : context
+      ns = case context.respond_to?(:namespace) && context.namespace&.href
+      when "http://www.w3.org/2000/svg" then 1
+      when "http://www.w3.org/1998/Math/MathML" then 2
+      else 0
+      end
+      mode = context.respond_to?(:document) ? context.document.quirks_mode : nil
+      form = false
+      encoding = nil
+      if String === context
+        prefix, sep, local = context.partition(":")
+        if sep.empty?
+          ns = {"svg"=>1, "math"=>2}.fetch(context.downcase, 0)
+        else
+          ns = {"svg"=>1, "math"=>2, "html"=>0}.fetch(prefix.downcase) { raise ArgumentError, "invalid context namespace" }
+          tag = local
+        end
+        form = ns.zero? && tag.casecmp?("form")
+      elsif context
+        encoding = context["encoding"] if ns == 2 && tag == "annotation-xml"
+        current = context
+        seen = {}.compare_by_identity
+        while current
+          raise ArgumentError, "cyclic fragment context" if seen[current]
+          seen[current] = true
+          if current.element?
+            raise TypeError, "expected a tag name" unless String === current.name
+            form = true if !current.namespace && current.name.casecmp?("form")
+          end
+          current = current.respond_to?(:parent) ? current.parent : nil
+        end
+      end
+      options = [parse_noscript_content_as_text, tag, ns, mode || 0, form, encoding]
+      max_tree_depth = 512 if max_tree_depth == -1
+      max_attributes = 4096 if max_attributes == -1
+      buffer = "\0".b * [input.bytesize * 2, 1048576].min if input.bytesize >= 32768
+      2.times do
+        markup, text, quirks, doctype, errors, lines = Native.html5_document(input, [max_attributes, max_tree_depth, max_errors], options, buffer)
+        if Integer === markup
+          unless buffer && buffer.bytesize >= markup + text
+            buffer = "\0".b * (markup + text)
+            next
+          end
+          text = buffer.byteslice(markup, text).force_encoding("UTF-8")
+          markup = buffer.byteslice(0, markup).force_encoding("UTF-8")
+        end
+        return [markup, text, quirks, doctype, errors, lines]
+      end
+      raise XML::SyntaxError, "HTML5 snapshot changed size"
+    end
+
+    def self.diagnostics(errors, url)
+      errors.map do |line, column, code, message|
+        error = XML::SyntaxError.new(message)
+        {domain: 1, code: 1, level: 2, file: url, line: line, column: column, str1: code, int1: 0}.each do |name, value|
+          error.instance_variable_set("@#{name}", value)
+        end
+        error
+      end
+    end
+
+    def self.parse(input, url, klass, **options)
+      markup, text, quirks, doctype, errors, lines = snapshot(input, nil, **options)
+      doc = klass.new({"Markup"=>markup, "Text"=>text, "Attrs"=>{}})
+      doc.instance_variable_set(:@format, "html5")
+      doc.instance_variable_set(:@url, url)
+      doc.instance_variable_set(:@source_lines, lines.to_h)
+      doc.instance_variable_set(:@quirks_mode, quirks)
+      doc.instance_variable_set(:@errors, diagnostics(errors, url))
+      doc.create_internal_subset(doctype, nil, nil) if doctype && doctype.match?(/\A[A-Za-z_][A-Za-z0-9._:-]*\z/)
+      doc
+    end
+
+    def self.fragment(fragment, input, context, **options)
+      markup, text, quirks, _, errors = snapshot(input, context || "body", **options)
+      fragment.errors = diagnostics(errors, "#fragment")
+      fragment.instance_variable_set(:@quirks_mode, quirks)
+      doc = fragment.document
+      doc.instance_variable_set(:@format, "html5")
+      fragment.instance_variable_set(:@context, "/*[1]")
+      fragment.instance_variable_set(:@markup, markup.sub(/\A<html[^>]*>/, "").sub(%r{</html>\z}, ""))
+      fragment.instance_variable_set(:@text, text)
+      fragment.instance_variable_set(:@scope, NAMESPACES.filter_map { |key, uri| XML::Namespace.new(doc, key, uri) if markup.include?("xmlns:#{key}=") })
+      fragment.instance_variable_set(:@children, nil)
+    end
+  end
+end
 require_relative "nokogiri/class_resolver"
 require_relative "nokogiri/css"
 module Nokogiri
@@ -817,7 +910,7 @@ module Nokogiri::XML
 
     def refresh_markup(propagate = true)
       if document? || fragment?
-        @root_namespaces = nil
+        @root_namespaces = @source_lines = nil
         # The document serializer writes the DTD separately. Including it
         # in the query snapshot as well duplicates it after a DOM edit.
         content_nodes = children.reject { |child| DTD === child }
@@ -914,6 +1007,7 @@ module Nokogiri::XML
     end
 
     def in_context(input, options)
+      return fragment(input).children if document.is_a?(Nokogiri::HTML5::Document)
       options = Integer.try_convert(options) || raise(TypeError, "expected integer options") unless ParseOptions === options
       input = String.try_convert(input) || raise(TypeError, "expected string")
       wrapper = document.html? ? "div" : "root"
@@ -1128,6 +1222,37 @@ module Nokogiri
       @children = XML::NodeSet.new(document)
       add_child_node(XML::Text.new(document, value.to_s))
     end
+    def html_standard_serialize(newline, scripting)
+      return Nokogiri::Native.attribute_xml(name, @text, true, @boolean) if Nokogiri::XML::Attr === self
+      flags = (newline ? 1 : 0) | (scripting ? 2 : 0)
+      data = @markup
+      if element? && (namespace&.prefix || data.match?(/(?:<|\s)(?:svg|math|xlink):/))
+        # A subtree can refer to prefixes declared on a removed ancestor.
+        bindings = Nokogiri::Gumbo::NAMESPACES.merge(namespace_scopes.to_h { |n| [n.prefix, n.href] })
+        attrs = bindings.map { |prefix, href| [prefix ? "xmlns:#{prefix}" : "xmlns", href] }
+        data = Nokogiri::Native.build_element("root", attrs, data)
+        flags |= 8
+      elsif document? && !data.start_with?("<")
+        data = "<root>#{data}</root>"
+        flags |= 8
+      elsif document?
+        flags |= 4
+      elsif !element?
+        flags |= 8
+        tag = text? && parent&.element? && !parent.namespace ? parent.name : "root"
+        data = Nokogiri::Native.build_element(tag, [], data)
+      end
+      return "" if data.empty?
+      output = Nokogiri::Native.with_output(data.bytesize) do |buffer|
+        Nokogiri::Native.html5_output(data, flags, buffer)
+      end
+      document? && internal_subset ? "<!DOCTYPE #{internal_subset.name}>#{output}" : output
+    end
+
+    def prepend_newline?
+      element? && Nokogiri::Native.html5_output(@markup, 16, nil)
+    end
+
     def formatted_html(indent, options, whole)
       Native.with_output(@markup.bytesize) do |buffer|
         Native.format_html(@markup, indent, options, [whole, buffer])
@@ -1144,7 +1269,7 @@ module Nokogiri
             Native.html_charset(data, encoding.to_s, buffer)
           end || data
         elsif element? && (options & (SaveOptions::AS_XML | SaveOptions::AS_XHTML)) != 0
-          data = formatted_html(indent, options, false) || data
+          data = formatted_html(indent, options, false) || data unless @format == "html5"
         elsif cdata? && %w[script style].include?(parent&.name)
           data = @text
         end
@@ -1203,7 +1328,11 @@ module Nokogiri
     def css(*selectors)
       handler = extract_handler(selectors)
       ns = query_namespaces(selectors)
-      paths = selectors.flat_map { |selector| CSS.xpath_for(selector.to_s, prefix: ".//", ns: ns) }
+      paths = if document.xpath_doctype == :html5
+        css_rules_to_xpath(selectors, ns)
+      else
+        selectors.flat_map { |selector| CSS.xpath_for(selector.to_s, prefix: ".//", ns: ns) }
+      end
       paths << handler if handler
       xpath(*paths, ns)
     end
@@ -1268,7 +1397,10 @@ module Nokogiri
     end
     def root = @children ? children.find(&:element?) : at_xpath("/*", {})
     def root_namespaces
-      return {} if html? || !@markup.include?("xmlns")
+      if @format == "html5"
+        return Gumbo::NAMESPACES.transform_keys { |prefix| "xmlns:#{prefix}" }
+      end
+      return {} if @format == "html" || !@markup.include?("xmlns")
       @root_namespaces ||= root&.namespaces || {}
     end
     def root=(node)
@@ -1312,6 +1444,14 @@ module Nokogiri
         data = @saved_subset&.dup
         io.write(data) if data
         return io
+      end
+      if @format == "html5" && (options & XML::Node::SaveOptions::AS_XML) != 0
+        data = formatted_html(indent, options, true)
+        if data
+          data = data.sub(/\A<\?xml[^?]*\?>\n?/) { |decl| decl + internal_subset.to_xml + "\n" } if internal_subset
+          io.write(encoding ? data.encode(encoding) : data)
+          return io
+        end
       end
       if @emit_subset || @subset_source&.match?(/<!DOCTYPE\s/i)
         if (subset = internal_subset)
@@ -1498,6 +1638,7 @@ module Nokogiri
           line += @prolog_lines || 0
           line = 65535 if @short_lines && line > 65535
         end
+        line = @source_lines.fetch(location, line) if @source_lines && !detached
         node.instance_variable_set(:@line, line)
         declarations = definitions.map { |info| XML::Namespace.new(self, *info) }
         node.instance_variable_set(:@definitions, declarations)
@@ -2077,6 +2218,20 @@ module Nokogiri
       document.instance_variable_set(:@text, text)
       document.instance_variable_set(:@nodes, {})
       document.instance_variable_set(:@children, nil)
+    end
+  end
+end
+
+module Nokogiri::HTML5
+  class DocumentFragment < Nokogiri::HTML4::DocumentFragment
+    def children
+      @children ||= xpath("./node()")
+    end
+
+    # Evaluate against the fragment wrapper in a single XPath pass. Running
+    # the same query for each top-level node would reparse the entire input.
+    def css(...)
+      Nokogiri::XML::Node.instance_method(:css).bind_call(self, ...)
     end
   end
 end

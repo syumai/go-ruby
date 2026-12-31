@@ -60,7 +60,7 @@ end
 abort "wrong extension" unless origin.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 bindings = case name
 when "nokogiri"
-  %i[xpath xpath_functions stylesheet stylesheet_functions].map { |m| Nokogiri::Native.method(m) }
+  %i[xpath xpath_functions stylesheet stylesheet_functions html5_document html5_output].map { |m| Nokogiri::Native.method(m) }
 when "openssl"
   [OpenSSL::X509.method(:__crl), OpenSSL::X509.method(:__revoked),
    OpenSSL.method(:__store_verify), OpenSSL.method(:__pkcs12),

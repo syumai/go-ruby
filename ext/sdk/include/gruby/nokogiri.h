@@ -872,6 +872,101 @@ static VALUE g_pi_markup(VALUE self, VALUE name, VALUE content) {
   g_xpath_clear(s);
   return result;
 }
+#include "html5_result.h"
+static VALUE g_gumbo_doc(VALUE mod, VALUE input, VALUE limits, VALUE options, VALUE buffer) {
+  Check_Type(input, T_STRING);
+  int max_depth = NUM2INT(rb_ary_entry(limits, 1)), max_attrs = NUM2INT(rb_ary_entry(limits, 0));
+  VALUE tag = rb_ary_entry(options, 1);
+  int ns = NUM2INT(rb_ary_entry(options, 2));
+  if (max_depth < 0 || max_depth > 512 || max_attrs < 0 || max_attrs > 4096 || ns < 0 || ns > 2)
+    rb_raise(rb_eArgError, "unsupported HTML5 parse limit");
+  if (!NIL_P(buffer)) {
+    rb_str_modify(buffer);
+    if (!buffer->borrowed || buffer == input) rb_raise(rb_eArgError, "expected a separate output buffer");
+  }
+  int discarded = 0;
+  gr_html_result info = {0};
+  int errors = NUM2INT(rb_ary_entry(limits, 2));
+  if (errors < 0 || errors > 32) errors = 32;
+  info.quirks = NUM2INT(rb_ary_entry(options, 3));
+  info.form = RTEST(rb_ary_entry(options, 4));
+  VALUE encoding = rb_ary_entry(options, 5);
+  info.encoding = NIL_P(encoding) ? NULL : StringValueCStr(encoding);
+  if (info.quirks < 0 || info.quirks > 2) rb_raise(rb_eArgError, "invalid quirks mode");
+  xmlDocPtr doc = gr_gumbo_doc(RSTRING_PTR(input), RSTRING_LEN(input), max_attrs, max_depth,
+      RTEST(rb_ary_entry(options, 0)), NIL_P(tag) ? NULL : StringValueCStr(tag), ns, errors, &info);
+  if (!doc) rb_raise(rb_eArgError, "%s", info.failure[0] ? info.failure : "HTML5 parse failed");
+  // Preserve Gumbo source positions that disappear during normalization.
+  // Keep paths bounded and avoid any bridge allocation while owning the doc.
+  char paths[8192];
+  size_t used = 0;
+  int lines[128], count = 0;
+  if (NIL_P(tag)) {
+    for (xmlNodePtr n = doc->children; n && count < 128;) {
+      if (n->line > 1) {
+        xmlChar *path = xmlGetNodePath(n);
+        size_t len = path ? (size_t)xmlStrlen(path) + 1 : 0;
+        if (len && len <= sizeof(paths) - used) {
+          memcpy(paths + used, path, len);
+          used += len;
+          lines[count++] = n->line;
+        }
+        xmlFree(path);
+      }
+      if (n->children) n = n->children;
+      else {
+        while (n && !n->next && n->parent != (xmlNodePtr)doc) n = n->parent;
+        n = n ? n->next : NULL;
+      }
+    }
+  }
+  g_snapshot_buffer = buffer;
+  VALUE out = g_snapshot(doc, &discarded);
+  g_snapshot_buffer = Qnil;
+  rb_ary_push(out, INT2NUM(info.quirks));
+  rb_ary_push(out, info.doctype[0] ? rb_utf8_str_new_cstr(info.doctype) : Qnil);
+  VALUE issues = rb_ary_new();
+  for (int i = 0; i < info.count; ++i) {
+    const gr_html_issue *e = &info.issues[i];
+    rb_ary_push(issues, rb_ary_new_from_args(4, INT2NUM(e->line), INT2NUM(e->column),
+        rb_utf8_str_new_cstr(e->code), rb_utf8_str_new(info.messages + e->offset, e->length)));
+  }
+  rb_ary_push(out, issues);
+  VALUE positions = rb_ary_new();
+  const char *path = paths;
+  for (int i = 0; i < count; ++i) {
+    rb_ary_push(positions, rb_ary_new_from_args(2, rb_utf8_str_new_cstr(path), INT2NUM(lines[i])));
+    path += strlen(path) + 1;
+  }
+  rb_ary_push(out, positions);
+  return out;
+}
+extern int gr_gumbo_output(xmlBufferPtr, xmlNodePtr, int, int);
+static VALUE g_gumbo_save(VALUE mod, VALUE input, VALUE flags, VALUE buffer) {
+  Check_Type(input, T_STRING);
+  int options = NUM2INT(flags);
+  if (!NIL_P(buffer)) {
+    rb_str_modify(buffer);
+    if (!buffer->borrowed || buffer == input) rb_raise(rb_eArgError, "expected a separate output buffer");
+  }
+  g_xpath_state *s = g_xpath_data();
+  g_xpath_clear(s);
+  s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 0);
+  if (!s->doc || s->doc->intSubset || s->doc->extSubset)
+    rb_raise(g_syntax, "invalid HTML5 snapshot");
+  xmlNodePtr node = options & 4 ? (xmlNodePtr)s->doc : xmlDocGetRootElement(s->doc);
+  if (options & 8) node = node ? node->children : NULL;
+  if (!node) rb_raise(g_syntax, "missing HTML5 node");
+  if (options & 16) {
+    int prepend = gr_gumbo_output(NULL, node, 0, 0);
+    g_xpath_clear(s);
+    return prepend ? Qtrue : Qfalse;
+  }
+  s->buffer = xmlBufferCreate();
+  if (!s->buffer) rb_raise(g_syntax, "cannot allocate HTML5 output");
+  gr_gumbo_output(s->buffer, node, options & 1, options & 2);
+  return g_output_string(s, buffer);
+}
 extern void Init_nokogiri(void);
 #undef GRUBY_INIT
 #define GRUBY_INIT Init_gruby_nokogiri
@@ -884,6 +979,8 @@ void Init_gruby_nokogiri(void) {
   VALUE xml = rb_define_module_under(noko, "XML");
   VALUE native = rb_define_module_under(noko, "Native");
   rb_define_singleton_method(native, "canonicalize", g_canonicalize, 3);
+  rb_define_singleton_method(native, "html5_document", g_gumbo_doc, 4);
+  rb_define_singleton_method(native, "html5_output", g_gumbo_save, 3);
   rb_define_singleton_method(native, "pi_markup", g_pi_markup, 2);
   rb_define_singleton_method(native, "schema_include", g_schema_include, 3);
   rb_define_singleton_method(native, "schema_check", g_schema_check, 3);

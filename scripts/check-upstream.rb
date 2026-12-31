@@ -47,7 +47,7 @@ targets.each do |name, feature, *objects|
     if name == "openssl"
       objects = Dir.glob("ext/openssl/*.c", base: root).map { |path| File.basename(path, ".c") + ".o" }
     elsif name == "nokogiri"
-      objects = Dir.glob("ext/nokogiri/*.c", base: root).map { |path| File.basename(path, ".c") + ".o" }
+      objects = Dir.glob("{ext/nokogiri,gumbo-parser/src}/*.c", base: root).map { |path| File.basename(path, ".c") + ".o" }
     elsif name == "ffi"
       objects = Dir.glob("ext/ffi_c/*.c", base: root).map { |path| File.basename(path, ".c") + ".o" }
     elsif name == "msgpack"
@@ -58,7 +58,7 @@ targets.each do |name, feature, *objects|
       objects = Dir.glob("{ext/prism,src}/*.c", base: root).map { |path| File.basename(path, ".c") + ".o" }
     end
     abort "wrong object set for #{id}" unless mod.fetch("objects").sort == objects.sort
-    expected = Dir.glob("{ext,src,include,wasm}/**/*", base: root).sort.filter_map do |file|
+    expected = Dir.glob(name == "nokogiri" ? "{ext,src,include,wasm,gumbo-parser}/**/*" : "{ext,src,include,wasm}/**/*", base: root).sort.filter_map do |file|
       path = File.join(root, file)
       "#{Digest::SHA256.file(path).hexdigest}  #{file}\n" if File.file?(path)
     end.join
