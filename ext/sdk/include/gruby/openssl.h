@@ -75,6 +75,9 @@ typedef struct {
   OCSP_BASICRESP *oc_basic;
   OCSP_SINGLERESP *oc_single;
   PKCS12 *p12;
+  void *p7;
+  PKCS7_SIGNER_INFO *signer;
+  VALUE p7_data, p7_error;
   X509_REVOKED *revoked;
   X509_STORE *store;
   X509_STORE_CTX *verify;
@@ -109,6 +112,8 @@ static void g_crypto_free(void *storage) {
   BN_CTX_free(state->bn_ctx);
   X509_CRL_free(state->crl);
   PKCS12_free(state->p12);
+  PKCS7_free(state->p7);
+  PKCS7_SIGNER_INFO_free(state->signer);
   X509_REVOKED_free(state->revoked);
   X509_STORE_CTX_free(state->verify);
   sk_X509_pop_free(state->untrusted, X509_free);
@@ -529,6 +534,7 @@ static VALUE g_fips_mode(VALUE self) {
 #include <gruby/openssl_pkcs12.h>
 #include <gruby/openssl_store.h>
 #include <gruby/openssl_ocsp.h>
+#include <gruby/openssl_pkcs7.h>
 #include <gruby/openssl_tls.h>
 extern void Init_openssl(void);
 #undef GRUBY_INIT
@@ -560,6 +566,8 @@ void Init_gruby_openssl(void) {
   g_init_cert();
   rb_define_singleton_method(mOSSL, "__ocsp_constants", g_ocsp_constants, 0);
   rb_define_singleton_method(mOSSL, "__ocsp", g_ocsp, 4);
+  rb_define_singleton_method(mOSSL, "__pkcs7", g_p7_call, 3);
+  rb_define_singleton_method(mOSSL, "__pkcs7_constants", g_p7_constants, 0);
   rb_define_singleton_method(mOSSL, "__pkcs12", g_p12_call, 3);
   VALUE pkey = rb_define_module_under(mOSSL, "PKey");
   rb_define_singleton_method(pkey, "__export", g_key_export, 4);

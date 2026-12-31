@@ -16,19 +16,6 @@ void gr_ocsp_sign(int, void *, X509 *, EVP_PKEY *, word, word, word);
 word gr_ocsp_verify(int, void *, X509_STORE *, word);
 word gr_ocsp_integer(int n) { return (word)INT2NUM(n); }
 
-// The upstream sign and verify functions consume the stack.
-STACK_OF(X509) *gr_ocsp_take_chain(void) {
-  g_crypto *s = g_crypto_state();
-  STACK_OF(X509) *chain = s->untrusted;
-  s->untrusted = NULL;
-  return chain;
-}
-
-static void g_oc_list(VALUE list, int size) {
-  Check_Type(list, T_ARRAY);
-  if (RARRAY_LEN(list) != size) gr_ssl_fail(0);
-}
-
 static void *g_oc_decode(g_crypto *s, int kind, VALUE der) {
   const unsigned char *p = g_cert_bytes(der), *start = p;
   long n = RSTRING_LEN(der);
@@ -44,24 +31,8 @@ static void *g_oc_decode(g_crypto *s, int kind, VALUE der) {
   return ptr;
 }
 
-static void g_oc_chain(g_crypto *s, VALUE list, int trusted) {
-  Check_Type(list, T_ARRAY);
-  if (RARRAY_LEN(list) > 64) gr_ssl_fail(0);
-  if (!trusted && !(s->untrusted = sk_X509_new_null())) gr_ssl_fail(0);
-  for (int i = 0; i < RARRAY_LEN(list); ++i) {
-    VALUE der = rb_ary_entry(list, i);
-    Check_Type(der, T_STRING);
-    X509 *cert = g_cert_build(der, 1);
-    if (trusted) {
-      if (!X509_STORE_add_cert(s->store, cert)) gr_ssl_fail(0);
-      X509_free(cert);
-    } else if (!sk_X509_push(s->untrusted, cert)) gr_ssl_fail(0);
-    s->certs[1] = NULL;
-  }
-}
-
 static void g_oc_sign(g_crypto *s, int basic, void *obj, VALUE args) {
-  g_oc_list(args, 5);
+  g_message_list(args, 5);
   VALUE cert = rb_ary_entry(args, 0), key = rb_ary_entry(args, 1);
   VALUE chain = rb_ary_entry(args, 2), flags = rb_ary_entry(args, 3), digest = rb_ary_entry(args, 4);
   Check_Type(cert, T_STRING);
@@ -70,51 +41,13 @@ static void g_oc_sign(g_crypto *s, int basic, void *obj, VALUE args) {
   s->key = d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(key));
   if (!s->key) gr_ssl_fail(0);
   if (!NIL_P(digest)) Check_Type(digest, T_STRING);
-  if (!NIL_P(chain)) g_oc_chain(s, chain, 0);
+  if (!NIL_P(chain)) g_message_chain(s, chain, 0);
   gr_ocsp_sign(basic, obj, s->certs[0], s->key, NIL_P(chain) ? 0 : (word)chain,
                (word)flags, NIL_P(digest) ? 0 : (word)digest);
 }
 
-// OCSP creates a temporary store context internally. Retain its current
-// certificate before returning from the callback and replay in Ruby.
-static int g_oc_callback(int ok, X509_STORE_CTX *ctx) {
-  X509_STORE *store = X509_STORE_CTX_get0_store(ctx);
-  g_store_callbacks *cb = X509_STORE_get_ex_data(store, 0);
-  if (!cb || !X509_STORE_CTX_set_app_data(ctx, cb)) return 0;
-  int result = g_store_callback(ok, ctx);
-  if (cb->pending && cb->current && !g_crypto_state()->certs[1]) {
-    if (X509_up_ref(cb->current)) g_crypto_state()->certs[1] = cb->current;
-    else cb->mismatch = 1;
-  }
-  return result;
-}
-
-static VALUE g_oc_verify(g_crypto *s, int basic, void *obj, VALUE args) {
-  g_oc_list(args, 6);
-  s->store = X509_STORE_new();
-  if (!s->store) gr_ssl_fail(0);
-  g_oc_chain(s, rb_ary_entry(args, 0), 0);
-  g_oc_chain(s, rb_ary_entry(args, 1), 1);
-  VALUE crls = rb_ary_entry(args, 2), answers = rb_ary_entry(args, 5);
-  Check_Type(crls, T_ARRAY);
-  if (RARRAY_LEN(crls) > 64) gr_ssl_fail(0);
-  for (int i = 0; i < RARRAY_LEN(crls); ++i) g_store_add_crl(s->store, rb_ary_entry(crls, i));
-  g_store_settings(X509_STORE_get0_param(s->store), rb_ary_entry(args, 3));
-  g_store_callbacks cb = {0};
-  if (!NIL_P(answers)) {
-    g_store_answers(&cb, answers);
-    if (!X509_STORE_set_ex_data(s->store, 0, &cb)) gr_ssl_fail(0);
-    X509_STORE_set_verify_cb(s->store, g_oc_callback);
-  }
-  VALUE result = (VALUE)gr_ocsp_verify(basic, obj, s->store, (word)rb_ary_entry(args, 4));
-  if (cb.mismatch || cb.cursor != cb.count) gr_ssl_fail(0);
-  if (!cb.pending) return result;
-  VALUE current = cb.current ? (VALUE)gr_cert_op(cb.current, 0, NULL, 0) : Qnil;
-  return rb_ary_new_from_args(4, INT2NUM(cb.pending), INT2NUM(cb.error), INT2NUM(cb.depth), current);
-}
-
 static void g_oc_add_status(g_crypto *s, VALUE row) {
-  g_oc_list(row, 7);
+  g_message_list(row, 7);
   g_oc_decode(s, 0, rb_ary_entry(row, 0));
   int st = NUM2INT(rb_ary_entry(row, 1)), reason = NUM2INT(rb_ary_entry(row, 2));
   if (st != V_OCSP_CERTSTATUS_GOOD && st != V_OCSP_CERTSTATUS_REVOKED &&
@@ -144,7 +77,7 @@ static void g_oc_add_status(g_crypto *s, VALUE row) {
 }
 
 static VALUE g_oc_basic(g_crypto *s, VALUE data) {
-  g_oc_list(data, 2);
+  g_message_list(data, 2);
   VALUE der = rb_ary_entry(data, 0), actions = rb_ary_entry(data, 1), result = Qnil;
   if (NIL_P(der)) s->oc_basic = OCSP_BASICRESP_new();
   else g_oc_decode(s, 2, der);
@@ -153,7 +86,7 @@ static VALUE g_oc_basic(g_crypto *s, VALUE data) {
   if (RARRAY_LEN(actions) > 128) gr_ssl_fail(0);
   for (int i = 0; i < RARRAY_LEN(actions); ++i) {
     VALUE action = rb_ary_entry(actions, i);
-    g_oc_list(action, 2);
+    g_message_list(action, 2);
     VALUE input = rb_ary_entry(action, 1);
     switch (NUM2INT(rb_ary_entry(action, 0))) {
     case 0: g_oc_add_status(s, input); break;
@@ -200,7 +133,7 @@ static VALUE g_ocsp(VALUE mod, VALUE type, VALUE data, VALUE action, VALUE arg) 
   VALUE result = Qnil;
   void *ptr = NULL;
   if (kind == 0 && op == 1) {
-    g_oc_list(arg, 3);
+    g_message_list(arg, 3);
     VALUE cert = rb_ary_entry(arg, 0), issuer = rb_ary_entry(arg, 1), digest = rb_ary_entry(arg, 2);
     Check_Type(cert, T_STRING);
     Check_Type(issuer, T_STRING);
@@ -231,7 +164,10 @@ static VALUE g_ocsp(VALUE mod, VALUE type, VALUE data, VALUE action, VALUE arg) 
     g_oc_sign(s, kind == 2, ptr, arg);
     result = (VALUE)gr_ocsp_der(kind, ptr);
   } else if ((kind == 1 || kind == 2) && op == 3) {
-    result = g_oc_verify(s, kind == 2, ptr, arg);
+    g_store_callbacks cb = {0};
+    g_message_prepare(s, arg, &cb);
+    result = (VALUE)gr_ocsp_verify(kind == 2, ptr, s->store, (word)rb_ary_entry(arg, 4));
+    result = g_message_result(&cb, result);
   } else if (kind == 1 && op == 4) {
     Check_Type(arg, T_STRING);
     gr_ocsp_nonce(0, ptr, (word)arg);
@@ -242,7 +178,7 @@ static VALUE g_ocsp(VALUE mod, VALUE type, VALUE data, VALUE action, VALUE arg) 
   } else if (kind == 1 && op == 6) {
     result = (VALUE)gr_ocsp_signed(ptr);
   } else if (kind == 1 && op == 7) {
-    g_oc_list(arg, 2);
+    g_message_list(arg, 2);
     // Replaying a copy_nonce action needs the request slot.
     OCSP_REQUEST_free(s->oc_req);
     s->oc_req = NULL;
@@ -258,7 +194,7 @@ static VALUE g_ocsp(VALUE mod, VALUE type, VALUE data, VALUE action, VALUE arg) 
   } else if (kind == 3 && op == 4) {
     result = g_oc_fields(ptr);
   } else if (kind == 3 && op == 5) {
-    g_oc_list(arg, 2);
+    g_message_list(arg, 2);
     result = (VALUE)gr_ocsp_valid(ptr, (word)rb_ary_entry(arg, 0), (word)rb_ary_entry(arg, 1));
   } else if (kind == 4 && op == 4) {
     result = (VALUE)gr_ocsp_status(ptr);

@@ -11,8 +11,8 @@ VALUE gr_ocsp_integer(int);
 #define GetX509CertPtr(v) ((X509 *)(v))
 #define GetPrivPKeyPtr(v) ((EVP_PKEY *)(v))
 #define GetX509StorePtr(v) ((X509_STORE *)(v))
-STACK_OF(X509) *gr_ocsp_take_chain(void);
-#define ossl_x509_ary2sk(v) gr_ocsp_take_chain()
+STACK_OF(X509) *gr_message_take_chain(void);
+#define ossl_x509_ary2sk(v) gr_message_take_chain()
 #define ossl_cb_state_begin() ((void)0)
 #define ossl_cb_state_end() 0
 

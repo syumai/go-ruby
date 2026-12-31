@@ -247,6 +247,22 @@ store.add_cert(cert)
 store.time = Time.at(1_000_000_000)
 raise unless store.verify(copy) && store.chain == [cert] && store.error == OpenSSL::X509::V_OK
 
+p7 = OpenSSL::PKCS7
+raise unless OpenSSL.method(:__pkcs7).source_location.first == OpenSSL.method(:__tls).source_location.first
+payload = "detached\x00message".b
+signed = p7.sign(cert, key, payload, [], p7::BINARY | p7::DETACHED)
+parsed = p7.new(signed.to_pem)
+raise unless parsed.detached? && parsed.signers.first.serial == cert.serial
+raise unless parsed.verify([], store, payload) && parsed.data == payload
+raise if parsed.verify([], store, "changed")
+raise unless parsed.error_string
+raise unless parsed.verify([], store, payload) && parsed.error_string.nil?
+begin
+  p7.new("invalid")
+  raise "invalid PKCS7 accepted"
+rescue p7::PKCS7Error
+end
+
 ocsp = OpenSSL::OCSP
 raise unless OpenSSL.method(:__ocsp).source_location.first == OpenSSL.method(:__tls).source_location.first
 cid = ocsp::CertificateId.new(copy, cert, "SHA256")

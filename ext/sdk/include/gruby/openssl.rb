@@ -150,7 +150,7 @@ class OpenSSL::Cipher
   end.select { |_, name| CIPHERS.include?(name) }.freeze
   def self.ciphers = CIPHERS + ALIASES.keys
   remove_method :key_len, :authenticated?, :encrypt, :decrypt, :key=, :iv=,
-                :auth_data=, :iv_len=, :final, :update
+                :auth_data=, :iv_len=, :final, :update, :random_iv
   module NativeInitialization
     def initialize(name)
       raise TypeError, "already initialized" if @mode
@@ -214,7 +214,6 @@ class OpenSSL::Cipher
     @derivation = [password.b, salt&.b, iterations, digest && OpenSSL.__gruby_digest_name(digest)]
     @key = @iv = nil
   end
-  def random_key = self.key = OpenSSL::Random.random_bytes(key_len)
   def final
     raise RuntimeError, "cipher uninitialized" unless @mode
     raise @auth_error if @auth_error
@@ -239,6 +238,8 @@ class OpenSSL::Cipher
     buffer ? buffer.clear : "".b
   end
 end
+
+require_relative "openssl/cipher"
 
 module OpenSSL::PKey
   # Portable copies of DER data. No host key pointer lives in a Ruby object.
@@ -527,3 +528,4 @@ require_relative "openssl/gruby_x509"
 require_relative "openssl/gruby_tls"
 require_relative "openssl/gruby_hpke"
 require_relative "openssl/gruby_ocsp"
+require_relative "openssl/gruby_pkcs7"

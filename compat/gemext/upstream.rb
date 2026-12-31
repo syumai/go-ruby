@@ -62,7 +62,8 @@ when "nokogiri"
 when "openssl"
   [OpenSSL::X509.method(:__crl), OpenSSL::X509.method(:__revoked),
    OpenSSL.method(:__store_verify), OpenSSL.method(:__pkcs12),
-   OpenSSL.method(:__ocsp), OpenSSL.method(:__ocsp_constants)]
+   OpenSSL.method(:__ocsp), OpenSSL.method(:__ocsp_constants),
+   OpenSSL.method(:__pkcs7), OpenSSL.method(:__pkcs7_constants)]
 else
   []
 end

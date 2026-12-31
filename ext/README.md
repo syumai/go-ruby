@@ -424,6 +424,19 @@ CA chain to the guest when present. The password protects the serialized
 bundle. The decoded key remains accessible to the guest. Import does not
 establish trust in the enclosed certificates.
 
+The PKCS#7 adapter calls the source gem's `ossl_pkcs7.c` to parse DER,
+BER and PEM, read and write S/MIME, sign and verify messages, encrypt and
+decrypt envelopes, and export DER, PEM and text. The guest keeps a DER
+snapshot of a completed message. Building a signed message one signer at
+a time keeps private key bytes in the guest until the signer is released.
+The SDK uses libcrypto to fill the signer and recipient metadata. Envelopes
+accept AES-128-CBC, AES-192-CBC and AES-256-CBC. The adapter limits each list
+of certificates, recipients or signers to 64 entries within the frame limit.
+Streaming and partial signatures are unavailable. Verification shares the
+guest store and callback handling described below. Use the boolean result
+of `verify` before consuming `data`, since a failed check can also return
+message bytes.
+
 The OCSP adapter builds the original `ossl_ocsp.c` for certificate IDs,
 nonces, status insertion, validity checks, DER output, signing and
 verification. The guest stores encoded values. An unsigned basic response

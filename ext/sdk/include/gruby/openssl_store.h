@@ -225,3 +225,71 @@ static VALUE g_ssl_constants(VALUE self) {
   return values;
 }
 #undef G_STORE_CONST
+
+// The upstream sign and verify functions consume the stack.
+STACK_OF(X509) *gr_message_take_chain(void) {
+  g_crypto *s = g_crypto_state();
+  STACK_OF(X509) *chain = s->untrusted;
+  s->untrusted = NULL;
+  return chain;
+}
+
+static void g_message_list(VALUE list, int size) {
+  Check_Type(list, T_ARRAY);
+  if (RARRAY_LEN(list) != size) gr_ssl_fail(0);
+}
+
+static void g_message_chain(g_crypto *s, VALUE list, int trusted) {
+  Check_Type(list, T_ARRAY);
+  if (RARRAY_LEN(list) > 64) gr_ssl_fail(0);
+  if (!trusted && !(s->untrusted = sk_X509_new_null())) gr_ssl_fail(0);
+  for (int i = 0; i < RARRAY_LEN(list); ++i) {
+    VALUE der = rb_ary_entry(list, i);
+    Check_Type(der, T_STRING);
+    X509 *cert = g_cert_build(der, 1);
+    if (trusted) {
+      if (!X509_STORE_add_cert(s->store, cert)) gr_ssl_fail(0);
+      X509_free(cert);
+    } else if (!sk_X509_push(s->untrusted, cert)) gr_ssl_fail(0);
+    s->certs[1] = NULL;
+  }
+}
+
+// Each message verifier creates a temporary store context internally. Retain its current
+// certificate before returning from the callback and replay in Ruby.
+static int g_message_callback(int ok, X509_STORE_CTX *ctx) {
+  X509_STORE *store = X509_STORE_CTX_get0_store(ctx);
+  g_store_callbacks *cb = X509_STORE_get_ex_data(store, 0);
+  if (!cb || !X509_STORE_CTX_set_app_data(ctx, cb)) return 0;
+  int result = g_store_callback(ok, ctx);
+  if (cb->pending && cb->current && !g_crypto_state()->certs[1]) {
+    if (X509_up_ref(cb->current)) g_crypto_state()->certs[1] = cb->current;
+    else cb->mismatch = 1;
+  }
+  return result;
+}
+
+static void g_message_prepare(g_crypto *s, VALUE args, g_store_callbacks *cb) {
+  g_message_list(args, 6);
+  s->store = X509_STORE_new();
+  if (!s->store) gr_ssl_fail(0);
+  g_message_chain(s, rb_ary_entry(args, 0), 0);
+  g_message_chain(s, rb_ary_entry(args, 1), 1);
+  VALUE crls = rb_ary_entry(args, 2), answers = rb_ary_entry(args, 5);
+  Check_Type(crls, T_ARRAY);
+  if (RARRAY_LEN(crls) > 64) gr_ssl_fail(0);
+  for (int i = 0; i < RARRAY_LEN(crls); ++i) g_store_add_crl(s->store, rb_ary_entry(crls, i));
+  g_store_settings(X509_STORE_get0_param(s->store), rb_ary_entry(args, 3));
+  if (!NIL_P(answers)) {
+    g_store_answers(cb, answers);
+    if (!X509_STORE_set_ex_data(s->store, 0, cb)) gr_ssl_fail(0);
+    X509_STORE_set_verify_cb(s->store, g_message_callback);
+  }
+}
+
+static VALUE g_message_result(g_store_callbacks *cb, VALUE result) {
+  if (cb->mismatch || cb->cursor != cb->count) gr_ssl_fail(0);
+  if (!cb->pending) return result;
+  VALUE current = cb->current ? (VALUE)gr_cert_op(cb->current, 0, NULL, 0) : Qnil;
+  return rb_ary_new_from_args(4, INT2NUM(cb->pending), INT2NUM(cb->error), INT2NUM(cb->depth), current);
+}

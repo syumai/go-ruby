@@ -107,6 +107,28 @@ module OpenSSL::X509
         issuer.to_der
       end
     end
+    def self.verify_message(certs, store, flags, error_class)
+      cb = store.verify_callback
+      settings = store.verification_parameters
+      settings[3] ||= Time.now.to_i if cb
+      answers = [] if cb
+      inputs = [certs.map(&:to_der), store.each_der.to_a, store.each_crl.to_a, settings, flags || 0, answers]
+      # The callback can change the receiver or the store. Keep this pass's
+      # inputs fixed while libcrypto replays prior callback decisions.
+      loop do
+        result = yield inputs
+        return result unless Array === result && result.size == 4
+        pending, error, depth, current = result
+        raise error_class, "too many verification callbacks" if answers.length >= 128
+        view = OpenSSL::X509::StoreContext.allocate
+        view.error = error
+        view.instance_variable_set(:@error_depth, depth)
+        view.instance_variable_set(:@current_cert, OpenSSL::X509::Certificate.new(current)) if current
+        decision = view.send(:callback_decision, cb, pending.positive?)
+        answers << [pending.positive? ? 1 : 0, error, depth, decision]
+      end
+    end
+
     def verify(&block)
       raise RuntimeError, "StoreContext is out of scope" if @detached
       raise StoreError, "missing certificate" unless @cert

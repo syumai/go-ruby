@@ -42,25 +42,9 @@ module OpenSSL::OCSP
     end
 
     def verify(certs, store, flags = 0)
-      cb = store.verify_callback
-      settings = store.verification_parameters
-      settings[3] ||= Time.now.to_i if cb
-      answers = [] if cb
-      inputs = [certs.map(&:to_der), store.each_der.to_a, store.each_crl.to_a, settings, flags || 0, answers]
-      # The callback can change the receiver or the store. Keep this pass's
-      # inputs fixed while libcrypto replays prior callback decisions.
       data = @data
-      loop do
-        result = OpenSSL::OCSP.native(kind, data, 3, inputs)
-        return result unless Array === result
-        pending, error, depth, current = result
-        raise OCSPError, "too many verification callbacks" if answers.length >= 128
-        view = OpenSSL::X509::StoreContext.allocate
-        view.error = error
-        view.instance_variable_set(:@error_depth, depth)
-        view.instance_variable_set(:@current_cert, OpenSSL::X509::Certificate.new(current)) if current
-        decision = view.send(:callback_decision, cb, pending.positive?)
-        answers << [pending.positive? ? 1 : 0, error, depth, decision]
+      OpenSSL::X509::StoreContext.verify_message(certs, store, flags, OCSPError) do |inputs|
+        OpenSSL::OCSP.native(kind, data, 3, inputs)
       end
     end
 
