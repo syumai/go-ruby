@@ -1,12 +1,30 @@
 require "nokogiri"
 raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
-[Nokogiri::Native.method(:stylesheet), Nokogiri::Native.method(:compare_nodes), Nokogiri::Native.method(:encode_special_chars), Nokogiri::Native.method(:schema_check), Nokogiri::Native.method(:pi_markup), Nokogiri::Native.method(:subset), Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
+[Nokogiri::Native.method(:insert_text), Nokogiri::Native.method(:html_charset), Nokogiri::Native.method(:stylesheet), Nokogiri::Native.method(:compare_nodes), Nokogiri::Native.method(:encode_special_chars), Nokogiri::Native.method(:schema_check), Nokogiri::Native.method(:pi_markup), Nokogiri::Native.method(:subset), Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 raise unless Nokogiri::HTML4::ElementDescription["br"].empty?
 raise if Nokogiri::HTML4::ElementDescription["not-an-element"]
 raise unless Nokogiri.HTML4("<p>hi</p>").at_xpath("//p").text == "hi"
+page = Nokogiri::HTML4('<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head><body>茶</body></html>')
+encoded = page.to_html(encoding: "Shift_JIS")
+raise unless encoded.encoding == Encoding::Shift_JIS && encoded.encode("UTF-8").include?("茶")
+raise unless encoded.include?("charset=Shift_JIS") && page.meta_encoding == "UTF-8"
+tree = Nokogiri::XML("<r>left<sep/>right</r>")
+before, separator, after = tree.root.children.to_a
+tree.root.add_child(before)
+raise unless before == after && before.text == "rightleft" && tree.root.children.size == 2
+before.content = "merged & escaped"
+raise unless after.content == before.content && tree.root.to_xml.include?("merged &amp; escaped")
+copy = before.dup
+copy.content = "independent"
+raise unless copy != before && before.content == "merged & escaped"
+separator.add_next_sibling(before)
+raise unless tree.root.children.last == after
+large = Nokogiri::XML("<r/>")
+2.times { large.root.add_child(Nokogiri::XML::Text.new("a" * 40000, large)) }
+raise unless large.root.children.size == 1 && large.root.child.content.bytesize == 80000
 style = <<~XSL
   <s:stylesheet version="1.0" xmlns:s="http://www.w3.org/1999/XSL/Transform">
     <s:output method="xml" omit-xml-declaration="yes"/>

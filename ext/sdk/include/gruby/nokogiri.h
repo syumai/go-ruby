@@ -531,6 +531,77 @@ static VALUE g_attribute_xml(VALUE self, VALUE name, VALUE value, VALUE html, VA
   return data;
 }
 
+// Mirror xml_node.c's reparenting operation on the adjacent text pair.
+// libxml2 may consume the inserted node. Only the returned pointer tells
+// us whether the two guest wrappers now refer to the same text.
+static VALUE g_insert_text(VALUE self, VALUE pivot, VALUE incoming, VALUE where, VALUE buffer) {
+  if (!NIL_P(buffer)) {
+    rb_str_modify(buffer);
+    if (!buffer->borrowed || buffer == pivot || buffer == incoming)
+      rb_raise(rb_eArgError, "expected a separate guest output buffer");
+  }
+  const xmlChar *a = BAD_CAST StringValueCStr(pivot);
+  const xmlChar *b = BAD_CAST StringValueCStr(incoming);
+  int op = NUM2INT(where);
+  if (op < -1 || op > 1) rb_raise(rb_eArgError, "invalid text insertion");
+  g_xpath_state *s = g_xpath_data();
+  g_xpath_clear(s);
+  s->doc = xmlNewDoc(BAD_CAST "1.0");
+  if (!s->doc) g_fail();
+  xmlNodePtr parent = xmlNewDocNode(s->doc, NULL, BAD_CAST "parent", NULL);
+  if (!parent) g_fail();
+  xmlDocSetRootElement(s->doc, parent);
+  xmlNodePtr old = xmlNewDocText(s->doc, a);
+  if (!old) g_fail();
+  if (!xmlAddChild(parent, old)) {
+    xmlFreeNode(old);
+    g_fail();
+  }
+  xmlNodePtr node = xmlNewDocText(s->doc, b);
+  if (!node) g_fail();
+  xmlNodePtr result = op < 0 ? xmlAddPrevSibling(old, node) :
+                      op > 0 ? xmlAddNextSibling(old, node) : xmlAddChild(parent, node);
+  if (!result) {
+    xmlFreeNode(node);
+    g_fail();
+  }
+  if (result != old) {
+    g_xpath_clear(s);
+    return Qnil;
+  }
+  s->buffer = xmlBufferCreate();
+  if (!s->buffer || xmlBufferCat(s->buffer, result->content)) g_fail();
+  return g_output_string(s, buffer);
+}
+
+// Update the HTTP Content-Type declaration on a disposable UTF-8 tree.
+// Transcoding the serialized text remains the guest IO layer's job.
+static VALUE g_html_charset(VALUE self, VALUE input, VALUE encoding, VALUE buffer) {
+  if (!NIL_P(buffer)) {
+    rb_str_modify(buffer);
+    if (!buffer->borrowed || buffer == input || buffer == encoding)
+      rb_raise(rb_eArgError, "expected a separate guest output buffer");
+  }
+  const char *name = StringValueCStr(encoding);
+  if (!*name || strlen(name) > 100 ||
+      name[strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-")])
+    rb_raise(g_syntax, "invalid encoding");
+  Check_Type(input, T_STRING);
+  g_xpath_state *s = g_xpath_data();
+  g_xpath_clear(s);
+  s->doc = g_reparse(RSTRING_PTR(input), (int)RSTRING_LEN(input), 1);
+  xmlNodePtr root = s->doc ? xmlDocGetRootElement(s->doc) : NULL;
+  if (!root || !htmlGetMetaEncoding(s->doc)) {
+    g_xpath_clear(s);
+    return Qnil;
+  }
+  s->buffer = xmlBufferCreate();
+  if (!s->buffer || htmlSetMetaEncoding(s->doc, BAD_CAST name) < 0 ||
+      g_html_dump(s->buffer, s->doc, root) < 0)
+    rb_raise(g_syntax, "cannot update HTML encoding");
+  return g_output_string(s, buffer);
+}
+
 // Rebuild a changed element using libxml's attribute escaping. Validate SDK
 // values before opening the writer since the Ruby bridge may longjmp.
 static VALUE g_element_xml_into(VALUE self, VALUE name, VALUE attrs, VALUE children, VALUE buffer) {
@@ -806,6 +877,8 @@ void Init_gruby_nokogiri(void) {
   rb_define_singleton_method(native, "new_dtd", g_new_dtd, 4);
   rb_define_singleton_method(native, "validate_subset", g_validate_subset, 2);
   rb_define_singleton_method(native, "subset", g_subset, 2);
+  rb_define_singleton_method(native, "insert_text", g_insert_text, 4);
+  rb_define_singleton_method(native, "html_charset", g_html_charset, 3);
   rb_define_singleton_method(native, "sax_feed", g_sax_feed, 2);
   rb_define_singleton_method(native, "sax_parse", g_sax_parse, 4);
   rb_define_singleton_method(native, "sax_close", g_sax_close, 1);

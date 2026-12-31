@@ -108,7 +108,7 @@ module Nokogiri::XML
     def lang=(language)
       set("xml:lang", String.try_convert(language) || raise(TypeError, "expected language"))
     end
-    def content = @text
+    def content = @merged_into ? @merged_into.content : @text
 
     def namespace_definitions = @definitions || []
     def values = @attrs.values
@@ -166,6 +166,7 @@ module Nokogiri::XML
     end
 
     def add_child_node(node)
+      node = node.text_target if node.text?
       raise ArgumentError, "expected text" unless Text === node
       node.unlink
       self.value = @text + node.text
@@ -221,17 +222,20 @@ module Nokogiri::XML
 
     def content=(value)
       self.native_content = value
-      parent&.refresh_markup
-      value
     end
 
+    # Upstream Text#content= calls this method directly. A merged wrapper
+    # must keep updating the surviving node, including its serialized parent.
     def native_content=(value)
+      return text_target.native_content = value if @merged_into
       @text = value.to_s
       @markup = case self
       when Comment then "<!--#{@text}-->"
       when CDATA then "<![CDATA[#{@text}]]>"
       else @text.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;")
       end
+      parent&.refresh_markup if @parent || @path
+      value
     end
   end
 
@@ -703,8 +707,8 @@ module Nokogiri::XML
       @children ? NodeSet.new(document, children.select(&:element?)) : xpath("./*")
     end
     def node_type = @node_type || ELEMENT_NODE
-    def blank? = (text? || cdata?) && @text.match?(/\A[ \t\r\n]*\z/)
-    def pointer_id = object_id
+    def blank? = (text? || cdata?) && content.match?(/\A[ \t\r\n]*\z/)
+    def pointer_id = @merged_into ? @merged_into.pointer_id : object_id
     def encode_special_chars(string) = Nokogiri::Native.encode_special_chars(string)
     def compare(other)
       raise TypeError unless Nokogiri::XML::Node === other
@@ -756,6 +760,7 @@ module Nokogiri::XML
     end
 
     def unlink
+      return @merged_into.unlink if @merged_into
       owner = parent
       return self unless owner
       if Attr === self
@@ -841,6 +846,10 @@ module Nokogiri::XML
       target ||= source.document
       @document = document? ? self : target
       @parent = @path = @nodes = @attributes = @tree = @context = @positions = nil
+      if @merged_into
+        @merged_into = nil
+        self.native_content = source.content
+      end
       @retained = false
       @node_cache = [] if document?
       @attrs = @attrs.dup
@@ -923,6 +932,7 @@ module Nokogiri::XML
     end
 
     def add_child_node(node)
+      node = node.text_target if node.text?
       raise ArgumentError, "invalid parent" unless element? || document? || fragment?
       raise RuntimeError, "cycle detected" if equal?(node) || ancestors.include?(node)
       if fragment? && node.parent && !node.parent.fragment?
@@ -933,6 +943,9 @@ module Nokogiri::XML
         node.retain_children
       end
       node.unlink
+      if node.text? && (last = children.last) && last.text? && last.merge_text(node, 0)
+        return last
+      end
       children << node
       node.adopt_into(self)
       refresh_markup
@@ -985,10 +998,25 @@ module Nokogiri::XML
       refresh_markup(false) unless document.html?
     end
 
+    def text_target = @merged_into ? @merged_into.text_target : self
+    protected :text_target
+
+    def merge_text(node, direction)
+      joined = Nokogiri::Native.with_output(content.bytesize + node.content.bytesize) do |buffer|
+        Nokogiri::Native.insert_text(content, node.content, direction, buffer)
+      end
+      return false unless joined
+      self.native_content = joined
+      node.instance_variable_set(:@merged_into, self)
+      node.instance_variable_set(:@document, document)
+      true
+    end
+    protected :merge_text
+
     def add_next_sibling_node(node) = insert_relative(node, 1)
     def add_previous_sibling_node(node) = insert_relative(node, 0)
     def replace_node(node)
-      insert_relative(node, 0)
+      insert_relative(node, 0, false)
       unlink
     end
 
@@ -999,7 +1027,9 @@ module Nokogiri::XML
       @retained = true
     end
 
-    def insert_relative(node, offset)
+    def insert_relative(node, offset, merge = true)
+      return text_target.insert_relative(node, offset, merge) if @merged_into
+      node = node.text_target if node.text?
       raise ArgumentError, "invalid sibling" if Attr === self || !parent || node.equal?(self)
       raise RuntimeError, "cycle detected" if ancestors.include?(node)
       node.retain_children if node.path && node.element?
@@ -1011,6 +1041,7 @@ module Nokogiri::XML
       siblings = owner.children
       index = siblings.index(self)
       raise ArgumentError, "detached sibling" unless index
+      return self if merge && text? && node.text? && merge_text(node, offset.zero? ? -1 : 1)
       siblings.insert(index + offset, node)
       node.adopt_into(owner)
       parent.refresh_markup
@@ -1105,9 +1136,14 @@ module Nokogiri
     private :formatted_html
 
     def native_write_to(io, encoding, indent, options)
+      return @merged_into.native_write_to(io, encoding, indent, options) if @merged_into
       data = @markup
       if document.html?
-        if element? && (options & (SaveOptions::AS_XML | SaveOptions::AS_XHTML)) != 0
+        if document? && encoding && !encoding.to_s.casecmp?(@encoding.to_s) && data.match?(/<meta\s/i)
+          data = Native.with_output(data.bytesize) do |buffer|
+            Native.html_charset(data, encoding.to_s, buffer)
+          end || data
+        elsif element? && (options & (SaveOptions::AS_XML | SaveOptions::AS_XHTML)) != 0
           data = formatted_html(indent, options, false) || data
         elsif cdata? && %w[script style].include?(parent&.name)
           data = @text
@@ -1129,6 +1165,7 @@ module Nokogiri
     end
 
     def parent
+      return @merged_into.parent if @merged_into
       return @parent if defined?(@parent)
       return unless path && document
       @parent = path.count("/") == 1 ? (@tree || document) : at_xpath("..")
