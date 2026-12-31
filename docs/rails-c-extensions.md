@@ -1548,12 +1548,13 @@ GRUBY_GUEST_UID=1001 python3 -B compat/gem_suites.py --guest-fork --parallel-mod
 
 ### 上流テストの最新集計（13 件一括実行）
 
-go-ruby `6d4a87a` で 13 件をすべて再ビルドした。上流 C ソースとテストは無変更。
-各モードで全 588 ファイルを読み込み、**38,743 件中 38,603 件成功**、
-失敗 0 件、エラー 11 件、スキップ・省略 126 件、保留 3 件。
-Nokogiri にゲスト内のブロック形式の fork、RBS に限定した TCP 接続を有効にした。
-上流テストの独自除外と前回結果の流用はない。前回との集計・個別ケース比較、
-ソース照合、Go テスト、互換試験 67 件、Nokogiri 個別試験と Rails 統合試験が通過した。
+go-ruby `8cf61fb` から `7c47fef` にかけて 13 件を順次再ビルドした。上流 C ソースとテストは無変更。
+各モードで全 588 ファイルを読み込み、**38,748 件中 38,625 件成功**、
+失敗 0 件、エラー 11 件、スキップ・省略 110 件、保留 2 件。
+Nokogiri、ffi、Bootsnap、sqlite3 でゲスト内のブロック形式の fork を有効にした。
+RBS には限定した TCP 接続を許可した。上流テストの独自除外はない。
+前回（`6d4a87a`、各 38,743 件中 38,603 件成功）との集計・個別ケース比較と
+ソース照合を通過した。下表は既定の root 所有者での結果。Bootsnap の非 root 試験は別集計。
 
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
@@ -1571,10 +1572,10 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] rbs 4.4.1 | 4804 / 0 / 2 / 42 / 0 | 4804 / 0 / 2 / 42 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
-| [ ] ffi 1.17.4 | 5054 / 0 / 0 / 0 / 1 | 5054 / 0 / 0 / 0 / 1 |
-| [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
+| [x] ffi 1.17.4 | 5058 / 0 / 0 / 0 / 0 | 5058 / 0 / 0 / 0 / 0 |
+| [ ] bootsnap 1.27.1 | 196 / 0 / 0 / 4 / 0 | 196 / 0 / 0 / 4 / 0 |
 | [ ] nokogiri 1.20.0 | 3085 / 0 / 0 / 53 / 0 | 3085 / 0 / 0 / 53 / 0 |
-| [ ] sqlite3 2.12.0 | 465 / 0 / 0 / 18 / 0 | 465 / 0 / 0 / 18 / 0 |
+| [ ] sqlite3 2.12.0 | 465 / 0 / 0 / 8 / 0 | 465 / 0 / 0 / 8 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
 個々の呼び出しでは上表の範囲で Wasm・Ruby・Go への委譲がある。
@@ -1601,7 +1602,7 @@ date のアサーションは各 162,807 件、io-console は各 150 件。
   ClosureTest.c のコールバックは構造体の値渡し、関数の受け渡し、ポインタの同一性に対応。
   Fiddle 1.1.9 の上流 ffi バックエンドを使用し、ホストのアドレスをゲストに公開しない。
   上流の `FFI_TEST_GC=true` を有効にして既定で除外される 3 件も実行した。
-  全 37 ファイルで各 5,054 件中 5,053 件成功。保留は fork の 1 件。
+  全 37 ファイルで fork を含め各 5,058 件すべて成功。
   Ractor 関連 14 件、ObjectSpace.memsize_of の 6 件、埋め込み拡張からの呼び戻しが通過した。
   圧縮対応前の [個別診断](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles)
   `--isolate-ffi` では両モードで 37 ファイル、各 5,051 件を確認した。
@@ -1613,9 +1614,9 @@ date のアサーションは各 162,807 件、io-console は各 150 件。
   当時は TLS 1.2 で 5 件失敗、TLS 1.3 が未実行だった。今回の検証では両方とも成功した。
   [上流の UDP テスト](https://github.com/socketry/nio4r/blob/v2.8.1/spec/nio/selectables/udp_socket_spec.rb#L51)
   は書き込み不能なソケットを用意する箇所で `pending` を呼ぶ。
-- **sqlite3** は fork 10 件、Ractor 非対応ビルド専用 1 件、文字列長制限 7 件がスキップ。ネイティブ接続ではホストファイルを開く ATTACH と任意の拡張ロードを許可していない。
+- **sqlite3** は fork 10 件が成功し、Ractor 非対応ビルド専用 1 件、文字列長制限 7 件がスキップ。ネイティブ接続ではホストファイルを開く ATTACH と任意の拡張ロードを許可していない。
 - **openssl** は AES-GCM のタグ長指定と鍵ログの通知にエラーが残る。省略された 2 件は FIPS モード専用。
-- **bootsnap** は fork、所有者判定、YJIT などに未対応部分がある。
+- **bootsnap** は fork の試験が通過した。所有者判定 3 件と YJIT 1 件はスキップ。
 - **nokogiri** は HTML5 の複製上限のテストも成功した。上流のスキップが 53 件残る。
 
 再現手順は [テストランナーの説明](../compat/README.md) を参照。
@@ -1624,7 +1625,8 @@ date のアサーションは各 162,807 件、io-console は各 150 件。
 ```sh
 make gruby
 python3 compat/gem_suites.py --timeout 2400 --rbs-jobs 2 --rbs-network /etc/ssl/cert.pem --parallel-modes --seed 60866 \
-  date bigdecimal json io-console openssl prism rbs msgpack nio4r ffi bootsnap sqlite3
+  date bigdecimal json io-console openssl prism rbs msgpack nio4r
+python3 compat/gem_suites.py --timeout 2400 --parallel-modes --guest-fork --seed 60866 bootsnap ffi sqlite3
 python3 compat/gem_suites.py --timeout 2400 --parallel-modes --guest-fork --seed 55924 nokogiri
 python3 compat/gem_report.py --audit --compare
 ```
