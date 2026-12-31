@@ -131,10 +131,11 @@ def passed(row):
 
 
 def rbs_batches(files):
-    # Follow RBS's Rakefile isolation for CGI, Encoding and Ractor. Bound
+    # Follow RBS's Rakefile isolation for CGI, Encoding and Ractor.
+    # Run constants as a main script for its own __END__ payload. Bound
     # retained RBS::Environment instances in each remaining WASI process.
     singles = {"test/stdlib/" + name + "_test.rb"
-               for name in ("CGI-escape", "Encoding", "Ractor")}
+               for name in ("CGI-escape", "Encoding", "Ractor", "constants")}
     for stdlib in (False, True):
         group = sorted(f for f in files if f.startswith("test/stdlib/") == stdlib
                        and f not in singles)

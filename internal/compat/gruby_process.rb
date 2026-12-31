@@ -150,6 +150,27 @@ module GuestProcess
     { "stdout" => out.string, "stderr" => err.string, "status" => status }
   end
 
+  # Kernel.load discards main-script DATA. Let CRuby's lexer distinguish a
+  # real end marker from one inside a heredoc or a multiline string. Its
+  # line reader leaves this file positioned at the first payload byte.
+  def self.load_main(path)
+    if File.file?(path)
+      file = File.open(path, "r")
+      begin
+        if file.each_line("\n", 8192).any? { |line| line.b.start_with?("__END__") }
+          require "ripper"
+          file.rewind
+          lexer = Ripper.new(file, path)
+          lexer.parse
+          Object.const_set(:DATA, file) if lexer.end_seen?
+        end
+      ensure
+        file.close unless defined?(::DATA) && ::DATA.equal?(file)
+      end
+    end
+    load path
+  end
+
   # Resolve -S after entering the child's guest filesystem and cwd. Only
   # the Ruby loader consumes the result, never a host command interpreter.
   def self.script_path(name)
@@ -328,7 +349,7 @@ module GuestProcess
     setup << "$0 = GuestProcess.script_path($0)\n" if search && source.empty? && path
     preload.each { |lib| setup << "require #{lib.dump}\n" }
     if source.empty? && path
-      setup << (search ? "load File.absolute_path($0)" : "load $0")
+      setup << (search ? "GuestProcess.load_main(File.absolute_path($0))" : "GuestProcess.load_main($0)")
     else
       script = source.empty? ? input : source.join("\n")
       setup << "eval(#{script.dump}.force_encoding('UTF-8'), TOPLEVEL_BINDING, $0)"

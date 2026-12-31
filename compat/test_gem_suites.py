@@ -140,7 +140,7 @@ class UpstreamReports(unittest.TestCase):
         self.assertFalse(loaded_all(visited + "0 examples, 0 failures, 3 errors occurred outside of examples", *args))
 
     def test_rbs_partition(self):
-        special = ["test/stdlib/" + s + "_test.rb" for s in ("CGI-escape", "Encoding", "Ractor")]
+        special = ["test/stdlib/" + s + "_test.rb" for s in ("CGI-escape", "Encoding", "Ractor", "constants")]
         files = special + [f"test/stdlib/socket/{n}_test.rb" for n in range(17)] + ["test/a_test.rb"]
         batches = list(rbs_batches(files))
         self.assertEqual(sorted(files), sorted(p for batch in batches for p in batch))

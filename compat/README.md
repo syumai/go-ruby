@@ -178,6 +178,10 @@ retain a type environment for each library. To fit the guest heap, the runner
 starts a fresh process for each group of up to eight files. It separates
 standard library tests from parser tests and isolates CGI-escape, Encoding
 and Ractor as in the [upstream tasks](https://github.com/ruby/rbs/blob/v4.4.1/Rakefile#L245-L259).
+The runner also isolates `test/stdlib/constants_test.rb` because its
+`__END__` section is visible to Ruby only as the main script. Single-file
+batches use the guest child script loader. Each VM still loads the native
+extension and the complete test file before Test::Unit runs.
 Every matching path must appear exactly once per mode. The timeout applies
 to each process. Use `--rbs-jobs 4` to run four independent VMs at once
 when memory permits. The default is one. The runner records results in

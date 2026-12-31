@@ -16,6 +16,10 @@ byte count raises `Errno::EBUSY`. This limit applies to nonblocking writes
 within the current guest VM.
 [GuestProcesses](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles) enables cooperative
 tasks and synchronous Ruby children in separate Wasm sessions.
+For a Ruby child launched from a script file, CRuby's Ripper lexer checks
+for a top-level `__END__` marker. The child can read the remaining bytes
+from `DATA`, a guest file positioned after the marker. Requiring another
+file with a marker leaves the main script's `DATA` unchanged.
 All live tasks share the reactor's single guest thread. `Thread#native_thread_id`
 returns its guest process ID while alive and `nil` after termination. This
 value is local to the session and does not identify a host scheduler thread.

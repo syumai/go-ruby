@@ -148,7 +148,12 @@ else
   require "test/unit"
   Test::Unit::AutoRunner.need_auto_run = false
   require "helper" if %w[bigdecimal date io-console].include?(name)
-  files.each { |file| require file }
+  if name == "rbs" && files.one?
+    $0 = files.first
+    GuestProcess.load_main($0)
+  else
+    files.each { |file| require file }
+  end
   puts "UPSTREAM_LOADED #{name} #{mode} #{files.size}"
   options = ["--no-use-color"]
   # OpenSSL defines tests conditionally based on the linked library.

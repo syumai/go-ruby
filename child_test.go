@@ -8,6 +8,18 @@ import (
 
 func TestGuestProcesses(t *testing.T) {
 	for _, test := range []struct{ script, want string }{
+		{`require "tmpdir"
+ require "open3"
+ Dir.mktmpdir do |dir|
+   File.write("#{dir}/lib.rb", "raise if defined?(DATA)\n__END__\nignored")
+   File.write("#{dir}/normal.rb", "require_relative 'lib'\ns = <<TEXT\n__END__\nTEXT\np defined?(DATA)")
+   File.binwrite("#{dir}/data.rb", "p DATA.class, DATA.read.bytes\r\n__END__\r\nabc\x00\xff".b)
+   %w[normal.rb data.rb].each do |script|
+     out, err, status = Open3.capture3("ruby", script, chdir: dir)
+     raise err unless status.success?
+     print out
+   end
+ end`, "nil\nFile\n[97, 98, 99, 0, 255]\n"},
 		{`pid = Process.spawn("ruby", "-e", "exit 3")
  p Process.wait(pid) == pid, $?.exitstatus
  parent = $?
