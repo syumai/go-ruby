@@ -147,7 +147,9 @@ provides the signatures used by the RBS installer tests.
 
 The RBS runner loads the path dependency `rbs-amber` from the release's
 `test/assets/test-gem/amber.gemspec` so the CLI and collection tests can
-find the original signature directory. The [RBS test pins](gemext/rbs-gems.txt)
+find the original signature directory. A symlink and gemspec in the
+guest gem home keep it discoverable after `Gem.clear_paths`.
+The [RBS test pins](gemext/rbs-gems.txt)
 select the Minitest, minitest-mock and RSpec versions from the release's
 Gemfile.lock. Suite pins take precedence over the shared test manifest
 only for that suite. Duplicate names within either manifest are errors.

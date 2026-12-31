@@ -33,9 +33,14 @@ if name == "rbs"
   path = File.expand_path("test/assets/test-gem")
   fixture = Gem::Specification.load(File.join(path, "amber.gemspec"))
   abort "missing RBS fixture" unless fixture&.full_name == "rbs-amber-1.0.0"
-  fixture.full_gem_path = path
-  Gem::Specification.add_spec(fixture)
-  fixture.activate
+  # Gem.clear_paths rebuilds the index during the RubyGems suite. Keep
+  # the fixture discoverable after resets while using its real source path.
+  File.symlink(path, File.join(Gem.dir, "gems", fixture.full_name))
+  File.write(File.join(Gem.dir, "specifications", fixture.spec_name), fixture.to_ruby)
+  Gem::Specification.reset
+  installed = Gem::Specification.find_by_name(fixture.name, fixture.version)
+  installed.full_gem_path = path
+  installed.activate
 end
 require(name == "nio4r" ? "nio" : name == "io-console" ? "io/console" : name)
 entry = case name
