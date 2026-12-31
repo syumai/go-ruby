@@ -141,6 +141,8 @@ The RBS and Bootsnap harnesses provide a minimal Gemfile for Bundler setup
 in child VMs. RBS runs in `/project` so temporary projects in `/tmp`
 cannot accidentally inherit that Gemfile. The harness links `/project/lib`
 to the packaged RBS library and exposes pinned vendor directories via RUBYLIB.
+RBS installs these pins, including rake, with `gruby gem install -gem-home`
+so RubyGems can resolve dependencies and locate scripts under `/vendor`.
 It loads Prism, io-console and OpenSSL alongside the parser. Its unit tests
 retain a type environment for each library. To fit the guest heap, the runner
 starts a fresh process for each group of up to eight files. It separates

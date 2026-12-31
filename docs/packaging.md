@@ -20,6 +20,16 @@ gruby rack build -root app -I '/vendor/*/lib' -o server config.ru
 ./server -addr 127.0.0.1:9292
 ```
 
+If the application uses RubyGems discovery, install the same pins with
+`gruby gem install -gem-home -dir app/vendor gems.txt`. This creates
+`gems/` and `specifications/` under the destination, as with a lockfile.
+Set `ENV["GEM_HOME"] = "/vendor"` before requiring RubyGems in the guest
+and call `Gem.clear_paths` if RubyGems was already initialized.
+Use `/vendor/gems/*/lib` for explicit load paths. Ruby scripts directly
+under a gem's `bin/` or `exe/` with a Ruby shebang are included as data.
+For example, with rake pinned, use `gem "rake"` and
+`load Gem.bin_path("rake", "rake")` inside the VM.
+
 Each non-comment line in gems.txt lists the gem name, version and lowercase
 SHA-256 digest separated by spaces. Include transitive dependencies.
 The installer retains engine classes in `app/`, common view formats, routes,
@@ -218,7 +228,7 @@ Check [distribution requirements](../DISTRIBUTION.md) separately.
 
 Project commands cache selected Ruby files from gems.txt in the private
 user cache under `gruby/expanded-v1`. Locked archives use
-`gruby/locked-v1` for selected files and guest-generated gemspecs,
+`gruby/locked-v2` for selected files and guest-generated gemspecs,
 keyed by runtime module checksum, archive name and content digest.
 Local replacements without a pinned runtime and `GRUBY_NOCACHE=1`
 bypass the locked archive cache. Keep this cache trusted. Its checksum

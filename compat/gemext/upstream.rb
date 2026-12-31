@@ -10,9 +10,15 @@ if name == "rbs"
   abort "missing packaged RBS library" unless library && File.file?(File.join(library, "rbs.rb"))
   File.symlink(library, "lib")
 end
-$LOAD_PATH.unshift(*%w[test test/lib spec].map { |path| File.expand_path(path) }, *Dir["/vendor/*/lib"])
+libs = Dir["/vendor/*/lib"]
+if File.directory?("/vendor/specifications")
+  ENV["GEM_HOME"] = "/vendor"
+  Gem.clear_paths if defined?(Gem) && Gem.respond_to?(:clear_paths)
+  libs = Dir["/vendor/gems/*/lib"]
+end
+$LOAD_PATH.unshift(*%w[test test/lib spec].map { |path| File.expand_path(path) }, *libs)
 # RBS invokes Bundler in fresh Ruby children. Expose the same pinned gems there.
-ENV["RUBYLIB"] = Dir["/vendor/*/lib"].join(File::PATH_SEPARATOR) if name == "rbs"
+ENV["RUBYLIB"] = libs.join(File::PATH_SEPARATOR) if name == "rbs"
 if name == "ffi"
   ENV["MAKE"] = "ruby /verify_build.rb"
   ENV["FFI_TEST_GC"] = "true"

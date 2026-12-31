@@ -349,7 +349,8 @@ def main():
                 manifest = Path(tmp) / f"{name}.txt"
                 manifest.write_bytes((CONFIG / "test-gems.txt").read_bytes() + extra.read_bytes())
                 dependencies = Path(tmp) / name
-                subprocess.run([GRUBY, "gem", "install", "-dir", dependencies, manifest], check=True)
+                layout = ["-gem-home"] if name == "rbs" else []
+                subprocess.run([GRUBY, "gem", "install", *layout, "-dir", dependencies, manifest], check=True)
             results = run(name, dependencies, args.timeout, args.seed, args.isolate_ffi, args.rbs_jobs, args.parallel_modes)
             rows.extend(results)
             print(json.dumps(results), flush=True)

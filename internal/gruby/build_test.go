@@ -94,3 +94,50 @@ func TestRailsEngineFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestGemHomeScripts(t *testing.T) {
+	var archive bytes.Buffer
+	w := tar.NewWriter(&archive)
+	scripts := map[string]string{
+		"exe/rake":     "#!/usr/bin/env ruby\n" + strings.Repeat("puts :hello\n", 60),
+		"bin/direct":   "#!/usr/bin/ruby -w\n",
+		"exe/shell":    "#!/bin/sh\n",
+		"bin/native":   "\x7fELF",
+		"bin/tool.so":  "#!/usr/bin/ruby\n",
+		"exe/sub/tool": "#!/usr/bin/ruby\n",
+	}
+	for name, body := range scripts {
+		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0755, Size: int64(len(body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, home := range []bool{false, true} {
+		dir := t.TempDir()
+		if err := selectRubyFiles(dir, bytes.NewReader(archive.Bytes()), home, writeGemFile); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range scripts {
+			file := filepath.Join(dir, name)
+			info, err := os.Stat(file)
+			if !home || (name != "exe/rake" && name != "bin/direct") {
+				if !os.IsNotExist(err) {
+					t.Errorf("unexpected script %s, gem home %t: %v", name, home, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(file)
+			if err != nil || string(data) != body || info.Mode()&0111 != 0 {
+				t.Errorf("script %s: mode %v, error %v", name, info.Mode(), err)
+			}
+		}
+	}
+}

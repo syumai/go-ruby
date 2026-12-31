@@ -36,7 +36,9 @@ func gemCommand(ctx context.Context, args []string, out, diag io.Writer, downloa
 	f := flag.NewFlagSet(command, flag.ContinueOnError)
 	f.SetOutput(diag)
 	dir := "vendor"
+	var gemHome bool
 	if !downloadOnly {
+		f.BoolVar(&gemHome, "gem-home", false, "install pins with RubyGems specifications and Ruby scripts")
 		f.StringVar(&dir, "dir", "vendor", "new installation directory")
 	}
 	cache := f.String("cache", os.Getenv("GRUBY_GEM_CACHE"), "verified .gem download cache")
@@ -93,6 +95,7 @@ func gemCommand(ctx context.Context, args []string, out, diag io.Writer, downloa
 	}
 	defer os.RemoveAll(tmp)
 	dest := tmp
+	locked = locked || gemHome
 	if locked {
 		dest = filepath.Join(tmp, "gems")
 	}
@@ -138,7 +141,7 @@ func readGem(data []byte, dest, key string, locked bool, write func(string, io.R
 			err = write(filepath.Join(dest, "..", "metadata", key), z)
 		} else {
 			found = true
-			err = selectRubyFiles(filepath.Join(dest, key), z, write)
+			err = selectRubyFiles(filepath.Join(dest, key), z, locked, write)
 		}
 		z.Close()
 		if err != nil {
@@ -152,7 +155,7 @@ func readGem(data []byte, dest, key string, locked bool, write func(string, io.R
 }
 
 func extractRubyFiles(dir string, src io.Reader) error {
-	return selectRubyFiles(dir, src, writeGemFile)
+	return selectRubyFiles(dir, src, false, writeGemFile)
 }
 
 func dependencyFile(name string) bool {
@@ -203,7 +206,9 @@ func engineFile(name string) bool {
 	return name == "config/routes.rb" || name == "VERSION"
 }
 
-func selectRubyFiles(dir string, src io.Reader, write func(string, io.Reader) error) error {
+var rubyScript = regexp.MustCompile(`^#![ \t]*(?:/[^ \t\r\n]*/env[ \t]+|/[^ \t\r\n]*/)ruby(?:[ \t\r\n]|$)`)
+
+func selectRubyFiles(dir string, src io.Reader, scripts bool, write func(string, io.Reader) error) error {
 	files := tar.NewReader(io.LimitReader(src, 512<<20))
 	for {
 		h, err := files.Next()
@@ -233,8 +238,21 @@ func selectRubyFiles(dir string, src io.Reader, write func(string, io.Reader) er
 			}
 			continue
 		}
-		prefix, _, _ := strings.Cut(n, "/")
-
+		prefix, base, _ := strings.Cut(n, "/")
+		// Gem.bin_path returns a guest file. Keep Ruby entry points as data,
+		// never as executable host programs.
+		if scripts && (prefix == "bin" || prefix == "exe") && !strings.Contains(base, "/") && !nativeLibrary(n) {
+			header, err := io.ReadAll(io.LimitReader(files, 256))
+			if err != nil {
+				return err
+			}
+			if rubyScript.Match(header) {
+				if err := write(filepath.Join(dir, n), io.MultiReader(bytes.NewReader(header), files)); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if !engineFile(n) && prefix != "lib" && prefix != "data" && prefix != "stdlib" && prefix != "core" && !notice.MatchString(n) {
 			continue
 		}

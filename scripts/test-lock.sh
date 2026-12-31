@@ -5,7 +5,24 @@ set -eu
 gruby="$PWD/bin/gruby"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+grep '^rake ' compat/gems.txt >"$work/rake.txt"
 cd "$work"
+mkdir demo
+"$gruby" gem install -gem-home -dir demo/vendor rake.txt
+cat >demo/main.rb <<'RUBY'
+ENV["GEM_HOME"] = "/vendor"
+require "rubygems"
+Gem.clear_paths
+gem "rake"
+path = Gem.bin_path("rake", "rake")
+abort path unless path.start_with?("/vendor/gems/") && File.file?(path)
+ARGV.replace(["--version"])
+load path
+RUBY
+"$gruby" build -root demo -o check
+./check >version
+grep -q '^rake, version ' version
+rm -rf demo check version rake.txt
 export GRUBY_BUNDLER_SHA256=1f76de64e7c5b5260d5e144f3f709a4369286f9154af08b3199702639860bb3b
 cat > candidates.txt <<PINS
 rack 3.2.9 8235c1d08f0c461bedcff4413bbeba888173e5b09e1332ae951c98f0ee460dcc
@@ -48,7 +65,7 @@ env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(home),
 def listing():
     return subprocess.check_output([sys.argv[1], "build", "-list", "main.rb"], env=env)
 expected = listing()
-entries = [p for p in home.glob("**/locked-v1/*/*") if p.is_file()]
+entries = [p for p in home.glob("**/locked-v2/*/*") if p.is_file()]
 if len(entries) != 2 or listing() != expected:
     raise RuntimeError("cache reuse failed", entries)
 entries[0].write_bytes(b"broken")

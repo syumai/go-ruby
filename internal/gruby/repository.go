@@ -24,7 +24,7 @@ func lockedCacheDir() string {
 	}
 	for _, dep := range info.Deps {
 		if dep.Path == "github.com/syumai/rubywasm2go" && dep.Replace == nil && dep.Sum != "" {
-			return filepath.Join(home, "gruby", "locked-v1", fmt.Sprintf("%x", sha256.Sum256([]byte(dep.Sum))))
+			return filepath.Join(home, "gruby", "locked-v2", fmt.Sprintf("%x", sha256.Sum256([]byte(dep.Sum))))
 		}
 	}
 	return ""
