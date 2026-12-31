@@ -13,6 +13,7 @@ end
 libs = Dir["/vendor/*/lib"]
 if File.directory?("/vendor/specifications")
   ENV["GEM_HOME"] = "/vendor"
+  ENV["GEM_PATH"] = "/bundle-gems:/vendor:" if name == "rbs"
   Gem.clear_paths if defined?(Gem) && Gem.respond_to?(:clear_paths)
   libs = Dir["/vendor/gems/*/lib"]
 end

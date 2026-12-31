@@ -17,14 +17,14 @@ module GuestProcess
   def self.pending?(pid) = @pending.key?(pid)
   def self.serial = (@serial += 1)
 
-  def self.run(code, input = '')
+  def self.run(code, input = '', cwd = nil)
     require "go_services"
     listeners = BasicSocket::BINDINGS[:tcp].select { |_, s| s.respond_to?(:enqueue, true) && s.respond_to?(:accept) } if defined?(BasicSocket::BINDINGS)
     reply = if listeners && !listeners.empty?
       require_relative "gruby_socket/parent"
-      SocketRelay.new(listeners).run(code, input)
+      SocketRelay.new(listeners).run(code, input, cwd)
     else
-      GoServices.request(op: "ruby", stdin: [input].pack("m0"), payload: [code].pack("m0"))
+      GoServices.request(op: "ruby", cwd: cwd, stdin: [input].pack("m0"), payload: [code].pack("m0"))
     end
     raise IOError, reply["error"] if reply["error"]
     %w[stdout stderr extra].each { |key| reply[key] = reply.fetch(key).unpack1("m0") }
@@ -34,9 +34,22 @@ module GuestProcess
   # An explicit Ruby script in a temporary working directory may depend
   # on its siblings. Copy a bounded snapshot, without following symlinks
   # or exposing parent file descriptors, mounted data or the host shell.
+  Snapshot = Struct.new(:setup, :root, :original)
   def self.temporary_tree(cwd)
     root = File.realpath(cwd)
-    return "" unless root.start_with?("/tmp/")
+    return Snapshot.new("") unless root.start_with?("/tmp/")
+    # Commands such as bundle exec find a project by walking up from
+    # a subdirectory. Never include the shared /tmp directory itself.
+    project = root
+    while project.start_with?("/tmp/")
+      manifest = File.join(project, "Gemfile")
+      if File.file?(manifest) && !File.symlink?(manifest)
+        root = project
+        break
+      end
+      project = File.dirname(project)
+    end
+    original = {}
     setup = +"require 'fileutils'\n"
     setup << "FileUtils.mkdir_p(#{root.dump})\n"
     queue = [root]
@@ -54,13 +67,51 @@ module GuestProcess
           setup << "FileUtils.mkdir_p(#{path.dump})\n"
         elsif stat.file?
           raise IOError, "guest file too large" if stat.size > 262144
-          data = File.binread(path).unpack1("H*")
+          original[path.b] = File.binread(path)
+          data = original[path.b].unpack1("H*")
           setup << "File.binwrite(#{path.dump}, [#{data.dump}].pack('H*'))\n"
         end
         raise IOError, "guest snapshot too large" if setup.bytesize > 524288
       end
     end
-    setup
+    Snapshot.new(setup, root.b, original)
+  end
+
+  # Only publish directories and regular files. Keep changes made by
+  # the parent while a deferred child was pending. A renamed temporary
+  # file replaces the directory entry without writing through hard links.
+  def self.publish(snapshot, files)
+    root = snapshot.root
+    return unless root && files && File.directory?(root) && File.realpath(root).b == root
+    directories = {root => true}
+    files.each do |entry|
+      path = File.join(root, entry.fetch("Name").unpack1("m0"))
+      parent = File.dirname(path)
+      next unless directories[parent] && !File.symlink?(path)
+      unless entry["Data"]
+        Dir.mkdir(path) unless File.exist?(path)
+        directories[path] = true if File.directory?(path)
+        next
+      end
+      data = entry["Data"].unpack1("m0")
+      before = snapshot.original[path]
+      next if data == before
+      if before
+        next unless File.file?(path) && File.size(path) == before.bytesize && File.binread(path) == before
+        tmp = File.join(parent, ".gruby-child-#{serial}")
+        File.open(tmp, "wbx", File.stat(path).mode & 0o777) do |io|
+          begin
+            io.write(data)
+            io.close
+            File.rename(tmp, path)
+          ensure
+            File.unlink(tmp) if File.exist?(tmp)
+          end
+        end
+      elsif !File.exist?(path)
+        File.open(path, "wbx") { |io| io.write(data) }
+      end
+    end
   end
 
   # The packaged RDoc library writes its index directly into the guest FS.
@@ -212,7 +263,8 @@ module GuestProcess
     source = []
     search = false
     setup = +"ENV.update(#{env.inspect})\n"
-    setup << (snapshot || temporary_tree(cwd))
+    snapshot ||= temporary_tree(cwd)
+    setup << snapshot.setup
     # Ruby -ropenssl reads its configuration before the script starts.
     # Carry an explicitly named temporary guest file, never its siblings.
     if (config = env["OPENSSL_CONF"]) && String === config
@@ -264,7 +316,9 @@ module GuestProcess
       script = source.empty? ? input : source.join("\n")
       setup << "eval(#{script.dump}.force_encoding('UTF-8'), TOPLEVEL_BINDING, $0)"
     end
-    run(setup, path ? input : '')
+    result = run(setup, path ? input : '', snapshot.root)
+    publish(snapshot, result.delete('files'))
+    result
   end
 
   class << self
@@ -640,7 +694,24 @@ module Kernel
     raise RuntimeError, "guest Ruby exited with status #{result['status']}" if exception && !ok
     ok
   end
-  module_function :spawn, :system
+  # Only accept the guest interpreter. Both forms of argv occur in
+  # Bundler, depending on whether the executable is found on PATH.
+  def exec(*args)
+    opts = GuestProcess.output_options(args)
+    opts.delete(:close_others) # Guest descriptors are never inherited.
+    cwd = File.expand_path(opts.delete(:chdir) || Dir.pwd)
+    raise ArgumentError, "unsupported guest exec option" unless opts.empty?
+    index = Hash === args.first ? 1 : 0
+    command = args[index]
+    command = command.first if Array === command && command.length == 2
+    raise Errno::ENOENT, command.to_s unless ["ruby", "/usr/local/bin/ruby"].include?(command)
+    args[index] = command
+    result = GuestProcess.execute(args, $stdin.read.to_s, nil, cwd)
+    $stdout.write(result.fetch("stdout"))
+    $stderr.write(result.fetch("stderr"))
+    exit(result.fetch("status"))
+  end
+  module_function :spawn, :system, :exec
 end
 
 module Process

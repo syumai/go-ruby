@@ -12,9 +12,9 @@ module GuestProcess
       @next_id = 0
     end
 
-    def run(code, input)
+    def run(code, input, cwd)
       prefix = "require 'gruby_socket/parent'; GuestProcess.parent_ports = #{@listeners.keys.inspect}\n"
-      reply = GoServices.request(op: "ruby", action: "start", stdin: [input].pack("m0"), payload: [prefix + code].pack("m0"))
+      reply = GoServices.request(op: "ruby", action: "start", cwd: cwd, stdin: [input].pack("m0"), payload: [prefix + code].pack("m0"))
       while reply.key?("socket")
         id = reply.fetch("id")
         command = JSON.parse(reply.fetch("socket"))

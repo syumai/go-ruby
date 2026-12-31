@@ -87,9 +87,18 @@ func (f *guestFS) childProcess(name string, flags int, q serviceRequest) (base.F
 			return nil, os.ErrInvalid
 		}
 		run := func(child context.Context, parent *childRelay) response {
+			capture := &childFiles{dir: q.Cwd}
+			child = context.WithValue(child, childFilesKey{}, capture)
 			result, err := scope.run(context.WithValue(child, parentKey{}, parent), string(code), q.Stdin)
 			if err != nil {
 				return response{"error": err.Error()}
+			}
+			if q.Cwd != "" {
+				files, err := capture.read()
+				if err != nil {
+					return response{"error": err.Error()}
+				}
+				result["files"] = files
 			}
 			return result
 		}

@@ -101,6 +101,7 @@ func (r *Reactor) SetSendMail(send func(string, []string, []byte) error) {
 }
 
 type serviceRequest struct {
+	Cwd                                                   string
 	Stdin                                                 []byte
 	From                                                  string
 	Recipients                                            []string

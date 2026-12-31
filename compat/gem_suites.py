@@ -252,6 +252,13 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_mo
             if name == "rbs":
                 import rbs_mirror
                 rbs_mirror.stage(root, REPORT)
+                # The CLI tests run bundle install in nested temporary projects.
+                pins = CONFIG / "rbs-bundle.txt"
+                cache = Path(os.getenv("GRUBY_GEM_CACHE") or REPORT / "rbs-gem-cache")
+                subprocess.run([GRUBY, "gem", "install", "-gem-home", "-cache", cache,
+                                "-dir", root / "bundle-gems", pins], check=True, timeout=timeout)
+                subprocess.run([os.getenv("GRUBY_RUBY") or "ruby", CONFIG / "rbs_index.rb",
+                                pins, cache, root], check=True, timeout=timeout)
                 # RBS exercises standard libraries as well as its own parser.
                 for dep in ("prism", "io-console", "openssl"):
                     gems.append(dep + "@" + RELEASES[dep][1][1:])

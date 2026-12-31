@@ -74,6 +74,7 @@ func (r *Reactor) call(ctx context.Context, fn func() (string, error)) (result s
 }
 
 func (r *Reactor) Open(ctx context.Context, cfg Config, maxBytes uint64) error {
+	r.captureChildFiles(ctx)
 	cfg.FS = r.files
 	r.wasi = base.NewWASI(cfg)
 	r.m = &Module{g: wasm2go.NewWithWASI(r.wasi)}

@@ -20,6 +20,25 @@ guest's `/tmp`, the child receives a copy before loading libraries. This
 copy is limited to 65,535 bytes and does not follow symlinks or copy sibling
 files. The existing working-directory snapshot is separate.
 
+A Ruby child started in a directory below `/tmp/` receives a snapshot of
+that directory at spawn. If a regular Gemfile is present in an ancestor
+below `/tmp/`, the nearest such project root is included so Bundler can
+discover it from a subdirectory. After exit, including `at_exit`, the parent
+receives new directories and new or changed regular files from the child's
+private memory filesystem. It leaves conflicting parent edits in place.
+It does not import symlinks, removals, permission changes or timestamps.
+The transfer excludes `/tmp` itself and mounted directories. Each snapshot
+allows 512 entries and 256 KiB per file. The startup script and the returned
+names plus contents each have a 512 KiB budget. The startup script encodes
+file data in hex, so its effective input limit is smaller.
+
+With `GuestProcesses`, `Kernel.exec` accepts the guest `ruby` or
+`/usr/local/bin/ruby` command, including the argv pair used by Bundler.
+It reads the remaining standard input, runs the command in a new Wasm
+session, forwards standard output and error, and exits with the child's
+status. The calling VM still runs Ruby exit handlers. No host descriptors
+are inherited. The two-level child nesting limit also applies to exec.
+
 With `GuestProcesses`, a small [Git adapter](../internal/compat/gruby_git.rb)
 supports session-local repositories and read-only sources packaged as loose
 Git objects under `/git-mirrors/<SHA-256 of the HTTPS URL>`. The mirror's

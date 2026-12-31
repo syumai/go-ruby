@@ -519,3 +519,62 @@ puts "ok"
 		t.Fatal(r, err)
 	}
 }
+
+func TestChildWorkingDirectory(t *testing.T) {
+	r, err := Run(t.Context(), `
+require "tmpdir"
+Dir.mktmpdir do |dir|
+  Dir.chdir(dir) do
+    File.write("old", "initial")
+    File.write("shared", "mine")
+    File.write("../private", "private")
+    File.symlink("../private", "link")
+    pid = spawn("ruby", "-e", <<~'RUBY')
+      File.write("old", "updated")
+      File.write("shared", "child")
+      File.unlink("link")
+      File.write("link", "bad")
+      Dir.mkdir("out")
+      File.binwrite("out/binary", "\0\xff")
+      File.write("out/empty", "")
+      File.symlink("old", "another")
+      at_exit { File.write("out/end", "done") }
+    RUBY
+    File.write("shared", "parent")
+    Process.wait(pid)
+    raise unless $?.success? && File.read("old") == "updated" && File.read("shared") == "parent"
+    raise unless File.symlink?("link") && File.read("link") == "private" && !File.exist?("another")
+    raise unless File.binread("out/binary") == "\0\xff".b && File.zero?("out/empty") && File.read("out/end") == "done"
+  end
+end
+puts "ok"
+`, Config{GuestProcesses: true})
+	if err != nil || r.Status != 0 || r.Stdout != "ok\n" || r.Stderr != "" {
+		t.Fatal(r, err)
+	}
+}
+
+func TestChildExec(t *testing.T) {
+	r, err := Run(t.Context(), `
+require "tmpdir"
+require "open3"
+Dir.mktmpdir do |dir|
+  File.write(dir + "/Gemfile", "project")
+  Dir.mkdir(dir + "/sub")
+  script = 'File.write("../generated", File.read("../Gemfile")); print ENV["NAME"], ARGV, STDIN.read; warn "note"; exit 12'
+  launch = 'Kernel.exec({"NAME"=>"child"}, ["/usr/local/bin/ruby", "ruby"], "-e", ARGV.first, "arg", close_others: false); abort "returned"'
+  out, err, status = Open3.capture3("ruby", "-e", launch, script, chdir: dir + "/sub", stdin_data: "data")
+  raise [out, err, status].inspect unless out == 'child["arg"]data' && err == "note\n" && status.exitstatus == 12
+  raise unless File.read(dir + "/generated") == "project"
+end
+begin
+  exec("/bin/sh", "-c", "exit 0")
+  raise
+rescue Errno::ENOENT
+  puts "ok"
+end
+`, Config{GuestProcesses: true})
+	if err != nil || r.Status != 0 || r.Stdout != "ok\n" || r.Stderr != "" {
+		t.Fatal(r, err)
+	}
+}
