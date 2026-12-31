@@ -28,8 +28,16 @@ Backticks and `%x` capture the guest command's stdout, forward stderr
 and update `$?`. Ruby command strings and `IO.popen` accept quoted
 literal arguments, including a single-quoted `-e` script containing
 semicolons. The guest never passes the string to a host shell.
-Blocking `Process.wait`, `waitpid`, `wait2` and `waitpid2` reap virtual
-children. CRuby supplies the resulting `Process::Status` and updates `$?`.
+`Process.spawn` and `Kernel.spawn` use the same virtual children.
+`Process.wait`, `waitpid`, `wait2` and `waitpid2` update the current
+guest task's `$?`. `Process::Status.wait` returns a CRuby status without
+changing it. With `Process::WNOHANG`, an unfinished child returns nil.
+A poll queues deferred work for a cooperative scheduling point such as
+`Thread.pass`. Input from a redirected guest pipe becomes available when
+its writer closes. A tight polling loop without a scheduling point cannot
+advance the child. `Process.kill(:KILL, pid)` cancels a deferred guest
+child and reports signal 9. It cannot interrupt a running child or send
+a signal to the host.
 Combined file redirections collect stdout followed by stderr. Open3
 receives a cooperative `Process::Waiter`. Simple `echo`, `exit` and `:` invocations
 are handled in the guest, with no host shell. Single-string `echo $NAME`

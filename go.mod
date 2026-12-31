@@ -10,7 +10,7 @@ require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/lib/pq v1.12.3
 	github.com/microcosm-cc/bluemonday v1.0.27
-	github.com/syumai/rubywasm2go v0.0.0-20261231030736-e4cd963d4b2d
+	github.com/syumai/rubywasm2go v0.0.0-20261231033121-c2f1ceb8eb5e
 	golang.org/x/image v0.46.0
 	golang.org/x/net v0.65.0
 )

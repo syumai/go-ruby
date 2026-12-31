@@ -10,7 +10,7 @@ import (
 
 type childKey struct{}
 type parentKey struct{}
-type ChildRunner func(context.Context, string) (map[string]any, error)
+type ChildRunner func(context.Context, string, []byte) (map[string]any, error)
 
 // Only the parent evaluator accesses pending. A child can exchange messages
 // with its immediate parent, never with another session or a host socket.
@@ -87,7 +87,7 @@ func (f *guestFS) childProcess(name string, flags int, q serviceRequest) (base.F
 			return nil, os.ErrInvalid
 		}
 		run := func(child context.Context, parent *childRelay) response {
-			result, err := scope.run(context.WithValue(child, parentKey{}, parent), string(code))
+			result, err := scope.run(context.WithValue(child, parentKey{}, parent), string(code), q.Stdin)
 			if err != nil {
 				return response{"error": err.Error()}
 			}

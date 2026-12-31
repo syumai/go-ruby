@@ -8,6 +8,41 @@ import (
 
 func TestGuestProcesses(t *testing.T) {
 	for _, test := range []struct{ script, want string }{
+		{`pid = Process.spawn("ruby", "-e", "exit 3")
+ p Process.wait(pid) == pid, $?.exitstatus
+ parent = $?
+ Thread.new {
+   raise if Process.last_status
+   Process.wait(Process.spawn("ruby", "-e", "exit 5"))
+   Thread.pass
+   raise unless $?.exitstatus == 5
+ }.join
+ p $?.equal?(parent)
+ pid = Process.spawn("ruby", "-e", "exit 7")
+ result = Process::Status.wait(pid)
+ p result.exitstatus, $?.equal?(parent)
+ pid = Process.spawn("ruby", "-e", "raise :unreachable")
+ p Process.wait2(pid, Process::WNOHANG)
+ Process.kill(:KILL, pid)
+ _, status = Process.wait2(pid)
+ p status.signaled?, status.termsig, status.success?, $?.equal?(status)
+ Thread.pass
+ begin; Process.wait(pid); rescue Errno::ECHILD; p :reaped; end`, "true\n3\ntrue\n7\ntrue\nnil\ntrue\n9\nnil\ntrue\n:reaped\n"},
+		{`pid = Process.spawn("ruby", "-e", "exit 4")
+ p Process.waitpid(pid, Process::WNOHANG)
+ Thread.pass
+ p Process.waitpid2(pid, Process::WNOHANG).last.exitstatus
+ IO.pipe do |reader,writer|
+  pid = Process.spawn("ruby", "-e", "exit(STDIN.read.size)", in: reader)
+  reader.close
+  p Process::Status.wait(pid, Process::WNOHANG)
+  writer.write("tea")
+  writer.close
+  p Process::Status.wait(pid, Process::WNOHANG).exitstatus
+ end`, "nil\n4\nnil\n3\n"},
+		{`p Process::CLOCK_MONOTONIC, Process::CLOCK_REALTIME
+ p Process.clock_gettime(1, :nanosecond).is_a?(Integer), Process.clock_getres(0).positive?
+ p Process.clock_gettime(:CLOCK_MONOTONIC).is_a?(Float)`, "1\n0\ntrue\ntrue\ntrue\n"},
 		{`require "open3"
  ["-", "--"].each do |separator|
    args = separator == "-" ? ["-"] : ["--", "-"]
@@ -265,7 +300,12 @@ func TestGuestProcessMetadata(t *testing.T) {
  raise unless Process.setpriority(Process::PRIO_PROCESS, child, 0).zero?
  raise unless Process.getrlimit(:CORE) == [0, 0]
  raise unless Process.setrlimit(Process::RLIMIT_CORE, 0).nil?
- [-> { Process.kill(:KILL, child) }, -> { Process.setrlimit(:CORE, 1) },
+ begin
+   Process.kill(:KILL, Process.pid)
+   raise "accepted signal for the parent"
+ rescue Errno::ESRCH, Errno::ENOTSUP
+ end
+ [-> { Process.kill(:TERM, child) }, -> { Process.setrlimit(:CORE, 1) },
   -> { Process.setpgid(child, child) }, -> { Process.setpriority(Process::PRIO_PROCESS, 0, -1) }].each do |call|
    begin
      call.call

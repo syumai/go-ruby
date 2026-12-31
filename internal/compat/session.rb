@@ -1,3 +1,34 @@
+# wasi-libc uses pointers for clockid_t. Expose the numeric WASI preview1
+# IDs and pass the corresponding symbols to CRuby, never guest pointers.
+if Process::CLOCK_MONOTONIC == :CLOCK_MONOTONIC && Process::CLOCK_REALTIME == :CLOCK_REALTIME
+  module Process
+    remove_const :CLOCK_REALTIME
+    remove_const :CLOCK_MONOTONIC
+    CLOCK_REALTIME = 0
+    CLOCK_MONOTONIC = 1
+
+    module WASIClocks
+      def clock_gettime(clock, *args)
+        super(guest_clock(clock), *args)
+      end
+
+      def clock_getres(clock, *args)
+        super(guest_clock(clock), *args)
+      end
+
+      private
+      def guest_clock(clock)
+        case clock
+        when CLOCK_REALTIME then :CLOCK_REALTIME
+        when CLOCK_MONOTONIC then :CLOCK_MONOTONIC
+        else clock
+        end
+      end
+    end
+    singleton_class.prepend(WASIClocks)
+  end
+end
+
 # WASI has no passwd database. Keep tilde expansion in the private guest FS.
 ENV["HOME"] ||= "/tmp"
 

@@ -17,14 +17,14 @@ module GuestProcess
   def self.pending?(pid) = @pending.key?(pid)
   def self.serial = (@serial += 1)
 
-  def self.run(code)
+  def self.run(code, input = '')
     require "go_services"
     listeners = BasicSocket::BINDINGS[:tcp].select { |_, s| s.respond_to?(:enqueue, true) && s.respond_to?(:accept) } if defined?(BasicSocket::BINDINGS)
     reply = if listeners && !listeners.empty?
       require_relative "gruby_socket/parent"
-      SocketRelay.new(listeners).run(code)
+      SocketRelay.new(listeners).run(code, input)
     else
-      GoServices.request(op: "ruby", payload: [code].pack("m0"))
+      GoServices.request(op: "ruby", stdin: [input].pack("m0"), payload: [code].pack("m0"))
     end
     raise IOError, reply["error"] if reply["error"]
     %w[stdout stderr extra].each { |key| reply[key] = reply.fetch(key).unpack1("m0") }
@@ -260,11 +260,45 @@ module GuestProcess
       script = source.empty? ? input : source.join("\n")
       setup << "eval(#{script.dump}.force_encoding('UTF-8'), TOPLEVEL_BINDING, $0)"
     end
-    run(setup)
+    run(setup, path ? input : '')
   end
 
   class << self
     attr_accessor :fd
+  end
+
+  # A guest child is deferred until waited for, its input closes, or the
+  # cooperative scheduler runs a task queued by a nonblocking wait.
+  class Child
+    attr_reader :result, :error
+    def initialize(writer, &run)
+      @writer, @run = writer, run
+    end
+    def done? = !@run
+    def running? = @running
+    def schedule
+      return if @scheduled || running? || done? || (@writer && !@writer.closed?)
+      @scheduled = true
+      Task.new { complete }
+    end
+    def complete(signal = nil)
+      return if done? || running?
+      @running = true
+      begin
+        @result = @run.call(signal)
+      rescue Exception => e
+        @error = e
+      ensure
+        @running = false
+        @writer = @run = nil
+      end
+    end
+  end
+
+  def self.cancel(pid, signal)
+    child = @pending.fetch(pid) { raise Errno::ESRCH }
+    raise Errno::ENOTSUP if child.running?
+    child.complete(signal)
   end
 
   def self.spawn(args)
@@ -289,7 +323,9 @@ module GuestProcess
       files[io] = File.expand_path(io) if String === io
     end
     pid = serial
-    @pending[pid] = lambda do
+    writer = input&.instance_variable_get(:@guest_writer)
+    child = @pending[pid] = Child.new(writer) do |signal|
+      next -signal if signal
       data = source ? source.read : input ? input.string : ""
       result = execute(args, data, dest&.fileno, cwd, snapshot: snapshot)
       contents = {}
@@ -303,43 +339,45 @@ module GuestProcess
         defined?(StringIO) && StringIO === io ? io.string << result[key] : io.write(result[key])
       end
       contents.each { |path, bytes| File.binwrite(path, bytes) unless path == File::NULL }
-      result["status"]
+      result["status"] & 255
     ensure
       source&.close
       copies.each_value(&:close)
     end
-    if input
-      writer = input.instance_variable_get(:@guest_writer)
-      pending = @pending
+    if writer
       writer.define_singleton_method(:close) do
         unless closed?
           super()
-          if task = pending[pid]
-            # Socket traffic can resume Process::Waiter before this call
-            # returns. Keep the pid visible until its status is ready.
-            pending[pid] = :running
-            begin
-              status = task.call
-              pending[pid] = -> { status }
-            ensure
-              pending.delete(pid) if pending[pid] == :running
-            end
-          end
+          child.complete
         end
       end
     end
     pid
   end
 
-  def self.wait(pid, flags)
-    raise ArgumentError, "unsupported guest wait flags" unless !flags || flags == 0
-    pid = @pending.each_key.first if pid == -1
-    while @pending[pid] == :running
-      raise ThreadError, "child still running" unless Task.suspend { @pending[pid] == :running }
+  def self.wait(pid, flags, publish: true)
+    pid = Integer.try_convert(pid) or raise TypeError, "expected an integer pid"
+    flags = 0 if flags.nil?
+    flags = Integer.try_convert(flags) or raise TypeError, "expected integer flags"
+    raise ArgumentError, "unsupported guest wait flags" unless (flags & ~Process::WNOHANG).zero?
+    if pid == -1
+      pid = @pending.find { |_, job| job.done? }&.first || @pending.each_key.first
     end
-    task = @pending.delete(pid)
-    raise Errno::ECHILD unless task
-    [pid, GrubyExtension.__child_status(pid, task.call & 255)]
+    child = @pending.fetch(pid) { raise Errno::ECHILD }
+    if !flags.zero? && !child.done?
+      child.schedule
+      GrubyExtension.__exchange_status(nil) if publish
+      return nil
+    end
+    while child.running?
+      raise ThreadError, "child still running" unless Task.suspend { child.running? }
+    end
+    child.complete
+    raise Errno::ECHILD unless @pending.delete(pid)
+    raise child.error if child.error
+    status = GrubyExtension.__guest_status(pid, child.result)
+    GrubyExtension.__exchange_status(status) if publish
+    [pid, status]
   end
 
   # Keep CRuby's Thread object for identity, name and thread-local data.
@@ -402,7 +440,12 @@ module GuestProcess
     end
     def resume
       Task.ready.delete(self)
-      @value = @fiber.resume
+      previous = GrubyExtension.__exchange_status(@last_status)
+      begin
+        @value = @fiber.resume
+      ensure
+        @last_status = GrubyExtension.__exchange_status(previous)
+      end
       Task.ready << self if alive?
     rescue Exception => e
       # A waiter may have resumed an unrelated worker. Deliver the worker's
@@ -555,6 +598,9 @@ module Process
   # Each reactor owns its process namespace. There is one group, one
   # scheduling priority, and no core dumps. Only idempotent changes are
   # supported. Never forward a guest PID or a signal to the host.
+  # CRuby registers zero on targets without waitpid(2).
+  remove_const :WNOHANG if const_defined?(:WNOHANG, false) && WNOHANG.zero?
+  WNOHANG = 1 unless const_defined?(:WNOHANG, false)
   PRIO_PROCESS = 0 unless const_defined?(:PRIO_PROCESS, false)
   RLIMIT_CORE = 4 unless const_defined?(:RLIMIT_CORE, false)
 
@@ -575,8 +621,14 @@ module Process
 
     def kill(signal, *targets)
       raise ArgumentError, "missing pid" if targets.empty?
-      raise Errno::ENOTSUP unless 0 == signal
-      targets.each { |target| guest_target(target) }
+      case signal
+      when 0
+        targets.each { |target| guest_target(target) }
+      when :KILL, "KILL", "SIGKILL", 9
+        targets.each { |target| GuestProcess.cancel(guest_integer(target), 9) }
+      else
+        raise Errno::ENOTSUP
+      end
       targets.size
     end
 
@@ -626,10 +678,14 @@ module Process
   end
 
   class << self
+    def spawn(*args) = GuestProcess.spawn(args)
     def wait2(pid = -1, flags = 0) = GuestProcess.wait(pid, flags)
-    def wait(pid = -1, flags = 0) = wait2(pid, flags).first
+    def wait(pid = -1, flags = 0) = wait2(pid, flags)&.first
     alias waitpid wait
     alias waitpid2 wait2
+  end
+  def Status.wait(pid = -1, flags = 0)
+    GuestProcess.wait(pid, flags, publish: false)&.last
   end
   def self.detach(pid)
     # Process::Waiter inherits Thread but hides its public constructor.
