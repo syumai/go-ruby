@@ -234,6 +234,13 @@ Ruby Document, Node, NodeSet and fragment APIs. The SDK implements a subset
 of editing operations on these snapshots and uses libxml2 for element and
 attribute serialization. When moving siblings between documents, the
 adapter materializes subsequent subtrees before their positions change.
+When adding text to a trailing text node or inserting a sibling next to
+a text node, the SDK calls the corresponding libxml2 insertion function
+on a temporary tree. If libxml2 merges the nodes, both Ruby wrappers
+refer to the surviving text. This follows the linked library's behavior
+across versions. The SDK still manages the Ruby tree and its snapshots.
+When transcoding HTML4, the SDK updates an existing HTTP Content-Type
+meta declaration on a copy via `htmlSetMetaEncoding`.
 XML moves reuse the nearest declaration with the same prefix and URI.
 If the destination shadows that prefix, the moved element redeclares it.
 After edits, XPath lookups index materialized XML elements by their positions

@@ -75,7 +75,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |
 | sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間および Wasm ファイル DB との双方向バックアップ。ファイル DB は Wasm の VFS で再読込 |
-| nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性・XML 断片取得、HTML4 実体参照と要素情報。DTD の属性・要素・実体宣言には上流 C の取得関数を、検証には libxml2 を使用。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。XSD・Relax NG は上流 C のメモリ内検証に対応。ノード順序比較と特殊文字の変換に上流 xml_node.c を使用。XPathContext、XPath・CSS の独自関数、メモリ内 XSLT と EXSLT の一部に対応。名前空間の削除は上流 xml_document.c を使用。ノード移動時の名前空間の再宣言、属性内の実体参照、XML 宣言の読み取り、インデント指定は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5 は未対応。XSLT の外部ファイル参照とネットワークアクセスは許可しない |
+| nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性・XML 断片取得、HTML4 実体参照と要素情報。DTD の属性・要素・実体宣言には上流 C の取得関数を、検証には libxml2 を使用。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。XSD・Relax NG は上流 C のメモリ内検証に対応。ノード順序比較と特殊文字の変換に上流 xml_node.c を使用。XPathContext、XPath・CSS の独自関数、メモリ内 XSLT と EXSLT の一部に対応。名前空間の削除は上流 xml_document.c を使用。隣接テキストの結合と HTML4 出力時の Content-Type 更新は SDK から libxml2 を呼び出す。ノード移動時の名前空間の再宣言、属性内の実体参照、XML 宣言の読み取り、インデント指定は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5 は未対応。XSLT の外部ファイル参照とネットワークアクセスは許可しない |
 | openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、scrypt、HMAC、AES（GCM・GCM-SIV・CBC・CTR・ECB・CFB・OFB・鍵ラップ）、乱数、固定長比較、Digest、BN 演算、RSA・EC・DSA・DH 鍵生成、EC の点演算、HPKE の base モード、OCSP の要求と応答の署名・検証、PKCS#7・S/MIME、Netscape SPKI、鍵の読み込みと暗号化出力、署名・検証、鍵共有、暗号化・復号、ASN.1、PKCS#12、X.509 証明書と署名要求、Config に上流 C または libcrypto を使用。上流の SSL・Buffering と libssl のメモリ BIO でゲスト内 TLS に対応。信頼ストアでの証明書チェーン検証、CRL の署名・検索・失効確認、クライアント証明書の選択、複数の証明書チェーン、TLS の一時鍵取得に対応。SNI による証明書選択と ALPN に対応。検証コールバックはストア単体、OCSP、PKCS#7、TLS クライアントで対応。サーバー側の検証コールバックと TLS のセッション再開は未対応 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby。VM 内の TCP・UDP とパイプ、OpenSSL 拡張併用時の TLS 1.2・1.3 の監視に対応。libev とホスト FD 操作は未対応 |
 | bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流 C でパスとハッシュを計算し、ISeq・YAML のキャッシュをゲスト内に保存。再利用は同じ VM が生成したメモリ上の値に限定 |
@@ -677,6 +677,21 @@ RBS で省略されていた 2 件が成功し、4,798 件中 4,654 件成功。
 名前で比較できた範囲で新たな失敗はなかった。成功数には Wasm や Ruby に
 処理を委ねる API も含む。未実行・省略・保留は含めていない。
 
+2026-12-31、`ef7d733` で Nokogiri 1.20.0 の上流ソース 39 ファイルと
+36 オブジェクトを照合した。SDK から libxml2 の `xmlAddChild`、`xmlAddPrevSibling`、
+`xmlAddNextSibling` を呼び、テキストが結合された場合は元の Ruby オブジェクトからも
+同じ内容を参照できるようにした。HTML4 は出力用のコピーで `htmlSetMetaEncoding` を呼ぶ。
+この処理は SDK が担当し、上流の `xml_node.c` の移動処理全体を使う段階には至っていない。
+
+Nokogiri の全 101 ファイルを変更・独自除外なしで seed 4321 で再実行。
+各モードで 2,358 件、8,807 アサーション、2,213 件成功、10 件失敗、3 件エラー、
+132 件スキップ。テキストの移動 3 件と HTML4 の文字コード変換 1 件が成功に変わった。
+残り 12 Gem は `1357605` の集計を引き継いだ。13 件の合計は各モード 588 ファイル、
+37,974 件中 **37,573 件成功**（4 件増）、55 件失敗、89 件エラー、
+254 件スキップ・省略、3 件保留。ネイティブ登録と集計の監査に通り、
+失敗・エラーの名前を比較した範囲で新たな失敗はなかった。
+`make test`、`make compat`（67 件）、Nokogiri の追加テストと Rails 統合テストも成功した。
+
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
 両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
@@ -695,7 +710,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 5051 / 1 / 0 / 0 / 1 | 5051 / 1 / 0 / 0 / 1 |
 | [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
-| [ ] nokogiri 1.20.0 | 2358 / 14 / 3 / 132 / 0 | 2358 / 14 / 3 / 132 / 0 |
+| [ ] nokogiri 1.20.0 | 2358 / 10 / 3 / 132 / 0 | 2358 / 10 / 3 / 132 / 0 |
 | [ ] sqlite3 2.12.0 | 465 / 5 / 4 / 44 / 0 | 465 / 5 / 4 / 44 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
@@ -742,8 +757,8 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 - **sqlite3** ではWAL、トランザクションのロック、巨大な関数引数、例外後の集約オブジェクトの回収などが残る。ホストファイルを開く ATTACH は禁止している。
 - **openssl** は PKey のカプセル化、HMAC 鍵生成、AES-GCM、固定長比較、大域的な FIPS モード変更、TLS の動的 DH 設定、検証コールバック、セッション再開などに失敗が残る。省略された 2 件は FIPS モード専用。
 - **bootsnap** は fork、所有者判定、YJIT などに未対応部分がある。
-- **nokogiri** は相対パスや DTD を使うスキーマ、SAX の外部実体、隣接テキストの結合、
-  HTML4 の文字コード、HTML5 の名前空間、メモリ使用量の計測などに失敗やエラーが残る。
+- **nokogiri** は相対パスや DTD を使うスキーマ、SAX の外部実体、空のファイル名の判定、
+  Shift_JIS の既定の出力、HTML5 の名前空間、メモリ使用量の計測などに失敗やエラーが残る。
 
 再現手順は [テストランナーの説明](../compat/README.md) を参照。
 各 VM のメモリ上限は 1 GiB。今回の ffi は全体実行のみ。Nokogiri は seed 4321、sqlite3 と Bootsnap は seed 60866 で実行した。
