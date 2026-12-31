@@ -390,7 +390,11 @@ replays it in a fresh native context on each digest. XOF reads regenerate
 the prefix through the requested offset, up to 65,535 bytes total.
 The input must fit one SDK call. For scrypt the SDK limits `N * r` to
 262,144 and `N * r * p` to 1,048,576. The linked provider may enforce
-lower limits.
+lower limits. The generated bindings coerce the argument of
+`OpenSSL::Random.random_bytes` with `to_int` and both arguments of
+`OpenSSL.fixed_length_secure_compare` with `to_str` before the SDK
+borrows guest memory. A conversion can call back into Ruby and replace
+an earlier argument.
 
 The BN adapter uses upstream `ossl_bn.c` for arithmetic, shifts, modular
 operations, random values and primality checks. The guest stores signed
@@ -415,6 +419,17 @@ The adapter accepts only `rsa_padding_mode`, `rsa_pss_saltlen`, `rsa_mgf1_md`
 and `rsa_oaep_md` as operation controls. It also supports named-curve EC key
 generation and selected raw keys, subject to the linked OpenSSL provider.
 The guest holds DER copies, including private bytes for private keys.
+The upstream `ossl_pkey.c` methods implement `encapsulate` and
+`decapsulate` with the linked provider. The OpenSSL 3.5.10 tests exercise
+EC and X25519 DHKEM and ML-KEM-768. Additional round trips cover
+ML-KEM-512 and ML-KEM-1024. The returned ciphertext and shared secret
+are binary strings in guest memory.
+
+For `PKey.generate_key("HMAC", key: bytes)` the guest retains a frozen
+copy of the raw key. The SDK creates a provider key for each signing
+call and invokes the upstream signing method. HMAC keys support
+`raw_private_key` and signing with a digest. Public key export, private
+DER export and PKey verification are unavailable for these keys.
 `PKey#compare?` passes decoded public keys to the gem's comparison function.
 
 `PKey.generate_parameters` uses the gem's generator and progress callback.
