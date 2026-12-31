@@ -173,7 +173,7 @@ static int g_apply_defaults(xmlNodePtr node, xmlDtdPtr dtd, size_t *budget) {
   return 1;
 }
 
-static VALUE g_snapshot(xmlDocPtr doc, int *discarded) {
+static VALUE g_snapshot_limit(xmlDocPtr doc, int *discarded, int markup_limit) {
   xmlNodePtr root = xmlDocGetRootElement(doc);
   if (!root && (doc->intSubset || doc->type == XML_DOCUMENT_NODE)) {
     xmlFreeDoc(doc);
@@ -219,7 +219,7 @@ static VALUE g_snapshot(xmlDocPtr doc, int *discarded) {
   xmlFreeDoc(doc);
   size_t len = text ? (size_t)xmlStrlen(text) : 0;
   size_t total = (n < 0 ? 0 : (size_t)n) + len;
-  if (!text || n > 2097152 || len > 1048576 || gruby_sdk_state.count > 4080 ||
+  if (!text || n > markup_limit || len > 1048576 || gruby_sdk_state.count > 4080 ||
       gruby_sdk_state.used > 4080) {
     if (output)
       xmlBufferFree(output);
@@ -245,6 +245,9 @@ static VALUE g_snapshot(xmlDocPtr doc, int *discarded) {
   xmlBufferFree(output);
   xmlFree(text);
   return rb_ary_new_from_args(2, markup, content);
+}
+static VALUE g_snapshot(xmlDocPtr doc, int *discarded) {
+  return g_snapshot_limit(doc, discarded, 2097152);
 }
 _Thread_local void *gr_doc;
 typedef uintptr_t word;
@@ -895,7 +898,7 @@ static VALUE g_gumbo_doc(VALUE mod, VALUE input, VALUE limits, VALUE options, VA
   int max_depth = NUM2INT(rb_ary_entry(limits, 1)), max_attrs = NUM2INT(rb_ary_entry(limits, 0));
   VALUE tag = rb_ary_entry(options, 1);
   int ns = NUM2INT(rb_ary_entry(options, 2));
-  if (max_depth < 0 || max_depth > 512 || max_attrs < 0 || max_attrs > 4096 || ns < 0 || ns > 2)
+  if (max_depth < -1 || max_depth > 512 || max_attrs < 0 || max_attrs > 4096 || ns < 0 || ns > 2)
     rb_raise(rb_eArgError, "unsupported HTML5 parse limit");
   if (!NIL_P(buffer)) {
     rb_str_modify(buffer);
@@ -942,7 +945,7 @@ static VALUE g_gumbo_doc(VALUE mod, VALUE input, VALUE limits, VALUE options, VA
     }
   }
   g_snapshot_buffer = buffer;
-  VALUE out = g_snapshot(doc, &discarded);
+  VALUE out = g_snapshot_limit(doc, &discarded, max_depth == -1 ? 64 << 20 : 2097152);
   g_snapshot_buffer = Qnil;
   rb_ary_push(out, INT2NUM(info.quirks));
   rb_ary_push(out, info.doctype[0] ? rb_utf8_str_new_cstr(info.doctype) : Qnil);

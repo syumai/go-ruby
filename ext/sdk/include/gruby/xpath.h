@@ -96,12 +96,13 @@ static g_xml_session *g_xml_data(void) {
 static g_xpath_state *g_xpath_data(void) {
   return &g_xml_data()->xpath;
 }
-static VALUE g_xpath_text(xmlNodePtr node) {
+static VALUE g_xpath_text(xmlNodePtr node, int attribute_value) {
   g_xpath_state *s = g_xpath_data();
   s->text = xmlNodeGetContent(node);
   VALUE value = Qnil;
-  if (s->text && s->xpath_input && s->doc && node->type == XML_ELEMENT_NODE &&
-      node == xmlDocGetRootElement(s->doc) && xmlStrlen(s->text) >= 16384) {
+  if (s->text && s->xpath_input && s->doc &&
+      ((node->type == XML_ELEMENT_NODE && node == xmlDocGetRootElement(s->doc) && xmlStrlen(s->text) >= 16384) ||
+       (attribute_value && xmlStrlen(s->text) >= 2048))) {
     const char *input = s->xpath_input;
     const char *match = strstr(input, (const char *)s->text);
     if (match)
@@ -150,7 +151,7 @@ static VALUE g_attribute_parts(xmlAttrPtr attr) {
     if (part->type == XML_ENTITY_REF_NODE)
       rb_ary_push(parts, rb_ary_new_from_args(1, NOKOGIRI_STR_NEW2(part->name)));
     else if (part->type == XML_TEXT_NODE)
-      rb_ary_push(parts, g_xpath_text(part));
+      rb_ary_push(parts, g_xpath_text(part, 0));
   }
   return parts;
 }
@@ -199,7 +200,7 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
     if (node->type == XML_ELEMENT_NODE) {
       for (xmlAttrPtr a = node->properties; a; a = a->next)
         rb_ary_push(attrs, rb_ary_new_from_args(4, NOKOGIRI_STR_NEW2(a->name),
-                                               g_xpath_text((xmlNodePtr)a),
+                                               g_xpath_text((xmlNodePtr)a, 1),
                                                g_xpath_namespace(a->ns), g_attribute_parts(a)));
       for (xmlNsPtr ns = node->nsDef; ns; ns = ns->next)
         if (ns->href)
@@ -238,7 +239,7 @@ static VALUE g_xpath_nodes(xmlNodeSetPtr nodes, xmlDocPtr doc) {
     xmlFree(s->text);
     s->text = NULL;
     rb_ary_push(list, rb_ary_new_from_args(
-                          10, node->name ? NOKOGIRI_STR_NEW2(node->name) : Qnil, g_xpath_text(node),
+                          10, node->name ? NOKOGIRI_STR_NEW2(node->name) : Qnil, g_xpath_text(node, 0),
                           markup, attrs, g_xpath_namespace(node->ns), definitions,
                           LONG2NUM(xmlGetLineNo(node)), INT2NUM(node->type), path,
                           node->type == XML_ELEMENT_NODE ? g_element_path(node) : Qnil));
@@ -282,6 +283,22 @@ static void g_xpath_diagnostic(void *ctx, const char *format, ...) {
   va_end(args);
 }
 
+// Stream large snapshots so libxml need not buffer the entire unread
+// suffix. Keep its normal depth, entity, and token limits in force.
+typedef struct {
+  const char *bytes;
+  int remaining;
+} g_xml_input;
+static int g_xml_read_chunk(void *ctx, char *buffer, int count) {
+  g_xml_input *input = ctx;
+  if (count > input->remaining) count = input->remaining;
+  if (count <= 0) return 0;
+  memcpy(buffer, input->bytes, count);
+  input->bytes += count;
+  input->remaining -= count;
+  return count;
+}
+
 // Keep parser diagnostics local to this reparse. No SDK calls are allowed
 // between installing and restoring the thread's structured error handler.
 static xmlDocPtr g_parse_memory(const char *bytes, int n, int html, int recover) {
@@ -292,8 +309,14 @@ static xmlDocPtr g_parse_memory(const char *bytes, int n, int html, int recover)
   int flags = XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING;
   if (recover)
     flags |= XML_PARSE_RECOVER;
-  xmlDocPtr doc = html ? htmlReadMemory(bytes, n, NULL, "UTF-8", flags)
-                       : xmlReadMemory(bytes, n, NULL, "UTF-8", flags | XML_PARSE_BIG_LINES);
+  g_xml_input input = {bytes, n};
+  xmlDocPtr doc;
+  if (html)
+    doc = htmlReadMemory(bytes, n, NULL, "UTF-8", flags);
+  else if (n > 2 << 20)
+    doc = xmlReadIO(g_xml_read_chunk, NULL, &input, NULL, "UTF-8", flags | XML_PARSE_BIG_LINES);
+  else
+    doc = xmlReadMemory(bytes, n, NULL, "UTF-8", flags | XML_PARSE_BIG_LINES);
   xmlSetStructuredErrorFunc(context, previous);
   return doc;
 }

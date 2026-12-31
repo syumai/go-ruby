@@ -196,6 +196,7 @@ def compile(root, name, ext)
         file.puts "ossl.o: override CPPFLAGS += -DGR_OSSL_INIT"
         file.puts "ossl_cipher.o: override CPPFLAGS += -DGR_OSSL_CIPHER"
       elsif name == "nokogiri"
+        file.puts %Q{util.o hashmap.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_gumbo_alloc.h"}
         file.puts %Q{gumbo.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_gumbo_api.h"}
         file.puts %Q{nokogiri.o xml_sax_parser.o html4_sax_parser.o html4_element_description.o xml_encoding_handler.o xml_reader.o xml_document.o html4_document.o xml_xpath_context.o html4_entity_lookup.o: override CPPFLAGS += -include "#{SDK}/include/gruby/nokogiri_api.h"}
         file.puts "html4_element_description.o: override CPPFLAGS += -DGR_NOKO_ELEMENT"

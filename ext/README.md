@@ -351,10 +351,15 @@ so the XML parser can preserve them. It escapes the reserved `gruby-html5-`
 prefix too. XPath evaluation and HTML output use the original names.
 XML output may expose the encoded spelling.
 
-The SDK passes the fragment context
-and parser limits to Gumbo. It caps tree depth at 512 and attributes per
-element at 4,096 even when the caller requests unlimited parsing with
-`-1`. Diagnostic transfer is limited to 32 messages and 16 KiB of message
+The SDK passes the fragment context and parser limits to Gumbo.
+With `max_tree_depth: -1`, Gumbo can reconstruct formatting elements beyond
+its usual clone limit. In this mode the SDK uses a 96 MiB allocation arena
+for each parse and accepts up to 64 MiB of snapshot markup. Exceeding the
+arena raises `ArgumentError`. Conversion still limits tree depth to 512
+and attributes to 4,096 per element. Large snapshots use streaming XML
+input for XPath queries. The normal libxml2 parsing limits still apply.
+
+Diagnostic transfer is limited to 32 messages and 16 KiB of message
 text per parse. The original line numbers for documents use up to 128
 paths and 8 KiB of path storage. Other locations can reflect the normalized
 snapshot. The SDK preserves simple doctype names, without public or system

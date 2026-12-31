@@ -83,7 +83,6 @@ module Nokogiri
         end
       end
       options = [parse_noscript_content_as_text, tag, ns, mode || 0, form, encoding]
-      max_tree_depth = 512 if max_tree_depth == -1
       max_attributes = 4096 if max_attributes == -1
       buffer = "\0".b * [input.bytesize * 2, 1048576].min if input.bytesize >= 32768
       2.times do
@@ -1662,7 +1661,7 @@ module Nokogiri
           node.value = text
         else
           attrs.each { |attr| attr[0] = "#{attr[2][0]}:#{attr[0]}" if attr[2]&.first }
-          values = attrs.to_h { |key, value, _| [key, value] }
+          values = attrs.to_h { |key, value, _| [key, Array === value ? source.byteslice(*value) : value] }
           node = XML::Node.new({"Name"=>name, "Text"=>text, "Markup"=>markup, "Attrs"=>values}, @format)
           parts = attrs.filter_map { |key, _, _, items| [key, items] if items }
           node.instance_variable_set(:@attribute_parts, parts.to_h) unless parts.empty?

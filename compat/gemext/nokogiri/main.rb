@@ -36,6 +36,28 @@ raise unless literal.at_xpath("//p")["gruby-html5-40636c69636b"] == "literal"
 part = Nokogiri::HTML5.fragment("<p>one<p>two")
 raise unless part.css("p").map(&:text) == ["one", "two"]
 raise unless Nokogiri::HTML5.fragment("&#0;", max_errors: 1).errors.length == 1
+# Reconstructed formatting elements expand a small input past 2 MiB.
+value = "abc" * 3000
+expanded = "<p><b title=#{value}>" + "<p>x" * 250
+[:parse, :fragment].each do |method|
+  tree = Nokogiri::HTML5.public_send(method, expanded, max_tree_depth: -1)
+  matches = tree.css("b")
+  raise unless matches.length == 251 && matches.last["title"] == value
+end
+begin
+  Nokogiri.HTML5("<div>" * 514, max_tree_depth: -1)
+  raise "expected tree conversion depth limit"
+rescue ArgumentError => error
+  raise unless error.message.match?(/depth/i)
+end
+begin
+  oversized = "<p><i title=#{"x" * 25_000}>" + "<p>x" * 5000
+  Nokogiri.HTML5(oversized, max_tree_depth: -1)
+  raise "expected Gumbo allocation limit"
+rescue ArgumentError => error
+  raise unless error.message.include?("allocation limit")
+end
+raise unless Nokogiri.HTML5("<b>ok", max_tree_depth: -1).at_css("b").text == "ok"
 recovered = Nokogiri.XML(" \n<?xml version='1.0'?><root/>")
 pi, root = recovered.children.to_a
 raise unless pi.is_a?(Nokogiri::XML::ProcessingInstruction) && pi.name == "xml" && root.name == "root"
