@@ -1068,8 +1068,9 @@ database and the original SQLite backup API for file locking and busy
 handlers. A native source is snapshotted at backup creation and must fit
 the serialization limit. A native destination is replaced only on DONE,
 requires deserialization support and accepts the main schema only.
-Native queries are limited to 30,000 SQL bytes, 256 columns
-and one SDK frame per row. ATTACH, DETACH and virtual tables are disabled.
+Native queries are limited to 30,000 SQL bytes and 256 columns.
+The native memory database sets SQLite's length limit to 8 MiB.
+Rows without callbacks must still fit one SDK frame. ATTACH, DETACH and virtual tables are disabled.
 
 Scalar functions, aggregates, collations, trace and authorization use the
 upstream SQLite callbacks. Ruby handlers stay in the guest. The native
@@ -1079,9 +1080,15 @@ A guest authorizer cannot permit an operation denied by the host.
 Reentering a connection during its callback raises BusyException, with
 an exception for interrupt. Reentry is more restrictive while a backup
 is active. Busy handlers and concurrent access remain limited.
-Callbacks, batch results and serialized images are subject to the SDK
-frame limits. Only aggregate step arguments without new wire references
-can reuse frame storage between rows.
+Callback steps and batches can transfer large text and blob values outside
+the 64 KiB message. The suspended worker copies SQLite input into a guest
+string during a synchronous SDK call. For a large Ruby result, the SDK
+copies the bytes into a temporary native buffer until SQLite has taken its
+own copy. Neither path retains guest pointers across callbacks. These
+copies are limited to 8 MiB per value and 32 MiB total per step or batch.
+Metadata, small inline strings and references still use the bounded SDK
+frame. Aggregate step arguments without new wire references can reuse
+frame storage between rows.
 
 The memory adapter supports errmsg, errcode, busy_timeout=,
 statement_timeout= and extended_result_codes=. Database serialization
