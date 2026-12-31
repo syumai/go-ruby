@@ -61,6 +61,40 @@ static void g_tls_callback(g_tls_callbacks *cb, int dh, int is_export, int bits)
   cb->calling = 0;
 }
 
+// libssl asks for an external session synchronously on an internal miss.
+// Pass the requested ID to Ruby, then transfer one fresh reference to
+// libssl. It still checks the session ID context, protocol and expiry.
+static SSL_SESSION *g_cache_lookup(SSL *ssl, const unsigned char *id, int len, int *copy) {
+  g_tls_callbacks *cb = SSL_get_app_data(ssl);
+  if (!cb || cb->failed || cb->calling || len <= 0 || len > SSL_MAX_SSL_SESSION_ID_LENGTH)
+    return NULL;
+  gruby_state *frame = &gruby_sdk_state;
+  jmp_buf guard, *previous = frame->guard;
+  frame->guard = &guard;
+  cb->calling = 1;
+  SSL_SESSION *session = NULL;
+  if (setjmp(guard)) {
+    cb->failed = 1;
+    session = NULL;
+  } else {
+    VALUE der = rb_yield(rb_str_new((const char *)id, len));
+    if (!NIL_P(der)) {
+      Check_Type(der, T_STRING);
+      session = gr_session_read(NULL, (word)der);
+      unsigned int size;
+      const unsigned char *stored = SSL_SESSION_get_id(session, &size);
+      if (size != (unsigned int)len || CRYPTO_memcmp(stored, id, size)) {
+        SSL_SESSION_free(session);
+        session = NULL;
+      }
+    }
+  }
+  cb->calling = 0;
+  frame->guard = previous;
+  *copy = 0;
+  return session;
+}
+
 static void g_tls_handshake_start(const SSL *ssl, int where, int ret) {
   if ((where & SSL_CB_HANDSHAKE_START) && SSL_is_server(ssl))
     g_tls_callback(SSL_get_app_data(ssl), 0, 0, 0);
@@ -85,7 +119,8 @@ static int g_tls_extension(SSL *ssl, unsigned int type, unsigned char **dst, siz
 }
 
 static int g_tls_hello(SSL *ssl, int *alert, void *arg) {
-  g_tls_callbacks *cb = arg;
+  g_tls_callbacks *cb = SSL_get_app_data(ssl);
+  if (!cb) return SSL_CLIENT_HELLO_ERROR;
   if (cb->alert) {
     *alert = cb->alert;
     return SSL_CLIENT_HELLO_ERROR;
@@ -103,8 +138,8 @@ static int g_tls_hello(SSL *ssl, int *alert, void *arg) {
 
 static int g_tls_select_protocol(SSL *ssl, const unsigned char **out, unsigned char *len,
                                  const unsigned char *in, unsigned int n, void *arg) {
-  g_tls_callbacks *cb = arg;
-  if (!cb->selected_len) return SSL_TLSEXT_ERR_NOACK;
+  g_tls_callbacks *cb = SSL_get_app_data(ssl);
+  if (!cb || !cb->selected_len) return SSL_TLSEXT_ERR_NOACK;
   while (n) {
     unsigned int size = *in++;
     --n;

@@ -251,32 +251,58 @@ module OpenSSL::SSL
     CACHE_OWNERS = ObjectSpace::WeakMap.new
     CACHE_IDS = []
     private_constant :CACHE_OWNERS, :CACHE_IDS
-    attr_accessor :session_new_cb, :session_remove_cb
-    attr_reader :client_cache
+    attr_accessor :session_new_cb, :session_remove_cb, :session_get_cb
     def session_cache_mode = @session_cache_mode || SESSION_CACHE_SERVER
     def session_cache_mode=(mode)
       @session_cache_mode = Integer.try_convert(mode) || raise(TypeError, "expected cache mode")
     end
 
     def session_cache_stats
-      if @client_cache
-        OpenSSL.__tls_cache(@client_cache, 3, nil).to_h { |name, value| [name.to_sym, value] }
-      else
-        raise SSLError, "client session cache not configured"
+      setup
+      totals = {}
+      @caches.each_value do |id|
+        OpenSSL.__tls_cache(id, 3, nil).each do |name, value|
+          key = name.to_sym
+          totals[key] = totals.fetch(key, 0) + value
+        end
       end
+      totals
+    end
+
+    def session_add(session)
+      raise TypeError, "expected SSL session" unless Session === session
+      setup
+      cache = cache_for(true)
+      raise SSLError, "server cache unavailable" unless cache
+      added = OpenSSL.__tls_cache(cache, 7, session.to_der)
+      notify_cache(cache, nil)
+      added
     end
 
     def session_remove(session)
       raise TypeError, "expected SSL session" unless Session === session
-      return false unless @client_cache
-      removed = OpenSSL.__tls_cache(@client_cache, 4, session.to_der)
-      notify_cache(nil)
-      removed
+      setup
+      @caches.values.any? do |id|
+        removed = OpenSSL.__tls_cache(id, 4, session.to_der)
+        notify_cache(id, nil)
+        removed
+      end
     end
 
-    def notify_cache(socket)
-      return unless @client_cache && (session_new_cb || session_remove_cb)
-      OpenSSL.__tls_cache(@client_cache, 5, nil).each do |added, der|
+    def flush_sessions(time = nil)
+      raise ArgumentError, "arg must be Time or nil" unless time.nil? || Time === time
+      setup
+      seconds = (time || Time.now).to_i
+      @caches.values.each do |id|
+        OpenSSL.__tls_cache(id, 6, seconds)
+        notify_cache(id, nil)
+      end
+      self
+    end
+
+    def notify_cache(cache, socket)
+      return unless cache && (session_new_cb || session_remove_cb)
+      OpenSSL.__tls_cache(cache, 5, nil).each do |added, der|
         session = Session.new(der)
         if added
           session_new_cb&.call([socket, session])
@@ -292,16 +318,29 @@ module OpenSSL::SSL
       end
     end
 
-    private def setup_client_cache
+    def cache_for(server)
+      if server
+        # Dynamic identity selection and client authentication need a full
+        # handshake. Only share a context with immutable identity data.
+        return if servername_cb || alpn_select_cb || verify_mode != VERIFY_NONE
+        return unless @identities
+        return if (cert || key || extra_chain_cert) && !@fixed_identity
+      elsif (session_cache_mode & SESSION_CACHE_CLIENT).zero?
+        return
+      end
+      return @caches[server] if @caches[server]
       CACHE_IDS.delete_if do |id|
         next false if CACHE_OWNERS[id]
         OpenSSL.__tls_cache(id, 2, nil)
         true
       end
       flags = (session_new_cb ? 1 : 0) | (session_remove_cb ? 2 : 0)
-      @client_cache = OpenSSL.__tls_cache(session_cache_mode, 1, flags)
-      CACHE_OWNERS[@client_cache] = self
-      CACHE_IDS << @client_cache
+      flags |= 4 if server
+      flags |= 8 if server && session_get_cb
+      id = OpenSSL.__tls_cache(session_cache_mode, 1, flags)
+      CACHE_OWNERS[id] = self
+      CACHE_IDS << id
+      @caches[server] = id
     end
 
     undef_method :initialize_copy
@@ -382,6 +421,7 @@ module OpenSSL::SSL
       self
     end
     def each_identity(&block) = @identities&.each(&block)
+    def fixed_identity? = !!@fixed_identity
     # Validate at registration time, including provider security policy.
     def validate_identity(cert, key, chain)
       raise ArgumentError, "certificate and key mismatch" unless cert.check_private_key(key)
@@ -408,7 +448,12 @@ module OpenSSL::SSL
         warn "cert_store is shared; prefer cert_store#add_file" if @cert_store
         (@cert_store ||= OpenSSL::X509::Store.new).add_file(@ca_file)
       end
-      setup_client_cache if (session_cache_mode & SESSION_CACHE_CLIENT) != 0
+      @session_id_context = @session_id_context.dup.freeze if @session_id_context
+      if cert && key
+        @fixed_identity = validate_identity(cert, key, extra_chain_cert)
+        @identities = [*@identities, @fixed_identity].freeze
+      end
+      @caches = {}
       freeze
       true
     rescue SystemCallError, OpenSSL::X509::StoreError, OpenSSL::X509::CertificateError => e
@@ -475,6 +520,12 @@ module OpenSSL::SSL
     def finished_message = native(36)
     def peer_finished_message = native(37)
     def session_reused? = native(38)
+    def session=(value)
+      raise TypeError, "expected SSL session" unless Session === value
+      raise SSLError, "SSL session already started" if @id
+      @resume = value.to_der.freeze
+      value
+    end
     def cipher = native(20)
     def sigalg = native(21)
     def peer_sigalg = native(22)
@@ -504,10 +555,13 @@ module OpenSSL::SSL
       raise SSLError, "SSL session is not started" unless @id
       if @eventful && (3..6).cover?(op)
         callback_error = nil
-        return OpenSSL.__tls_events(@id, op, arg) do |dh, export, bits|
+        return OpenSSL.__tls_events(@id, op, arg) do |event, export, bits|
           begin
             @in_callback = true
-            if dh
+            if String === event
+              found = @context.session_get_cb.call([self, event])
+              found.instance_of?(Session) ? found.to_der : nil
+            elsif event
               params = @context.tmp_dh_callback.call(self, export, bits)
               raise TypeError, "expected DH parameters" unless OpenSSL::PKey::DH === params
               params.to_der
@@ -536,15 +590,19 @@ module OpenSSL::SSL
         true
       end
       ctx = @context
-      @cache = server ? nil : ctx.client_cache
+      @cache = ctx.cache_for(server) unless server && @identities
       @id = if @cache
         OpenSSL.__tls_cached_open(@cache, ctx.verify_mode)
       else
         OpenSSL.__tls_open(server, nil, nil, ctx.verify_mode)
       end
       TRANSPORTS[@id] = @io
-      native(59, ctx.session_cache_mode) if server
+      native(59, ctx.session_cache_mode) if server && !@cache
       @eventful = false
+      if server && @cache && ctx.session_get_cb
+        native(60)
+        @eventful = true
+      end
       if server && ctx.renegotiation_cb
         native(56)
         @eventful = true
@@ -607,8 +665,15 @@ module OpenSSL::SSL
         extra.each { |ca| native(12, ca) }
       end
       ctx.each_identity(&install)
-      native(43, [ctx.cert&.to_der, ctx.key&.private_to_der]) if ctx.cert || ctx.key
-      ctx.extra_chain_cert&.each { |cert| native(12, cert.to_der) }
+      # A snapshot alone cannot attest to this connection's trust store,
+      # hostname policy or verification callback. Reverify those connections.
+      if !server && @resume && ctx.verify_mode == VERIFY_NONE && !ctx.verify_hostname && !@verify_callback
+        native(61, @resume)
+      end
+      unless ctx.fixed_identity?
+        native(43, [ctx.cert&.to_der, ctx.key&.private_to_der]) if ctx.cert || ctx.key
+        ctx.extra_chain_cert&.each { |cert| native(12, cert.to_der) }
+      end
       @identities&.each(&install)
     end
 
@@ -776,7 +841,7 @@ module OpenSSL::SSL
       raise SSLError.new(result[0], errors: result[1]) if Array === result
       result
     ensure
-      @context.notify_cache(self) if @cache
+      @context.notify_cache(@cache, self) if @cache
     end
 
     def drive_records(op, arg)

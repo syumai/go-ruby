@@ -439,7 +439,7 @@ raise unless anchors.error == OpenSSL::X509::V_ERR_CERT_REJECTED
 raise unless anchors.verify(leaf)
 
 require "socket"
-def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil, store: nil, configure: nil, context: nil)
+def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil, store: nil, configure: nil, context: nil, server_context: nil, resume: nil)
   listener = TCPServer.new("127.0.0.1", 0)
   listener.setsockopt(:TCP, :NODELAY, 1)
   local = TCPSocket.new("127.0.0.1", listener.connect_address.ip_port)
@@ -461,9 +461,10 @@ def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil, st
     client_ctx.verify_hostname = true
   end
   configure&.call(client_ctx, server_ctx)
-  server = OpenSSL::SSL::SSLSocket.new(remote, server_ctx)
+  server = OpenSSL::SSL::SSLSocket.new(remote, server_context || server_ctx)
   client = OpenSSL::SSL::SSLSocket.new(local, context || client_ctx)
   client.hostname = host if host
+  client.session = resume if resume
   12.times do
     c = client.connect_nonblock(exception: false)
     s = server.accept_nonblock(exception: false)
@@ -516,6 +517,64 @@ begin
   tls_pair(copy, key, cache.verify_mode, "wrong", configure: tls12, context: cache) { raise "accepted wrong host with cache" }
 rescue OpenSSL::SSL::SSLError
   raise unless verified_peers.last == false
+end
+
+# TLS 1.2 tickets belong to the issuing context. Even if the caller supplies
+# a valid ticket, a verified connection must recheck the peer and hostname.
+ticket_server = lambda do
+  ctx = OpenSSL::SSL::SSLContext.new
+  ctx.add_certificate(copy, key)
+  ctx.max_version = OpenSSL::SSL::TLS1_2_VERSION
+  ctx.options &= ~OpenSSL::SSL::OP_NO_TICKET
+  ctx.session_cache_mode = OpenSSL::SSL::SSLContext::SESSION_CACHE_OFF
+  ctx
+end
+issuer = ticket_server.call
+ticket = tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE, server_context: issuer) { |client, _| client.session }
+[issuer, ticket_server.call].each do |ctx|
+  tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE, server_context: ctx, resume: ticket.dup) do |client, server|
+    raise "ticket context isolation" unless [client, server].all? { |s| s.session_reused? == ctx.equal?(issuer) }
+  end
+end
+begin
+  tls_pair(copy, key, OpenSSL::SSL::VERIFY_PEER, "other", server_context: issuer, resume: ticket) do
+    raise "session skipped hostname verification"
+  end
+rescue OpenSSL::SSL::SSLError => error
+  raise unless error.message.include?("certificate verify failed")
+end
+
+# An external ID cache can serve many TLS contexts. A record from another
+# server must not be resumed, even when both use the same certificate.
+id_server = lambda do
+  ctx = OpenSSL::SSL::SSLContext.new
+  ctx.cert, ctx.key = copy, key
+  ctx.max_version = OpenSSL::SSL::TLS1_2_VERSION
+  ctx.options |= OpenSSL::SSL::OP_NO_TICKET
+  ctx
+end
+first, second = id_server.call, id_server.call
+offered, stored = tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE, server_context: first) do |client, server|
+  [client.session, server.session]
+end
+lookups = []
+second.session_get_cb = lambda do |pair|
+  _, id = pair
+  lookups << id
+  stored
+end
+tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE, server_context: second, resume: offered) do |client, server|
+  raise "external cache lookup" unless lookups == [stored.id]
+  raise "cross-context session" if client.session_reused? || server.session_reused?
+end
+failed_cache = id_server.call
+failed_cache.session_get_cb = ->(_) { raise "lookup interrupted" }
+begin
+  tls_pair(copy, key, OpenSSL::SSL::VERIFY_NONE, server_context: failed_cache, resume: offered) do
+    raise "ignored cache exception"
+  end
+rescue RuntimeError => error
+  raise unless error.message == "lookup interrupted"
 end
 
 # An empty signed CRL permits the chain. The same issuer revoking the

@@ -1,9 +1,10 @@
-// The VM owns a bounded set of client contexts. libssl retains its own
+// The VM owns a bounded set of TLS contexts. libssl retains its own
 // reference while an SSL is live. Cache events are drained outside libssl,
 // after SSL_get_error, never from inside a cache lock or during VM teardown.
-#define G_CACHE_EVENTS 64
+#define G_CACHE_EVENTS 128
 struct g_tls_cache {
   long id;
+  bool server;
   SSL_CTX *ctx;
   int count, overflow;
   SSL_SESSION *events[G_CACHE_EVENTS];
@@ -12,6 +13,10 @@ struct g_tls_cache {
 void gr_cache_mode(SSL_CTX *, word);
 word gr_cache_stats(SSL_CTX *);
 word gr_cache_remove(SSL_CTX *, SSL_SESSION *);
+word gr_cache_add(SSL_CTX *, SSL_SESSION *);
+void gr_tls_set_session(SSL *, SSL_SESSION *);
+void gr_cache_flush(SSL_CTX *, long);
+static SSL_SESSION *g_cache_lookup(SSL *, const unsigned char *, int, int *);
 word gr_session_call(SSL_SESSION *, int, word, SSL_SESSION *);
 SSL_SESSION *gr_session_read(SSL *, word);
 
@@ -21,6 +26,7 @@ static void g_cache_clear(g_tls_cache *cache) {
 }
 static void g_cache_free(g_tls_cache *cache) {
   if (!cache) return;
+  SSL_CTX_sess_set_get_cb(cache->ctx, NULL);
   SSL_CTX_sess_set_remove_cb(cache->ctx, NULL);
   SSL_CTX_sess_set_new_cb(cache->ctx, NULL);
   SSL_CTX_set_app_data(cache->ctx, NULL);
@@ -84,6 +90,18 @@ static VALUE g_cache(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
       OPENSSL_free(cache);
       gr_ssl_fail(0);
     }
+    cache->server = (flags & 4) != 0;
+    if (cache->server) {
+      // External session stores may span several contexts. Give each
+      // server its own default namespace unless the caller sets one.
+      unsigned char sid[SSL_MAX_SID_CTX_LENGTH];
+      if (RAND_bytes(sid, sizeof(sid)) != 1 ||
+          !SSL_CTX_set_session_id_context(cache->ctx, sid, sizeof(sid))) {
+        g_cache_free(cache);
+        gr_ssl_fail(0);
+      }
+      if (flags & 8) SSL_CTX_sess_set_get_cb(cache->ctx, g_cache_lookup);
+    }
     gr_cache_mode(cache->ctx, (word)handle);
     SSL_CTX_sess_set_cache_size(cache->ctx, 128);
     if (flags & 1) SSL_CTX_sess_set_new_cb(cache->ctx, g_cache_new_session);
@@ -100,11 +118,22 @@ static VALUE g_cache(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
     g_cache_free(cache);
     return Qnil;
   case 3: return (VALUE)gr_cache_stats(cache->ctx);
+  case 6: {
+    long seconds = NUM2LONG(arg);
+    gr_cache_flush(cache->ctx, seconds);
+    return Qnil;
+  }
+  case 7:
   case 4: {
     Check_Type(arg, T_STRING);
     gr_ssl_reset();
     g_crypto *state = g_crypto_state();
     state->session = gr_session_read(NULL, (word)arg);
+    if (op == 7) {
+      VALUE added = (VALUE)gr_cache_add(cache->ctx, state->session);
+      gr_ssl_reset();
+      return added;
+    }
     // Ruby carries a snapshot. Resolve the stored instance by protocol
     // and session ID before asking the upstream method to remove it.
     SSL_SESSION *stored = OPENSSL_LH_retrieve((OPENSSL_LHASH *)SSL_CTX_sessions(cache->ctx), state->session);

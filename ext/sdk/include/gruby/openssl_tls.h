@@ -95,6 +95,8 @@ static VALUE g_tls_create(VALUE server, VALUE cert, VALUE key, VALUE verify, SSL
       X509_STORE_free(store);
       goto fail;
     }
+    // The same connection-local store also builds the outgoing chain.
+    if (!SSL_set1_chain_cert_store(ssl, store)) goto fail;
   }
   BIO *in = BIO_new(BIO_s_mem()), *out = BIO_new(BIO_s_mem());
   if (!in || !out) {
@@ -120,7 +122,10 @@ static VALUE g_tls_open(VALUE self, VALUE server, VALUE cert, VALUE key, VALUE v
   return g_tls_create(server, cert, key, verify, NULL);
 }
 static VALUE g_tls_cached_open(VALUE self, VALUE id, VALUE verify) {
-  return g_tls_create(Qfalse, Qnil, Qnil, verify, (*g_cache_find(NUM2LONG(id)))->ctx);
+  g_tls_cache *cache = *g_cache_find(NUM2LONG(id));
+  if (cache->server && NUM2INT(verify) != SSL_VERIFY_NONE)
+    rb_raise(rb_eArgError, "client authentication requires a fresh handshake");
+  return g_tls_create(cache->server ? Qtrue : Qfalse, Qnil, Qnil, verify, cache->ctx);
 }
 
 #include <gruby/openssl_tls_callbacks.h>
@@ -224,9 +229,9 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   }
   case 45: {
     if (!SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
-    g_tls_callbacks *cb = g_tls_state(ssl);
-    SSL_CTX_set_client_hello_cb(SSL_get_SSL_CTX(ssl), g_tls_hello, cb);
-    SSL_CTX_set_alpn_select_cb(SSL_get_SSL_CTX(ssl), g_tls_select_protocol, cb);
+    g_tls_state(ssl);
+    SSL_CTX_set_client_hello_cb(SSL_get_SSL_CTX(ssl), g_tls_hello, NULL);
+    SSL_CTX_set_alpn_select_cb(SSL_get_SSL_CTX(ssl), g_tls_select_protocol, NULL);
     return Qnil;
   }
   case 46: {
@@ -278,6 +283,21 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
         (mode != SSL_VERIFY_NONE && mode != SSL_VERIFY_PEER &&
          mode != (SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT))) gr_ssl_fail(0);
     SSL_set_verify(ssl, mode, NULL);
+    return Qnil;
+  }
+  case 60:
+    if (!SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
+    g_tls_state(ssl);
+    return Qnil;
+  case 61: {
+    if (SSL_is_server(ssl) || !SSL_in_before(ssl) || SSL_get_verify_mode(ssl) != SSL_VERIFY_NONE)
+      gr_ssl_fail(0);
+    Check_Type(arg, T_STRING);
+    gr_ssl_reset();
+    g_crypto *state = g_crypto_state();
+    state->session = gr_session_read(NULL, (word)arg);
+    gr_tls_set_session(ssl, state->session);
+    gr_ssl_reset();
     return Qnil;
   }
   case 59:

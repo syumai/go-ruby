@@ -95,3 +95,18 @@ VALUE gr_cache_stats(SSL_CTX *ctx) {
 VALUE gr_cache_remove(SSL_CTX *ctx, SSL_SESSION *session) {
   return ossl_sslctx_session_remove((VALUE)ctx, (VALUE)session);
 }
+static VALUE ossl_sslctx_session_add(VALUE, VALUE);
+static VALUE ossl_ssl_set_session(VALUE, VALUE);
+VALUE gr_cache_add(SSL_CTX *ctx, SSL_SESSION *session) {
+  return ossl_sslctx_session_add((VALUE)ctx, (VALUE)session);
+}
+void gr_tls_set_session(SSL *ssl, SSL_SESSION *session) {
+  ossl_ssl_set_session((VALUE)ssl, (VALUE)session);
+}
+void gr_cache_flush(SSL_CTX *ctx, long seconds) {
+#ifdef HAVE_SSL_CTX_FLUSH_SESSIONS_EX
+  SSL_CTX_flush_sessions_ex(ctx, (time_t)seconds);
+#else
+  SSL_CTX_flush_sessions(ctx, seconds);
+#endif
+}
