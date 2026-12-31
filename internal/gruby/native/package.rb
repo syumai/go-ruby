@@ -183,6 +183,7 @@ def compile(root, name, ext)
         file.puts %Q{ossl_pkey_dh.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_dh_api.h"}
         file.puts %Q{ossl_pkey_ec.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_ec_api.h"}
         file.puts %Q{ossl_ocsp.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_ocsp_api.h"}
+        file.puts %Q{ossl_ns_spki.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_spki_api.h"}
         file.puts %Q{ossl_pkcs7.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_pkcs7_api.h"}
         file.puts %Q{ossl_pkcs12.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_pkcs12_api.h"}
         file.puts %Q{ossl_x509crl.o ossl_x509revoked.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_crl_api.h"}
@@ -881,7 +882,7 @@ def openssl_subset(root, lib, archive)
   end
   warn "OpenSSL native subset: KDF, HMAC, AES, random bytes, PKey, ASN.1, X.509 and memory BIO TLS (system libssl and libcrypto)"
   FileUtils.cp("#{SDK}/include/gruby/openssl.rb", "#{lib}/openssl.rb")
-  %w[asn1 bn config x509 tls hpke ec ocsp pkcs7].each do |part|
+  %w[asn1 bn config x509 tls hpke ec ocsp pkcs7 spki].each do |part|
     FileUtils.cp("#{SDK}/include/gruby/openssl_#{part}.rb", "#{lib}/openssl/gruby_#{part}.rb")
   end
   File.write("#{lib}/openssl/openssl.cnf", "# Guest defaults. No host providers or configuration files.\n[default]\noid_section = new_oids\n[new_oids]\n")

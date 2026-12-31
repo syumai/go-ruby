@@ -424,6 +424,13 @@ CA chain to the guest when present. The password protects the serialized
 bundle. The decoded key remains accessible to the guest. Import does not
 establish trust in the enclosed certificates.
 
+`OpenSSL::Netscape::SPKI` uses the gem's `ossl_ns_spki.c` to handle
+signed public key and challenge requests. It accepts DER and Base64.
+The guest stores the public key, challenge and signed DER. Changing the
+challenge or public key on a signed request preserves the existing
+signature until the next call to `sign`, so the change can be detected
+by `verify`. As in the source gem, `to_pem` returns Base64 without headers.
+
 The PKCS#7 adapter calls the source gem's `ossl_pkcs7.c` to parse DER,
 BER and PEM, read and write S/MIME, sign and verify messages, encrypt and
 decrypt envelopes, and export DER, PEM and text. The guest keeps a DER

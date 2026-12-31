@@ -58,13 +58,6 @@ static const EVP_CIPHER *g_p7_cipher(VALUE name) {
   return result;
 }
 
-static EVP_PKEY *g_p7_key(g_crypto *s, VALUE key) {
-  const unsigned char *p = g_cert_bytes(key), *start = p;
-  s->key = d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(key));
-  if (!s->key || p != start + RSTRING_LEN(key)) gr_ssl_fail(0);
-  return s->key;
-}
-
 static X509 *g_p7_cert(VALUE der) {
   Check_Type(der, T_STRING);
   return g_cert_build(der, 0);
@@ -149,7 +142,7 @@ static void g_p7_build(g_crypto *s, VALUE args) {
     const EVP_MD *md = EVP_get_digestbyname(g_cert_text(rb_ary_entry(row, 2)));
     if (!md || !PKCS7_type_is_signed(p7)) gr_ssl_fail(0);
     X509 *cert = g_p7_cert(rb_ary_entry(row, 0));
-    EVP_PKEY *key = g_p7_key(s, rb_ary_entry(row, 1));
+    EVP_PKEY *key = g_message_key(s, rb_ary_entry(row, 1));
     if (!PKCS7_add_signature(p7, cert, key, md)) gr_ssl_fail(0);
     X509_free(cert);
     EVP_PKEY_free(key);
@@ -170,7 +163,7 @@ static VALUE g_p7_dispatch(g_crypto *s, const char *op, VALUE input, VALUE args)
     g_message_list(args, 4);
     Check_Type(input, T_STRING);
     X509 *cert = g_p7_cert(rb_ary_entry(args, 0));
-    EVP_PKEY *key = g_p7_key(s, rb_ary_entry(args, 1));
+    EVP_PKEY *key = g_message_key(s, rb_ary_entry(args, 1));
     g_message_chain(s, rb_ary_entry(args, 2), 0);
     gr_p7_sign(cert, key, (word)input, g_p7_flags(rb_ary_entry(args, 3)));
     return (VALUE)gr_p7_encode(s->p7, 0);
@@ -242,7 +235,7 @@ static VALUE g_p7_dispatch(g_crypto *s, const char *op, VALUE input, VALUE args)
     g_message_list(args, 3);
     VALUE der = rb_ary_entry(args, 1);
     X509 *cert = NIL_P(der) ? NULL : g_p7_cert(der);
-    EVP_PKEY *key = g_p7_key(s, rb_ary_entry(args, 0));
+    EVP_PKEY *key = g_message_key(s, rb_ary_entry(args, 0));
     return (VALUE)gr_p7_decrypt(p7, key, cert, g_p7_flags(rb_ary_entry(args, 2)));
   }
   if (!strcmp(op, "write_smime") || !strcmp(op, "verify")) {

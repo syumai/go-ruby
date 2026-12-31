@@ -239,6 +239,13 @@ static void g_message_list(VALUE list, int size) {
   if (RARRAY_LEN(list) != size) gr_ssl_fail(0);
 }
 
+static EVP_PKEY *g_message_key(g_crypto *s, VALUE key) {
+  const unsigned char *p = g_cert_bytes(key), *start = p;
+  s->key = d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(key));
+  if (!s->key || p != start + RSTRING_LEN(key)) gr_ssl_fail(0);
+  return s->key;
+}
+
 static void g_message_chain(g_crypto *s, VALUE list, int trusted) {
   Check_Type(list, T_ARRAY);
   if (RARRAY_LEN(list) > 64) gr_ssl_fail(0);

@@ -247,6 +247,21 @@ store.add_cert(cert)
 store.time = Time.at(1_000_000_000)
 raise unless store.verify(copy) && store.chain == [cert] && store.error == OpenSSL::X509::V_OK
 
+spki = OpenSSL::Netscape::SPKI.new
+spki.public_key = pub
+spki.challenge = "guest nonce"
+spki.sign(key, "SHA256")
+raise unless OpenSSL::Netscape::SPKI.new(spki.to_pem).verify(pub)
+changed = spki.dup
+changed.challenge = "different nonce"
+raise if changed.verify(pub)
+raise unless spki.verify(pub)
+begin
+  OpenSSL::Netscape::SPKI.new("invalid")
+  raise "invalid SPKI accepted"
+rescue OpenSSL::Netscape::SPKIError
+end
+
 p7 = OpenSSL::PKCS7
 raise unless OpenSSL.method(:__pkcs7).source_location.first == OpenSSL.method(:__tls).source_location.first
 payload = "detached\x00message".b
