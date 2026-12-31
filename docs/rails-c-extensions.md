@@ -87,7 +87,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | date 3.7.1 | 部分 | 部分 | 上流 date_core.c の暦日・通日・ISO 週日・うるう年判定、曜日・年内通算日・ISO 週の取得。Date の生成、解析、特殊な引数は上流 Wasm 版 |
 | racc 1.8.1 | ✅ | ✅ | do_parse、yyparse、構文エラー、yyaccept。整数比較と制御フローに SDK 用の変更あり。大きな入力にはフレーム上限あり |
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |
-| sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間および Wasm ファイル DB との双方向バックアップ。ファイル DB は Wasm の VFS で再読込 |
+| sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、組み込み uint 拡張のロード、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間および Wasm ファイル DB との双方向バックアップ。ファイル DB は Wasm の VFS で再読込 |
 | nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性・XML 断片取得、HTML4 実体参照と要素情報。DTD の属性・要素・実体宣言には上流 C の取得関数を、検証には libxml2 を使用。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。XSD・Relax NG は上流 C のメモリ内検証に対応。同一名前空間の XSD の相対 include と SAX の外部実体（置換を明示した場合）はゲスト内で解決。ノード順序比較と特殊文字の変換に上流 xml_node.c を使用。XPathContext、XPath・CSS の独自関数、メモリ内 XSLT と EXSLT の一部に対応。名前空間の削除は上流 xml_document.c を使用。隣接テキストの結合と HTML4 出力時の Content-Type 更新は SDK から libxml2 を呼び出す。ノード移動時の名前空間の再宣言、属性内の実体参照、XML 宣言の読み取り、インデント指定は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5 は同梱の Gumbo と上流 gumbo.c・xml_node.c で文書・断片の解析と出力に部分対応。XSLT の外部ファイル参照とネットワークアクセスは許可しない |
 | openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、scrypt、HMAC、AES（GCM・GCM-SIV・CCM・OCB・CBC・CTR・ECB・CFB・OFB・鍵ラップ）、乱数、固定長比較、Digest、BN 演算、RSA・EC・DSA・DH 鍵生成、EC の点演算、HPKE の base モード、OCSP の要求と応答の署名・検証、PKCS#7・S/MIME、Netscape SPKI、鍵の読み込みと暗号化出力、署名・検証、鍵共有、DHKEM・ML-KEM のカプセル化と復号、HMAC 鍵による署名、暗号化・復号、ASN.1、PKCS#12、X.509 証明書と署名要求、Config に上流 C または libcrypto を使用。ゲストの OPENSSL_CONF から TLS 1.2・1.3 の上下限と一部の Options を読み込む。上流の SSL・Buffering と libssl のメモリ BIO でゲスト内 TLS に対応。信頼ストアでの証明書チェーン検証、CRL の署名・検索・失効確認、クライアント証明書の選択、複数の証明書チェーン、TLS の一時鍵取得に対応。セッションの取得、複製、比較、時刻・有効期間の設定、入出力は上流 ossl_ssl_session.c を使用。SNI による証明書選択と ALPN に対応。検証コールバックはストア単体、OCSP、PKCS#7、TLS クライアントで対応。クライアント側でセッションのキャッシュ、生成・削除の通知、統計取得に対応。固定証明書のサーバーでセッションの再開、外部検索、期限切れの処理に対応。クライアントで相手を検証するときは再接続時も検証を実行する。サーバー側の検証コールバックは未対応 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby。VM 内の TCP・UDP とパイプ、OpenSSL 拡張併用時の TLS 1.2・1.3 の監視に対応。libev とホスト FD 操作は未対応 |
@@ -1205,6 +1205,26 @@ link、load ともに 4,798 件、77,988 アサーション。4,715 件成功、
 `--audit --compare --compare-cases` で生ログと前回結果を照合した。
 ネイティブ登録は各 VM で確認している。成功数には SDK や Wasm 版を介した処理も含む。
 
+### SQLite の組み込み拡張とテスト単位の照合
+
+`eebd565` で sqlite3 2.12.0 の上流 22 ファイルを変更・除外せず再実行した。
+link、load ともに **465 件中 433 件成功**、851 アサーション、失敗・エラーなし、
+32 件スキップ。失敗 1 件とスキップ 6 件が成功に変わった。上流 C 拡張の
+14 ファイルを原本と照合し、6 オブジェクトをビルドした。両モードで
+`prepare`、`step`、`enable_load_extension`、`load_extension_internal`
+の登録元と全 465 件のテスト名・結果を照合した。
+
+メモリ DB では上流 Gem の C メソッドから SDK を経由し、ビルド時に組み込んだ
+[SQLite の UINT 照合順序](../ext/README.md#sqlite-in-memory)を接続単位で登録する。
+ホストの共有ライブラリを開く操作と SQL からのロードは許可しない。
+上流が省略したのは fork 10 件、Ractor 対応ビルド 10 件、32 ビット環境の
+文字列長制限 7 件、システム SQLite の URI 3 件、sqlite_dbpage と dbstat 各 1 件。
+
+RBS は `48f6682`、その他 11 件は `599751f` の結果を使用した。各モードで
+**38,706 件中 38,430 件成功**、17 件失敗、19 件エラー、237 件スキップ・省略、
+3 件保留。`make test`、`make compat`（67/67）、SQLite 個別試験、
+Rails 統合試験（各モード 19 件と Active Support、Active Record）が通過した。
+
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
 両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
@@ -1224,7 +1244,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] ffi 1.17.4 | 5054 / 1 / 0 / 0 / 1 | 5054 / 1 / 0 / 0 / 1 |
 | [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
 | [ ] nokogiri 1.20.0 | 3085 / 0 / 2 / 131 / 0 | 3085 / 0 / 2 / 131 / 0 |
-| [ ] sqlite3 2.12.0 | 465 / 1 / 0 / 38 / 0 | 465 / 1 / 0 / 38 / 0 |
+| [ ] sqlite3 2.12.0 | 465 / 0 / 0 / 32 / 0 | 465 / 0 / 0 / 32 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
 個々の呼び出しでは上表の範囲で Wasm・Ruby・Go への委譲がある。
