@@ -19,6 +19,10 @@ class BasicSocket < IO
   def close
     return if closed?
     @closed = true
+    DESCRIPTORS.delete(@descriptor) if @descriptor
+    if @peer && @linger == [true, 0] && @family == Socket::AF_INET
+      @peer.__send__(:reset_connection)
+    end
     BINDINGS[@bound].delete(@local.unix_path || @local.ip_port) if @bound
     @pending&.each(&:close)
     @pending&.clear
@@ -41,7 +45,64 @@ class BasicSocket < IO
   def wait_writable(timeout = nil) = IO.select(nil, [self], nil, timeout) && self
   def flush = self
   def to_io = self
-  def fileno = raise(Errno::EBADF)
+  # Virtual handles are scoped to this guest and never sent to IO.for_fd.
+  # Use weak values so looking up a number does not pin an abandoned pair.
+  DESCRIPTORS = ObjectSpace::WeakMap.new
+  private_constant :DESCRIPTORS
+  @next_descriptor = 65536
+  def self.register_descriptor(socket)
+    raise Errno::EMFILE if @next_descriptor > 0x7fff_ffff
+    fd = @next_descriptor
+    @next_descriptor += 1
+    DESCRIPTORS[fd] = socket
+    fd
+  end
+  private_class_method :register_descriptor
+
+  def fileno
+    check_open
+    @descriptor ||= BasicSocket.__send__(:register_descriptor, self)
+  end
+  alias to_i fileno
+  def autoclose? = @autoclose != false
+  def autoclose=(value)
+    @autoclose = !!value
+  end
+
+  module DescriptorView
+    def closed? = !@endpoint || @endpoint.closed?
+    def close
+      endpoint, @endpoint = @endpoint, nil
+      endpoint.close if endpoint && autoclose?
+      nil
+    end
+  end
+  private_constant :DescriptorView
+
+  def self.for_fd(number)
+    fd = Integer.try_convert(number) or raise TypeError, "expected descriptor"
+    socket = DESCRIPTORS[fd]
+    raise Errno::EBADF unless socket && !socket.closed?
+    raise Errno::ENOTSOCK unless self === socket
+    # Share the endpoint, including buffers, shutdown and socket options.
+    # Only ownership and the wrapper's closed state belong to this view.
+    view = allocate
+    view.instance_variable_set(:@endpoint, socket)
+    view.extend(DescriptorView)
+    # Only forward methods implemented by the guest socket classes.
+    # A listening Socket has GuestListener on its singleton class.
+    owners = socket.singleton_class.ancestors.take_while { |type| type != IO }
+    methods = owners.flat_map { |type| type.public_instance_methods(false) }.uniq
+    methods -= %i[close closed? autoclose? autoclose= to_io]
+    methods.each do |name|
+      view.define_singleton_method(name) do |*args, **kwargs, &block|
+        check_open
+        result = @endpoint.public_send(name, *args, **kwargs, &block)
+        result.equal?(@endpoint) ? self : result
+      end
+    end
+    view
+  end
 
   private
 
@@ -155,11 +216,22 @@ module GuestStreamSocket
   def guest_readable? = @peer && (!@input.empty? || @peer.closed_write?)
   def guest_writable? = @peer && (@peer.closed? || @peer.input.bytesize < CAPACITY)
 
+  private def reset_connection
+    @reset = true
+  end
+
+  private def check_reset
+    return unless @reset && @input.empty?
+    @reset = false
+    raise Errno::ECONNRESET
+  end
+
   def read_nonblock(length, buffer = nil, exception: true)
     check_open
     raise Errno::ENOTCONN unless @peer
     raise ArgumentError if length < 0
     if length > 0 && @input.empty?
+      check_reset
       if @peer.closed_write?
         buffer&.clear
         raise EOFError if exception
@@ -200,6 +272,7 @@ module GuestStreamSocket
   def eof?
     check_open
     wait_readable unless guest_readable?
+    check_reset
     @input.empty?
   end
   alias eof eof?

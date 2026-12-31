@@ -117,6 +117,8 @@ class BasicSocket
       raise ArgumentError, "expected an option or level, name and value"
     end
     case [opt.level, opt.optname]
+    when [Socket::SOL_SOCKET, Socket::SO_LINGER]
+      @linger = opt.linger.freeze
     when [Socket::SOL_SOCKET, Socket::SO_KEEPALIVE] then @keepalive = opt.bool
     when [Socket::IPPROTO_TCP, Socket::TCP_NODELAY] then @nodelay = opt.bool
     else raise Errno::ENOPROTOOPT
@@ -127,6 +129,9 @@ class BasicSocket
   def getsockopt(level, name)
     check_open
     value = case Socket::Option.identifiers(level, name)
+            when [Socket::SOL_SOCKET, Socket::SO_LINGER]
+              enabled, seconds = @linger || [false, 0]
+              return Socket::Option.new(@family || Socket::AF_INET, level, name, [enabled ? 1 : 0, seconds].pack("ii"))
             when [Socket::SOL_SOCKET, Socket::SO_KEEPALIVE] then @keepalive
             when [Socket::IPPROTO_TCP, Socket::TCP_NODELAY] then @nodelay
             when [Socket::SOL_SOCKET, Socket::SO_ERROR] then false

@@ -87,10 +87,18 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
   use a per-VM registry. Paths do not create filesystem nodes. Close
   listeners and bound sockets explicitly to release names and ports.
   `Addrinfo` provides endpoint metadata and TCP helpers. Socket options
-  include keepalive and TCP_NODELAY flags. The guest has no kernel timers
-  or Nagle queue, so writes always deliver immediately when space permits.
-  Control messages are data objects only. No host file descriptors cross
-  the VM boundary. Stream buffers
+  include keepalive, TCP_NODELAY and SO_LINGER. Closing a guest TCP stream
+  with linger enabled and zero timeout signals a reset. The peer can
+  read already delivered bytes before the next read raises ECONNRESET.
+  Positive linger values are stored. There is no delayed send queue or
+  kernel timer in the guest.
+* Guest sockets allocate a VM-local number on the first `fileno` or `to_i`.
+  `TCPSocket.for_fd` and the other guest socket classes can wrap a compatible
+  open socket in the same VM. The views share the endpoint and buffers.
+  Set `autoclose = false` on a borrowed view before closing it to keep
+  the original socket open. These numbers cannot be used to open host sockets
+  or passed to native system calls. Control messages are data objects only.
+  Stream buffers
   hold 64 KiB per direction. Nonblocking reads and writes support readiness
   checks via `IO.select` and `Kernel.select`. Mixing guest endpoints with
   other descriptor types in the same select call is unsupported. Empty

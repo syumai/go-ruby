@@ -21,10 +21,56 @@ TCPServer.open("127.0.0.1", 0) do |listener|
     raise if IO.select(nil, [client], nil, 0)
     raise unless client.write_nonblock("y", exception: false) == :wait_writable
     raise unless server.read(count) == "x" * count
+    server.setsockopt(Socket::Option.linger(false, 0))
+    raise unless server.getsockopt(:SOCKET, :LINGER).linger == [false, 0]
     server << "a\0b"
     server.close
     raise unless client.read == "a\0b" && client.read(1).nil?
   end
+end
+
+TCPServer.open("127.0.0.1", 0) do |listener|
+  TCPSocket.open("localhost", listener.local_address.ip_port) do |client|
+    server = listener.accept
+    fd = server.fileno
+    raise unless fd == server.to_i && fd != client.fileno
+    begin
+      UDPSocket.for_fd(fd)
+      raise "incompatible socket type"
+    rescue Errno::ENOTSOCK
+    end
+    GC.start
+    view = TCPSocket.for_fd(fd)
+    view.autoclose = false
+    raise unless view.fileno == fd && view.to_io.equal?(view)
+    client.write("ab")
+    raise unless view.read(1) == "a" && server.read(1) == "b"
+    view.setsockopt(:SOCKET, :LINGER, [1, 0].pack("ii"))
+    raise unless server.getsockopt(:SOCKET, :LINGER).linger == [true, 0]
+    view.close
+    raise unless view.closed? && !server.closed?
+    server.write("x")
+    server.close
+    raise unless client.read(1) == "x" && client.wait_readable(0)
+    begin
+      client.read_nonblock(1, exception: false)
+      raise "reset was treated as EOF"
+    rescue Errno::ECONNRESET
+    end
+    raise unless client.eof?
+    [fd, 0, -1].each do |invalid|
+      begin
+        TCPSocket.for_fd(invalid)
+        raise "invalid descriptor accepted"
+      rescue Errno::EBADF
+      end
+    end
+  end
+end
+
+UNIXSocket.pair do |a, b|
+  UNIXSocket.for_fd(a.fileno).close
+  raise unless a.closed? && b.eof?
 end
 
 UDPSocket.open do |receiver|
