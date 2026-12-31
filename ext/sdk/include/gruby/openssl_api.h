@@ -29,6 +29,8 @@ void gr_ssl_register(const char *, void (*)(void));
         !strcmp(#f, "ossl_cipher_set_key") ||                                  \
         !strcmp(#f, "ossl_cipher_set_iv") ||                                   \
         !strcmp(#f, "ossl_cipher_set_auth_tag") ||                             \
+        !strcmp(#f, "ossl_cipher_set_auth_tag_len") ||                         \
+        !strcmp(#f, "ossl_cipher_set_ccm_data_len") ||                         \
         !strcmp(#f, "ossl_cipher_set_auth_data") ||                            \
         !strcmp(#f, "ossl_cipher_get_auth_tag") ||                             \
         !strcmp(#f, "ossl_cipher_update") || !strcmp(#f, "ossl_cipher_final")) \

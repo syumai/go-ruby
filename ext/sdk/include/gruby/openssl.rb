@@ -141,7 +141,7 @@ end
 
 class OpenSSL::Cipher
   class AuthTagError < CipherError; end unless const_defined?(:AuthTagError, false)
-  CIPHERS = %w[gcm cbc ctr ecb cfb ofb gcm-siv wrap-pad].flat_map do |mode|
+  CIPHERS = %w[gcm ccm ocb cbc ctr ecb cfb ofb gcm-siv wrap-pad].flat_map do |mode|
     [128, 192, 256].map { |bits| "aes-#{bits}-#{mode}".freeze }
   end.select { |name| __available(name) }.freeze
   ALIASES = [128, 192, 256].each_with_object({}) do |bits, aliases|
@@ -149,7 +149,7 @@ class OpenSSL::Cipher
     aliases["id-aes#{bits}-wrap-pad"] = "aes-#{bits}-wrap-pad".freeze
   end.select { |_, name| CIPHERS.include?(name) }.freeze
   def self.ciphers = CIPHERS + ALIASES.keys
-  remove_method :key_len, :authenticated?, :encrypt, :decrypt, :key=, :iv=,
+  remove_method :auth_tag, :key_len, :authenticated?, :encrypt, :decrypt, :key=, :iv=,
                 :auth_data=, :iv_len=, :final, :update, :random_iv
   module NativeInitialization
     def initialize(name)
@@ -159,6 +159,7 @@ class OpenSSL::Cipher
       raise CipherError unless CIPHERS.include?(@mode)
       @size = case @mode
       when /-ecb$/ then 0
+      when /-ccm$/ then 7
       when /-wrap-pad$/ then 4
       else authenticated? ? 12 : 16
       end
@@ -168,10 +169,11 @@ class OpenSSL::Cipher
   prepend NativeInitialization
   def name = @mode.upcase
   def key_len = @mode.split("-")[1].to_i / 8
-  def authenticated? = @mode.end_with?("-gcm", "-gcm-siv")
+  def authenticated? = @mode.end_with?("-gcm", "-gcm-siv", "-ccm", "-ocb")
   def encrypt
     @decrypt = false
     @key = @iv = @auth_tag = @derivation = nil
+    @tag_length = 16
     @auth_data = "".b
     reset
   end
@@ -181,7 +183,7 @@ class OpenSSL::Cipher
     self
   end
   def reset
-    @tail = @auth_error = nil
+    @tail = @auth_error = @ccm_length = nil
     @used = false
     self
   end
@@ -199,9 +201,34 @@ class OpenSSL::Cipher
     raise CipherError, "cipher does not support AEAD" unless authenticated?
     @auth_data = data.b
   end
+  def auth_tag_len=(value)
+    raise CipherError, "unsupported tag length setting" unless @mode.end_with?("-ccm", "-ocb") && !@used
+    n = Integer.try_convert(value) || raise(TypeError, "expected length")
+    valid = @mode.end_with?("-ccm") ? n.even? && (4..16).cover?(n) : (1..16).cover?(n)
+    raise CipherError, "invalid tag length" unless valid
+    @tag_length = n
+    value
+  end
+  def ccm_data_len=(value)
+    raise CipherError, "expected CCM cipher" unless @mode.end_with?("-ccm") && !@used
+    n = Integer.try_convert(value) || raise(TypeError, "expected length")
+    raise CipherError, "invalid CCM data length" unless (0..2_147_483_647).cover?(n)
+    @ccm_length = n
+    value
+  end
+  def auth_tag(length = nil)
+    raise CipherError unless @auth_tag && !@decrypt && @used
+    unless length.nil?
+      n = Integer.try_convert(length) || raise(TypeError, "expected length")
+      raise CipherError unless n == @auth_tag.bytesize
+    end
+    @auth_tag.dup
+  end
   def iv_len=(length)
     length = Integer.try_convert(length) || raise(TypeError, "expected length")
     raise CipherError, "invalid IV length" unless authenticated? && (1..128).cover?(length)
+    raise CipherError, "invalid CCM IV length" if @mode.end_with?("-ccm") && !(7..13).cover?(length)
+    raise CipherError, "invalid OCB IV length" if @mode.end_with?("-ocb") && length > 15
     @size = length
   end
   def padding=(value)
@@ -225,8 +252,14 @@ class OpenSSL::Cipher
     valid_iv = @size.zero? || @iv&.bytesize == @size || (@iv.nil? && @mode.end_with?("-wrap-pad"))
     raise CipherError unless @derivation || (@key&.bytesize == key_len && valid_iv)
     raise FrozenError if buffer&.frozen?
-    part, @tail, tag = OpenSSL::Cipher.__native_crypt(@mode, @decrypt, @derivation || @key,
-      @iv, @auth_data, @auth_tag, data, @padding)
+    args = [@mode, @decrypt, @derivation || @key, @iv, @auth_data, @auth_tag, data, @padding]
+    if @mode.end_with?("-ccm", "-ocb")
+      if @mode.end_with?("-ccm") && @ccm_length != data.bytesize
+        raise CipherError, "CCM data length does not match input"
+      end
+      args.push(@tag_length, @ccm_length)
+    end
+    part, @tail, tag = OpenSSL::Cipher.__native_crypt(*args)
     @used = true
     @auth_tag = tag unless @decrypt
     buffer ? buffer.replace(part) : part

@@ -57,6 +57,52 @@ raise unless OpenSSL::HMAC.hexdigest("SHA256", "key", "data") ==
   "5031fe3d989c6d1537a013fa6e739da23463fdaec3b70137d828e36ace221bd0"
 raise unless OpenSSL::HMAC.digest(OpenSSL::Digest::SHA1.new, "a", "b").bytesize == 20
 raise unless OpenSSL::Cipher.method(:__native_crypt).source_location.first.include?("gruby_entry_")
+%w[ccm ocb].each do |mode|
+  [128, 192, 256].each do |bits|
+    name = "aes-#{bits}-#{mode}"
+    next unless OpenSSL::Cipher.ciphers.include?(name)
+    key = OpenSSL::Random.random_bytes(bits / 8)
+    nonce = OpenSSL::Random.random_bytes(12)
+    input = "guest\0payload".b * 3
+    setup = proc do |direction|
+      cipher = OpenSSL::Cipher.new(name).public_send(direction)
+      cipher.auth_tag_len = 16
+      cipher.iv_len = nonce.bytesize
+      cipher.key, cipher.iv = key, nonce
+      cipher.ccm_data_len = input.bytesize if mode == "ccm"
+      cipher.auth_data = "header"
+      cipher
+    end
+    enc = setup.call(:encrypt)
+    encrypted = enc.update(input) + enc.final
+    tag = enc.auth_tag
+    raise name unless tag.bytesize == 16
+    dec = setup.call(:decrypt)
+    dec.auth_tag = tag
+    raise name unless dec.update(encrypted) + dec.final == input
+    bad = setup.call(:decrypt)
+    bad.auth_tag = tag.dup.tap { |t| t.setbyte(0, t.getbyte(0) ^ 1) }
+    buffer = +""
+    begin
+      bad.update(encrypted, buffer)
+      raise "unverified output" unless buffer.empty?
+      bad.final
+      raise "accepted invalid tag for #{name}"
+    rescue OpenSSL::Cipher::CipherError
+      raise "unverified output" unless buffer.empty?
+    end
+    if mode == "ccm"
+      wrong_size = setup.call(:decrypt)
+      wrong_size.auth_tag = tag
+      wrong_size.ccm_data_len = input.bytesize + 1
+      begin
+        wrong_size.update(encrypted)
+        raise "accepted mismatched CCM length"
+      rescue OpenSSL::Cipher::CipherError
+      end
+    end
+  end
+end
 %w[aes-128-gcm aes-192-gcm aes-256-gcm aes-128-cbc aes-192-cbc aes-256-cbc aes-128-ctr aes-192-ctr aes-256-ctr].each do |name|
   cipher = OpenSSL::Cipher.new(name)
   key = OpenSSL::Random.random_bytes(cipher.key_len)

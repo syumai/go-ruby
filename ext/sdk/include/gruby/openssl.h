@@ -240,6 +240,7 @@ static VALUE checked_cipher(VALUE name) {
        strncmp(s, "aes-256-", 8)) ||
       (strcmp(s + 8, "gcm") && strcmp(s + 8, "cbc") && strcmp(s + 8, "ctr") &&
        strcmp(s + 8, "ecb") && strcmp(s + 8, "cfb") && strcmp(s + 8, "ofb") &&
+       strcmp(s + 8, "ccm") && strcmp(s + 8, "ocb") &&
        strcmp(s + 8, "gcm-siv") && strcmp(s + 8, "wrap-pad")))
     rb_raise(eCipherError, "unsupported cipher");
   return mode;
@@ -299,6 +300,7 @@ static VALUE ossl_cipher_set_iv(VALUE a, VALUE b) {
   return (VALUE)call_ossl_cipher_set_iv((word)a, (word)b);
 }
 static ssl_fn2 call_ossl_cipher_set_auth_tag;
+static ssl_fn2 call_ossl_cipher_set_auth_tag_len, call_ossl_cipher_set_ccm_data_len;
 static VALUE ossl_cipher_set_auth_tag(VALUE a, VALUE b) {
   return (VALUE)call_ossl_cipher_set_auth_tag((word)a, (word)b);
 }
@@ -394,6 +396,10 @@ void gr_ssl_register(const char *name, void (*fn)(void)) {
     call_ossl_cipher_set_key = (ssl_fn2)fn;
   if (!strcmp(name, "ossl_cipher_set_iv"))
     call_ossl_cipher_set_iv = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_cipher_set_auth_tag_len"))
+    call_ossl_cipher_set_auth_tag_len = (ssl_fn2)fn;
+  if (!strcmp(name, "ossl_cipher_set_ccm_data_len"))
+    call_ossl_cipher_set_ccm_data_len = (ssl_fn2)fn;
   if (!strcmp(name, "ossl_cipher_set_auth_tag"))
     call_ossl_cipher_set_auth_tag = (ssl_fn2)fn;
   if (!strcmp(name, "ossl_cipher_set_auth_data"))
@@ -420,8 +426,8 @@ void gr_ssl_register(const char *name, void (*fn)(void)) {
 // Use the upstream cipher lifecycle within one invocation. Authentication
 // must finish before any decrypted output is returned to the guest.
 static VALUE g_crypt(int argc, VALUE *args, VALUE owner) {
-  if (argc != 8)
-    rb_raise(rb_eArgError, "expected eight arguments");
+  if (argc != 8 && argc != 10)
+    rb_raise(rb_eArgError, "invalid cipher arguments");
   int decrypt = RTEST(args[1]);
   ossl_cipher_initialize(owner, checked_cipher(args[0]));
   if (decrypt)
@@ -430,6 +436,21 @@ static VALUE g_crypt(int argc, VALUE *args, VALUE owner) {
     ossl_cipher_encrypt(owner);
   EVP_CIPHER_CTX *ctx = g_crypto_state()->cipher;
   int aead = EVP_CIPHER_flags(EVP_CIPHER_CTX_cipher(ctx)) & EVP_CIPH_FLAG_AEAD_CIPHER;
+  int ccm = EVP_CIPHER_CTX_mode(ctx) == EVP_CIPH_CCM_MODE;
+  int ocb = EVP_CIPHER_CTX_mode(ctx) == EVP_CIPH_OCB_MODE;
+  int tag_len = 16;
+  if (ccm || ocb) {
+    if (!aead || argc != 10 || !call_ossl_cipher_set_auth_tag_len ||
+        (ccm && !call_ossl_cipher_set_ccm_data_len)) gr_ssl_fail(1);
+    long length = NUM2LONG(args[8]);
+    if (length < 1 || length > 16 ||
+        (ccm && (length < 4 || length % 2))) gr_ssl_fail(1);
+    tag_len = (int)length;
+    if (ccm && NUM2LONG(args[9]) != RSTRING_LEN(args[6])) gr_ssl_fail(1);
+    call_ossl_cipher_set_auth_tag_len((word)owner, (word)args[8]);
+  } else if (argc != 8) {
+    gr_ssl_fail(1);
+  }
   if (!NIL_P(args[7]))
     call_ossl_cipher_set_padding((word)owner, (word)args[7]);
   if (TYPE(args[2]) == T_ARRAY) {
@@ -464,16 +485,23 @@ static VALUE g_crypt(int argc, VALUE *args, VALUE owner) {
   }
   if (aead) {
     if (decrypt) {
-      if (NIL_P(args[5]) || RSTRING_LEN(args[5]) != 16)
+      if (NIL_P(args[5]) || RSTRING_LEN(args[5]) != tag_len)
         gr_ssl_fail(1);
       ossl_cipher_set_auth_tag(owner, args[5]);
     }
+    if (ccm)
+      call_ossl_cipher_set_ccm_data_len((word)owner, (word)args[9]);
     ossl_cipher_set_auth_data(owner, args[4]);
   }
   VALUE data = ossl_cipher_update(1, &args[6], owner);
   VALUE final = ossl_cipher_final(owner);
-  VALUE tag =
-      aead && !decrypt ? ossl_cipher_get_auth_tag(0, NULL, owner) : Qnil;
+  // The guest holds the configured length across calls. Supply it
+  // explicitly instead of relying on MRI instance variables.
+  VALUE tag = Qnil;
+  if (aead && !decrypt) {
+    VALUE length = INT2NUM(tag_len);
+    tag = ossl_cipher_get_auth_tag(1, &length, owner);
+  }
   g_crypto_free(g_crypto_state());
   return rb_ary_new_from_args(3, data, final, tag);
 }
