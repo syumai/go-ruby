@@ -59,7 +59,6 @@ require_relative "x509"
 module OpenSSL::X509
   class CertificateError < OpenSSL::OpenSSLError; end
   class ExtensionError < OpenSSL::OpenSSLError
-    attr_reader :errors
     def initialize(message, errors = [])
       super(message)
       @errors = errors
@@ -229,7 +228,13 @@ module OpenSSL::X509
     end
 
     def read_der(bytes)
-      der, version, serial, subject, issuer, key, start, finish, extensions, algorithm = operation(bytes, 0)
+      result = operation(bytes, 0)
+      unless result.first
+        error = CertificateError.new("OpenSSL operation failed")
+        error.instance_variable_set(:@errors, result.last)
+        raise error
+      end
+      der, version, serial, subject, issuer, key, start, finish, extensions, algorithm = result
       @der, @version, @algorithm = der.freeze, version, algorithm&.freeze
       @serial = serial[0].unpack1("H*").to_i(16) * (serial[1] ? -1 : 1)
       @subject, @issuer, @public_key = subject.freeze, issuer.freeze, key.freeze

@@ -9,6 +9,9 @@ OpenSSL::KDF.singleton_class.remove_method(:hkdf, :pbkdf2_hmac)
 OpenSSL::PKCS5.singleton_class.remove_method(:pbkdf2_hmac)
 require "gruby_openssl"
 require_relative "openssl/version"
+class OpenSSL::OpenSSLError
+  attr_reader :errors
+end
 class OpenSSL::Digest < ::Digest::Class
   class DigestError < OpenSSL::OpenSSLError; end
   attr_reader :name, :digest_length, :block_length

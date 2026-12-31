@@ -444,6 +444,13 @@ GRUBYNATIVE=link gruby build -ext crypto.grubyext -o linked main.rb
 GRUBYNATIVE=load gruby build -ext crypto.grubyext -o shared main.rb
 ```
 
+The guest can read the host's current `OpenSSL.fips_mode` and reassign
+that same value. Assigning a different mode raises `OpenSSL::OpenSSLError`
+because the default properties are shared by the host process.
+On X.509 certificate decode failure, `CertificateError#errors` carries the
+diagnostics drained from the native error queue. A manually constructed
+`OpenSSLError` returns `nil` from `#errors`.
+
 The adapter registers upstream KDF, HMAC, cipher, random
 and comparison functions. It supports PBKDF2, HKDF, scrypt, HMAC.digest, random
 bytes, fixed-length comparison and one-shot AES in GCM, GCM-SIV, CCM, OCB, CBC, CTR, ECB,

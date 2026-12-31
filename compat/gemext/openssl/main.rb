@@ -9,6 +9,14 @@ raise unless OpenSSL::Cipher.ciphers.include?("aes-128-gcm")
  OpenSSL::HMAC.method(:__native_digest), OpenSSL::PKey.method(:__native_read)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
+raise unless OpenSSL::OpenSSLError.new("manual").errors.nil?
+begin
+  OpenSSL::X509::Certificate.new("invalid DER")
+  raise "accepted invalid certificate"
+rescue OpenSSL::X509::CertificateError => error
+  raise unless error.errors.any? && error.errors.all? { |entry| entry.start_with?("error:") }
+  raise unless OpenSSL.errors.empty?
+end
 mode = OpenSSL.fips_mode
 2.times { raise unless OpenSSL.public_send(:fips_mode=, mode) == mode }
 begin

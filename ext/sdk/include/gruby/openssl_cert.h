@@ -23,16 +23,20 @@ static X509_EXTENSION *g_cert_ext_read(VALUE der) {
   return ext;
 }
 
+static X509 *g_cert_decode(VALUE input, int index) {
+  const unsigned char *p = g_cert_bytes(input);
+  return g_crypto_state()->certs[index] = d2i_X509(NULL, &p, RSTRING_LEN(input));
+}
+
 // A signed certificate travels as DER. Before signing there is no valid
 // X.509 encoding, so build a fresh X509 from the guest's individual fields.
 static X509 *g_cert_build(VALUE input, int index) {
   g_crypto *state = g_crypto_state();
   if (TYPE(input) == T_STRING) {
-    const unsigned char *p = g_cert_bytes(input);
-    X509 *cert = d2i_X509(NULL, &p, RSTRING_LEN(input));
+    X509 *cert = g_cert_decode(input, index);
     if (!cert)
       gr_ssl_fail(0);
-    return state->certs[index] = cert;
+    return cert;
   }
   Check_Type(input, T_ARRAY);
   if (RARRAY_LEN(input) != 8)
@@ -109,6 +113,22 @@ static VALUE g_cert_snapshot(X509 *cert) {
       (VALUE)g_asn1_convert("asn1time_to_time_i", (word)X509_get0_notAfter(cert)),
       extensions, algorithm ? rb_str_new_cstr(algorithm) : Qnil);
 }
+static VALUE g_x509_errors(void) {
+  VALUE errors = rb_ary_new();
+  const char *data;
+  int flags;
+  unsigned long code;
+  while ((code = ERR_get_error_all(NULL, NULL, NULL, &data, &flags)) != 0) {
+    char message[1024];
+    ERR_error_string_n(code, message, sizeof(message));
+    size_t n = strlen(message);
+    if ((flags & ERR_TXT_STRING) && data)
+      snprintf(message + n, sizeof(message) - n, " (%s)", data);
+    rb_ary_push(errors, rb_str_new_cstr(message));
+  }
+  gr_ssl_reset();
+  return rb_ary_new_from_args(2, Qnil, errors);
+}
 static VALUE g_cert_call(VALUE mod, VALUE input, VALUE operation, VALUE der, VALUE digest) {
   gr_ssl_reset();
   ERR_clear_error();
@@ -118,7 +138,9 @@ static VALUE g_cert_call(VALUE mod, VALUE input, VALUE operation, VALUE der, VAL
   if (!NIL_P(digest)) {
     Check_Type(digest, T_STRING);
   }
-  X509 *cert = g_cert_build(input, 0);
+  X509 *cert = op == 0 ? g_cert_decode(input, 0) : g_cert_build(input, 0);
+  if (!cert)
+    return g_x509_errors();
   VALUE result;
   if (op == 0) {
     result = g_cert_snapshot(cert);
@@ -159,22 +181,6 @@ static int g_extension_allowed(int nid) {
     return 0;
   }
 }
-static VALUE g_ext_errors(void) {
-  VALUE errors = rb_ary_new();
-  const char *data;
-  int flags;
-  unsigned long code;
-  while ((code = ERR_get_error_all(NULL, NULL, NULL, &data, &flags)) != 0) {
-    char message[1024];
-    ERR_error_string_n(code, message, sizeof(message));
-    size_t n = strlen(message);
-    if ((flags & ERR_TXT_STRING) && data)
-      snprintf(message + n, sizeof(message) - n, " (%s)", data);
-    rb_ary_push(errors, rb_str_new_cstr(message));
-  }
-  gr_ssl_reset();
-  return rb_ary_new_from_args(2, Qnil, errors);
-}
 static VALUE g_cert_extension(VALUE mod, VALUE input, VALUE subject, VALUE issuer) {
   gr_ssl_reset();
   ERR_clear_error();
@@ -210,7 +216,7 @@ static VALUE g_cert_extension(VALUE mod, VALUE input, VALUE subject, VALUE issue
       X509V3_set_ctx_nodb(&ctx);
     ext = X509V3_EXT_nconf_nid(config, &ctx, nid, value);
     if (!ext)
-      return g_ext_errors();
+      return g_x509_errors();
     g_crypto_state()->extension = ext;
   }
   word fields[5];
