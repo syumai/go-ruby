@@ -101,6 +101,9 @@ fail:
   gr_ssl_fail(0);
 }
 
+#include <gruby/openssl_tls_callbacks.h>
+word gr_tls_alpn(SSL *);
+
 static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   long id = NUM2LONG(handle);
   int op = NUM2INT(operation);
@@ -114,11 +117,13 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   char buf[16384];
   int n;
   ERR_clear_error();
+  if (op >= 3 && op <= 6 && SSL_get_app_data(ssl) && g_tls_state(ssl)->verify.pending)
+    gr_ssl_fail(0);
   if (op != 0 && op != 2 && BIO_ctrl_pending(out) > 262144)
     rb_raise(rb_eArgError, "drain TLS output first");
   switch (op) {
   case 0:
-    SSL_free(ssl);
+    g_tls_free(ssl);
     vm->sessions[i] = NULL;
     return Qnil;
   case 1:
@@ -164,6 +169,66 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
       rb_ary_push(result, (VALUE)gr_cert_op(sk_X509_value(chain, j), 0, NULL, 0));
     return result;
   }
+  case 45: {
+    if (!SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
+    g_tls_callbacks *cb = g_tls_state(ssl);
+    SSL_CTX_set_client_hello_cb(SSL_get_SSL_CTX(ssl), g_tls_hello, cb);
+    SSL_CTX_set_alpn_select_cb(SSL_get_SSL_CTX(ssl), g_tls_select_protocol, cb);
+    return Qnil;
+  }
+  case 46: {
+    g_tls_callbacks *cb = g_tls_state(ssl);
+    if (cb->hello != 1) gr_ssl_fail(0);
+    return rb_ary_new_from_args(2,
+      cb->sni ? rb_str_new((const char *)cb->sni, cb->sni_len) : Qnil,
+      cb->alpn ? rb_str_new((const char *)cb->alpn, cb->alpn_len) : Qnil);
+  }
+  case 47: {
+    g_tls_callbacks *cb = g_tls_state(ssl);
+    if (cb->hello != 1) gr_ssl_fail(0);
+    if (RB_TYPE_P(arg, T_STRING)) {
+      long n = RSTRING_LEN(arg);
+      if (n < 1 || n > 255) gr_ssl_fail(0);
+      memcpy(cb->selected, RSTRING_PTR(arg), n);
+      cb->selected_len = n;
+    } else if (!NIL_P(arg)) {
+      int alert = NUM2INT(arg);
+      if (alert != SSL_AD_UNRECOGNIZED_NAME && alert != SSL_AD_NO_APPLICATION_PROTOCOL &&
+          alert != SSL_AD_DECODE_ERROR) gr_ssl_fail(0);
+      cb->alert = alert;
+    }
+    cb->hello = 2;
+    return Qnil;
+  }
+  case 48:
+    Check_Type(arg, T_STRING);
+    if (RSTRING_LEN(arg) > 16382 ||
+        SSL_set_alpn_protos(ssl, (const unsigned char *)RSTRING_PTR(arg), RSTRING_LEN(arg)) != 0)
+      gr_ssl_fail(0);
+    return Qnil;
+  case 49: {
+    word protocol = gr_tls_alpn(ssl);
+    return protocol ? (VALUE)protocol : Qnil;
+  }
+  case 50:
+    if (SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
+    SSL_CTX_set_cert_verify_callback(SSL_get_SSL_CTX(ssl), g_tls_verify_chain, g_tls_state(ssl));
+    return Qnil;
+  case 51: return g_tls_event(g_tls_state(ssl));
+  case 52:
+    g_tls_decide(g_tls_state(ssl), NUM2INT(arg));
+    return Qnil;
+  case 53: {
+    int mode = NUM2INT(arg);
+    if (!SSL_is_server(ssl) || g_tls_state(ssl)->hello != 1 ||
+        (mode != SSL_VERIFY_NONE && mode != SSL_VERIFY_PEER &&
+         mode != (SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT))) gr_ssl_fail(0);
+    SSL_set_verify(ssl, mode, NULL);
+    return Qnil;
+  }
+  case 54:
+    BIO_set_mem_eof_return(in, 0);
+    return Qnil;
   case 42: {
     int level = NUM2INT(arg);
     if (level < 0 || level > 5 || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
@@ -304,6 +369,8 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   }
   if (n > 0) return INT2NUM(n);
   switch (SSL_get_error(ssl, n)) {
+  case SSL_ERROR_WANT_CLIENT_HELLO_CB: return INT2NUM(-4);
+  case SSL_ERROR_WANT_RETRY_VERIFY: return INT2NUM(-5);
   case SSL_ERROR_WANT_READ: return INT2NUM(-1);
   case SSL_ERROR_WANT_WRITE: return INT2NUM(-2);
   case SSL_ERROR_WANT_X509_LOOKUP: return INT2NUM(-3);

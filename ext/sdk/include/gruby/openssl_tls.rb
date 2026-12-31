@@ -191,22 +191,23 @@ module OpenSSL::SSL
   class SSLContext
     undef_method :initialize_copy
     attr_accessor :cert, :key, :verify_mode, :verify_hostname, :cert_store, :ca_file,
-                  :extra_chain_cert, :client_cert_cb, :client_ca, :session_id_context
+                  :extra_chain_cert, :client_cert_cb, :client_ca, :session_id_context,
+                  :alpn_select_cb, :alpn_protocols, :verify_callback
     attr_reader :tmp_dh
     def tmp_dh=(value)
       raise TypeError, "expected DH parameters" unless OpenSSL::PKey::DH === value
       @tmp_dh = value
     end
     attr_reader :ca_path, :min_version, :max_version
-    VERSIONS = {TLS1: TLS1_VERSION, TLS1_1: TLS1_1_VERSION,
+    VERSIONS = {SSL3: SSL3_VERSION, TLS1: TLS1_VERSION, TLS1_1: TLS1_1_VERSION,
                 TLS1_2: TLS1_2_VERSION, TLS1_3: TLS1_3_VERSION}.freeze
     def min_version=(value)
-      @min_version = protocol(value)
+      @min_version = SSLContext.protocol(value)
     end
     def max_version=(value)
-      @max_version = protocol(value)
+      @max_version = SSLContext.protocol(value)
     end
-    private def protocol(value)
+    def self.protocol(value)
       return value if value.nil? || Integer === value
       VERSIONS.fetch(value.to_sym) { raise ArgumentError, "unknown SSL version" }
     end
@@ -302,14 +303,23 @@ module OpenSSL::SSL
     TRANSPORTS = {}
     private_constant :TRANSPORTS
 
-    def initialize(io, context = SSLContext.new)
+    def initialize(io, context = SSLContext.new, sync_close: false)
       @io, @context = io, context
       @context.setup
-      @sync_close = false
+      @sync_close = sync_close
       super()
     end
 
-    def to_io = @io.to_io
+    def to_io = @io
+    def min_version=(value)
+      @min_version = SSLContext.protocol(value)
+      native(15, @min_version || 0) if @id
+    end
+    def max_version=(value)
+      @max_version = SSLContext.protocol(value)
+      native(16, @max_version || 0) if @id
+    end
+    def alpn_protocol = @id && native(49)
     def guest_readable? = !@rbuffer.empty? || (@id && native(19)) || to_io.guest_readable?
     def guest_writable? = to_io.guest_writable?
     def tmp_key
@@ -319,7 +329,7 @@ module OpenSSL::SSL
     def pending = native(7)
     def ssl_version = native(8)
     def add_certificate(cert, key, chain = nil)
-      raise SSLError, "handshake already started" if @id
+      raise SSLError, "handshake already started" if @id && !@in_servername
       identity = @context.validate_identity(cert, key, chain)
       @identities = [*@identities, identity].freeze
       self
@@ -377,9 +387,17 @@ module OpenSSL::SSL
         true
       end
       ctx = @context
-      raise SSLError, "server name callbacks unavailable" if ctx.servername_cb
       @id = OpenSSL.__tls_open(server, nil, nil, ctx.verify_mode)
       TRANSPORTS[@id] = @io
+      if server && (ctx.servername_cb || ctx.alpn_select_cb)
+        native(45)
+      else
+        apply_settings(server)
+      end
+    end
+
+    def apply_settings(server)
+      ctx = @context
       native(42, ctx.security_level)
       native(41, ctx.tmp_dh&.to_der) if server
       native(17, ctx.options)
@@ -387,15 +405,32 @@ module OpenSSL::SSL
       native(32, true) if !server && ctx.client_cert_cb
       Array(ctx.client_ca).each { |ca| native(34, ca.to_der) } if server
       ctx.each_setting { |op, value| native(op, value) }
-      native(15, ctx.min_version) if ctx.min_version
-      native(16, ctx.max_version) if ctx.max_version
+      minimum = defined?(@min_version) ? @min_version : ctx.min_version
+      maximum = defined?(@max_version) ? @max_version : ctx.max_version
+      native(15, minimum) if minimum
+      native(16, maximum) if maximum
+      if !server && ctx.alpn_protocols
+        wire = ctx.alpn_protocols.map do |item|
+          protocol = String.try_convert(item) || raise(TypeError, "expected protocol string")
+          raise SSLError, "invalid ALPN protocol length" unless (1..255).cover?(protocol.bytesize)
+          [protocol.bytesize].pack("C") + protocol.b
+        end.join
+        native(48, wire)
+      end
       native(13, @hostname) if @hostname && !server
       if ctx.verify_hostname && !server
-        raise SSLError, "hostname and peer verification required" unless @hostname && ctx.verify_mode & VERIFY_PEER != 0
-        native(14, @hostname)
+        raise SSLError, "peer verification required" if ctx.verify_mode & VERIFY_PEER == 0
+        native(14, @hostname) if @hostname
+        @missing_hostname = !@hostname
       end
-      raise SSLError, "TLS store callbacks unavailable" if ctx.cert_store&.verify_callback
-      native(31, ctx.cert_store.verification_parameters) if ctx.cert_store
+      @verify_callback = ctx.verify_callback || ctx.cert_store&.verify_callback
+      settings = ctx.cert_store&.verification_parameters || [0, nil, nil, nil]
+      if @verify_callback || @missing_hostname
+        raise SSLError, "server verification callbacks unavailable" if server
+        settings[3] ||= Time.now.to_i
+        native(50)
+      end
+      native(31, settings) if ctx.cert_store || @verify_callback || @missing_hostname
       ctx.cert_store&.each_crl { |der| native(39, der) }
       ctx.cert_store&.each_der { |der| native(11, der) }
       install = proc do |der, extra|
@@ -408,9 +443,110 @@ module OpenSSL::SSL
       @identities&.each(&install)
     end
 
+    # Decode the length-prefixed extensions supplied by libssl. The callback
+    # receives one [socket, hostname] argument, as in Ruby/OpenSSL.
+    def hello_list(bytes, names)
+      return [] unless bytes
+      raise SSLError, "invalid extension length" unless bytes.bytesize > 2 && bytes.unpack1("n") == bytes.bytesize - 2
+      items = []
+      offset = 2
+      while offset < bytes.bytesize
+        if names
+          raise SSLError, "invalid server name" unless bytes.getbyte(offset) == 0 && items.empty?
+          length = bytes.byteslice(offset + 1, 2)&.unpack1("n")
+          offset += 3
+        else
+          length = bytes.getbyte(offset)
+          offset += 1
+        end
+        raise SSLError, "invalid extension" unless length && length > 0 && offset + length <= bytes.bytesize
+        item = bytes.byteslice(offset, length)
+        raise SSLError, "invalid server name" if names && (length > 255 || item.include?("\0"))
+        items << item
+        offset += length
+      end
+      items
+    end
+
+    def client_hello
+      alert = 50
+      sni, alpn = native(46)
+      name = hello_list(sni, true).first
+      protocols = hello_list(alpn, false)
+      alert = 112
+      if name && @context.servername_cb
+        begin
+          @in_servername = true
+          chosen = @context.servername_cb.call([self, name])
+        ensure
+          @in_servername = false
+        end
+        unless chosen.nil?
+          raise ArgumentError, "servername_cb must return SSLContext or nil" unless SSLContext === chosen
+          chosen.setup
+          @context = chosen
+        end
+      end
+      native(53, @context.verify_mode)
+      apply_settings(true)
+      alert = 120
+      if !protocols.empty? && @context.alpn_select_cb
+        value = @context.alpn_select_cb.call(protocols)
+        selected = String.try_convert(value) || raise(TypeError, "invalid ALPN protocol: #{value.inspect}")
+        raise SSLError, "ALPN protocol was not offered" unless protocols.include?(selected)
+      end
+      native(47, selected)
+    rescue Exception
+      # Emit libssl's fatal alert before propagating the Ruby exception.
+      native(47, alert)
+      begin
+        native(3)
+      rescue SSLError
+        drain
+      end
+      raise
+    end
+
+    def verify_peer
+      ok, error, depth, current, chain, message = native(51)
+      if @missing_hostname && ok && depth.zero?
+        native(52, OpenSSL::X509::V_ERR_HOSTNAME_MISMATCH)
+        return
+      end
+      decision = error
+      if @verify_callback
+        view = OpenSSL::X509::StoreContext.allocate
+        view.error = error
+        view.instance_variable_set(:@error_depth, depth)
+        view.instance_variable_set(:@error_string, message)
+        view.instance_variable_set(:@current_cert, OpenSSL::X509::Certificate.new(current)) if current
+        view.instance_variable_set(:@chain, chain.map { |der| OpenSSL::X509::Certificate.new(der) })
+        begin
+          decision = view.send(:callback_decision, @verify_callback, ok)
+        rescue Exception
+          @last_verify_result = OpenSSL::X509::V_ERR_CERT_REJECTED
+          raise
+        end
+      end
+      native(52, decision)
+    end
+
     def ssl_connect = handshake(false)
     def ssl_accept = handshake(true)
     def handshake(server)
+      raise SSLError, "SSL call reentered" if @driving
+      begin
+        result = perform_handshake(server)
+        completed = true
+        result
+      ensure
+        # A callback can also leave via throw, bypassing rescue.
+        release unless completed
+      end
+    end
+
+    def perform_handshake(server)
+      @last_verify_result = nil unless @id
       configure(server) unless @id
       result = drive(3)
       return result if Symbol === result
@@ -418,17 +554,13 @@ module OpenSSL::SSL
       self
     rescue SSLError, IOError => e
       begin
-        @last_verify_result = native(18) if @id
+        @last_verify_result ||= native(18) if @id
         drain if @id
       rescue SSLError, IOError, SystemCallError
         # Preserve the original handshake error if the peer has closed.
       end
       address = @io.peeraddr(false)[3] rescue nil
-      release
       raise SSLError, address ? "peeraddr=#{address}: #{e.message}" : e.message
-    rescue Exception
-      release
-      raise
     end
 
     def string_new_capacity(n) = String.new(capacity: n)
@@ -457,6 +589,16 @@ module OpenSSL::SSL
     # Keep completed results across partial transport writes. Retrying the
     # same SSL_write would otherwise duplicate the record.
     def drive(op, arg = nil)
+      raise SSLError, "SSL call reentered" if @driving
+      begin
+        @driving = true
+        drive_records(op, arg)
+      ensure
+        @driving = false
+      end
+    end
+
+    def drive_records(op, arg)
       loop do
         if @retry
           raise SSLError, "bad TLS retry" unless @retry == [op, arg]
@@ -470,7 +612,13 @@ module OpenSSL::SSL
           return :wait_writable
         end
         @retry = @completed = nil
-        if result == -3
+        if result == -4
+          client_hello
+          next
+        elsif result == -5
+          verify_peer
+          next
+        elsif result == -3
           answer = @context.client_cert_cb.call(self)
           if answer.nil?
             native(32, nil)
@@ -488,7 +636,12 @@ module OpenSSL::SSL
         return result unless result == -1 || result == -2
         next if result == -2
         data = @io.read_nonblock(BLOCK_SIZE, exception: false)
-        raise SSLError, "unexpected EOF" unless data
+        unless data
+          raise SSLError, "unexpected EOF" if @transport_eof
+          @transport_eof = true
+          native(54)
+          next
+        end
         return data if data == :wait_readable
         raise IOError, "empty TLS record input" if data.empty?
         native(1, data)

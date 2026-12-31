@@ -156,10 +156,11 @@ typedef struct {
   SSL *sessions[G_TLS_LIMIT];
   long ids[G_TLS_LIMIT], sequence;
 } g_crypto_vm;
+static void g_tls_free(SSL *);
 static void g_crypto_close(void *storage) {
   g_crypto_vm *vm = storage;
   for (int i = 0; i < G_TLS_LIMIT; ++i)
-    SSL_free(vm->sessions[i]);
+    g_tls_free(vm->sessions[i]);
 #ifdef G_HAS_HPKE
   for (int i = 0; i < G_HPKE_LIMIT; ++i)
     gr_hpke_free(vm->hpke[i]);

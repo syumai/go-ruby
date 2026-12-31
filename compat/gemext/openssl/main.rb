@@ -357,7 +357,7 @@ raise unless anchors.error == OpenSSL::X509::V_ERR_CERT_REJECTED
 raise unless anchors.verify(leaf)
 
 require "socket"
-def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil, store: nil)
+def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil, store: nil, configure: nil)
   listener = TCPServer.new("127.0.0.1", 0)
   listener.setsockopt(:TCP, :NODELAY, 1)
   local = TCPSocket.new("127.0.0.1", listener.connect_address.ip_port)
@@ -378,6 +378,7 @@ def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil, st
     client_ctx.cert_store = OpenSSL::X509::Store.new.add_cert(cert)
     client_ctx.verify_hostname = true
   end
+  configure&.call(client_ctx, server_ctx)
   server = OpenSSL::SSL::SSLSocket.new(remote, server_ctx)
   client = OpenSSL::SSL::SSLSocket.new(local, client_ctx)
   client.hostname = host if host
@@ -448,6 +449,29 @@ begin
   tls_pair(copy, key, OpenSSL::SSL::VERIFY_PEER) { raise "accepted untrusted peer" }
   raise "expected certificate error"
 rescue OpenSSL::SSL::SSLError
+end
+
+names = []
+verified = []
+callbacks = proc do |client, server|
+  server.servername_cb = proc { |_, name| names << name; nil }
+  client.alpn_protocols = ["h2", "http/1.1"]
+  server.alpn_select_cb = ->(offers) { offers.last }
+  client.verify_callback = proc do |ok, view|
+    verified << [ok, view.error_depth, view.current_cert.to_der, view.chain.first.to_der]
+    ok
+  end
+end
+tls_pair(copy, key, OpenSSL::SSL::VERIFY_PEER, "guest", configure: callbacks) do |client, server|
+  raise "SNI callback" unless names == ["guest"]
+  raise "ALPN negotiation" unless [client, server].all? { |socket| socket.alpn_protocol == "http/1.1" }
+  raise "verification callback" unless verified == [[true, 0, copy.to_der, copy.to_der]]
+end
+reject = proc { |client, _| client.verify_callback = proc { false } }
+begin
+  tls_pair(copy, key, OpenSSL::SSL::VERIFY_PEER, "guest", configure: reject) { raise "ignored callback rejection" }
+rescue OpenSSL::SSL::SSLError => e
+  raise unless e.message.include?("certificate verify failed")
 end
 
 tls_pair(copy, key, OpenSSL::SSL::VERIFY_PEER, "guest") do |client, server|

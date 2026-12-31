@@ -64,3 +64,6 @@ VALUE gr_tls_ciphers(SSL *ssl) {
     gr_ssl_push(result, ossl_ssl_cipher_to_ary(sk_SSL_CIPHER_value(list, i)));
   return result;
 }
+
+static VALUE ossl_ssl_alpn_protocol(VALUE);
+VALUE gr_tls_alpn(SSL *ssl) { return ossl_ssl_alpn_protocol((VALUE)ssl); }
