@@ -145,6 +145,8 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 			return f.respond(name, flags, response{"error": "ENOTSUP"})
 		}
 		return f.respond(name, flags, f.tryFlock(q.ID, q.Mode))
+	case "mkfifo":
+		return f.respond(name, flags, f.mkfifoGuest(q.Payload, q.ID))
 	case "chmod":
 		return f.respond(name, flags, f.chmodGuest(q.Payload, q.ID))
 	case "ruby":

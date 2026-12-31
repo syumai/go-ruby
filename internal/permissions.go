@@ -137,3 +137,37 @@ func (r *Reactor) tryFlock(fd int, mode string) response {
 		return response{"error": "ENOTSUP"}
 	}
 }
+
+// Create the directory entry only in guest memory. Stream descriptors
+// belong to the guest's IO.pipe pair, never to the mounted data directory.
+func (f *guestFS) mkfifoGuest(name string, mode int) response {
+	if mode < 0 || mode > 07777 || !strings.HasPrefix(name, "/") || strings.ContainsRune(name, 0) {
+		return response{"error": "EINVAL"}
+	}
+	key := strings.TrimPrefix(path.Clean(name), "/")
+	mem, ok := f.memoryFor(key)
+	if !ok {
+		return response{"error": "ENOTSUP"}
+	}
+	if key == "" {
+		return response{"error": "EEXIST"}
+	}
+	file, err := f.openGuest(key, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		switch {
+		case errors.Is(err, fs.ErrExist):
+			return response{"error": "EEXIST"}
+		case errors.Is(err, fs.ErrNotExist):
+			return response{"error": "ENOENT"}
+		case errors.Is(err, syscall.ENOTDIR):
+			return response{"error": "ENOTDIR"}
+		}
+		return response{"error": "EACCES"}
+	}
+	file.Close()
+	result := f.chmodGuest(name, mode)
+	if result["error"] != nil {
+		mem.Unlink(key)
+	}
+	return result
+}

@@ -270,6 +270,9 @@ end)
 # Path-based chmod on private guest files. The service declines mounted
 # storage. Special bits are metadata only.
 module WASIPathPermissions
+  # Inode lookups must not recursively open the permissions service.
+  RAW_STAT = File.method(:stat)
+
   {chown: :stat, lchown: :lstat}.each do |operation, query|
     define_method(operation) do |owner, group, *files|
       uid = WASIFileOperations.owner_id(owner)
@@ -384,6 +387,13 @@ module WASIPathPermissions
   File::Stat.singleton_class.prepend(StatConstructor)
 end
 File.singleton_class.prepend(WASIPathPermissions)
+
+class File
+  def self.mkfifo(path, mode = 0o666)
+    require "gruby_fifo"
+    GuestFIFO.create(File.path(path), mode)
+  end
+end
 
 # Preview1 exposes directory descriptors but no process-wide fchdir.
 # Only follow the VM's descriptor path when it still names the same inode.
