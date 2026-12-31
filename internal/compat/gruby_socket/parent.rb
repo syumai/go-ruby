@@ -6,7 +6,8 @@ module GuestProcess
   end
 
   class SocketRelay
-    def initialize(listeners)
+    def initialize(listeners, &on_message)
+      @on_message = on_message
       @listeners = listeners
       @sockets = {}
       @next_id = 0
@@ -15,10 +16,15 @@ module GuestProcess
     def run(code, input, cwd)
       prefix = "require 'gruby_socket/parent'; GuestProcess.parent_ports = #{@listeners.keys.inspect}\n"
       reply = GoServices.request(op: "ruby", action: "start", cwd: cwd, stdin: [input].pack("m0"), payload: [prefix + code].pack("m0"))
-      while reply.key?("socket")
+      while reply.key?("socket") || reply.key?("message")
         id = reply.fetch("id")
-        command = JSON.parse(reply.fetch("socket"))
-        data = exchange(*command)
+        data = if reply.key?("message")
+          raise IOError, "unexpected Ractor message" unless @on_message
+          @on_message.call(reply.fetch("message").unpack1("m0"))
+          nil
+        else
+          exchange(*JSON.parse(reply.fetch("socket")))
+        end
         reply = GoServices.request(op: "ruby", action: "resume", id: id, payload: JSON.generate(data))
         id = nil
       end

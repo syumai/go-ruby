@@ -228,6 +228,19 @@ end`, ":wait_readable\n\"\"\n\"hello\"\n\"\"\n\"world\"\n"},
  require "/ractor_file"
  File.write("/ractor_file.rb", "raise 'reloaded'")
  p run_loaded`, "42\n"},
+		{`class Accumulator
+   raise "replayed class body" unless Ractor.main?
+   def initialize = @sum = 0
+   def add(n) = @sum += n
+ end
+ p Ractor.new { Accumulator.new.add(7) }.value`, "7\n"},
+		{`Ractor.current.send(42)
+ p Ractor.receive(timeout: 1), Ractor.recv(timeout: 0), Ractor.receive(timeout: 0.01)`, "42\nnil\nnil\n"},
+		{`a = Ractor.new { Ractor.main.send(:first); Ractor.main << nil; 7 }
+ b = Ractor.new { Ractor.main.send(:second); 8 }
+ p Ractor.receive, Ractor.receive, Ractor.receive, a.value, b.value`, ":first\n:second\nnil\n7\n8\n"},
+		{`2.times { Ractor.new { Ractor.main.send(:started); sleep } }
+ 2.times { p Ractor.receive }`, ":started\n:started\n"},
 		{`r = Ractor.new(name: "parent") { [Ractor.receive, Ractor.receive] }
  raise unless Ractor === r && Ractor.shareable?(r) && r.inspect.include?("running")
  message = ["before"]

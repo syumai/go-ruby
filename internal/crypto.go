@@ -31,8 +31,10 @@ type guestFS struct {
 	tcp       tcpState
 	sendMail  func(string, []string, []byte) error
 
-	checkModes bool
-	tryFlock   func(int, string) response
+	// Relay IDs must not be reused if a suspended Fiber outlives an Eval.
+	childSerial int
+	checkModes  bool
+	tryFlock    func(int, string) response
 }
 
 func (f *guestFS) Close() error {

@@ -7,6 +7,10 @@ module SQLite3
   remove_const(:SQLITE_PACKAGED_LIBRARIES)
   SQLITE_PACKAGED_LIBRARIES = NativeMemory.packaged_version == SQLITE_VERSION_NUMBER
   raise LoadError, "SQLite version mismatch" unless SQLITE_PACKAGED_LIBRARIES
+  # Guest Ractors own separate VMs and separate memory database handles.
+  def self.ractor_safe?
+    !!defined?(Ractor::Guest) && NativeMemory.respond_to?(:ractor_safe) && NativeMemory.ractor_safe
+  end
   module GuestURI
     private
     def open_v2(file, mode, vfs)

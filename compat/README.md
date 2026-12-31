@@ -200,6 +200,13 @@ comparison only means the counts did not regress. Use the checkboxes and
 the exit status of `gem_suites.py` for the full pass criterion. Review
 failures individually because unchanged counts can hide different failures.
 
+Nokogiri's pinned test dependencies include rubyzip 2.3.2 from the release
+Gemfile so its XML writer is tested against a ZIP output stream. The SQLite
+tests use the packaged engine's Ractor declaration when guest processes are
+enabled. The upstream checks for a Ractor-safe build and for a build without
+Ractor support are mutually exclusive. The runner reports the skipped branch
+and retains its status in comparisons.
+
 For OpenSSL, Bootsnap, sqlite3 and Nokogiri, keep the previous JSON reports and verbose logs
 and run `python3 -B compat/gem_report.py --compare --compare-cases PREVIOUS`
 with that directory. This also checks for missing names, duplicate results,

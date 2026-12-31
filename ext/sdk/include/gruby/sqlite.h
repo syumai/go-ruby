@@ -966,6 +966,17 @@ static VALUE g_sql_backup_finish(VALUE mod, VALUE v) {
   gr_backup_finish(b);
   return Qtrue;
 }
+// Record the actual declaration from Init_sqlite3_native. The source
+// checks both the host Ruby APIs and sqlite3_threadsafe().
+static VALUE g_sql_ractor_safe(VALUE self) {
+  return sqlite3_threadsafe() ? Qtrue : Qfalse;
+}
+void gr_sql_ractor_safe(int enabled) {
+  if (enabled) {
+    VALUE mod = rb_define_module_under(rb_define_module("SQLite3"), "NativeMemory");
+    rb_define_singleton_method(mod, "ractor_safe", g_sql_ractor_safe, 0);
+  }
+}
 static VALUE g_sql_packaged_version(VALUE self) {
   if (!sqlite3_compileoption_used("ENABLE_DBSTAT_VTAB") ||
       !sqlite3_compileoption_used("ENABLE_DBPAGE_VTAB") ||

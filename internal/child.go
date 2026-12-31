@@ -16,7 +16,6 @@ type ChildRunner func(context.Context, string, []byte) (map[string]any, error)
 // with its immediate parent, never with another session or a host socket.
 type childScope struct {
 	run     ChildRunner
-	next    int
 	pending map[int]*childRelay
 }
 type childRelay struct {
@@ -46,13 +45,13 @@ func (f *guestFS) childProcess(name string, flags int, q serviceRequest) (base.F
 	if !ok {
 		return nil, os.ErrPermission
 	}
-	if q.Action == "socket" {
+	if q.Action == "socket" || q.Action == "message" {
 		parent, _ := ctx.Value(parentKey{}).(*childRelay)
 		if parent == nil || len(q.Payload) > 96<<10 {
 			return nil, os.ErrPermission
 		}
 		select {
-		case parent.out <- response{"socket": q.Payload}:
+		case parent.out <- response{q.Action: q.Payload}:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -110,8 +109,8 @@ func (f *guestFS) childProcess(name string, flags int, q serviceRequest) (base.F
 		}
 		child, cancel := context.WithCancel(ctx)
 		relay = &childRelay{make(chan response), make(chan string), cancel, make(chan struct{})}
-		scope.next++
-		id = scope.next
+		f.childSerial++
+		id = f.childSerial
 		scope.pending[id] = relay
 		go func() {
 			defer close(relay.done)
@@ -126,7 +125,7 @@ func (f *guestFS) childProcess(name string, flags int, q serviceRequest) (base.F
 	}
 	select {
 	case result := <-relay.out:
-		if _, waiting := result["socket"]; waiting {
+		if result["socket"] != nil || result["message"] != nil {
 			result["id"] = id
 		} else {
 			delete(scope.pending, id)

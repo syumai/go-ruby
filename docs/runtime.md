@@ -100,13 +100,22 @@ priority and no core dumps. The identity, process group, priority and
 core limit setters accept their current values. Other values and nonzero
 signals are rejected. No host PID is queried or signalled.
 
-Guest Ractors run in separate Wasm instances when joined. The parent
-holds a shareable CRuby `Ractor::Guest` (a subclass of `Ractor`). Its
-default port queues messages in the parent until dispatch. The child
-receives a marshalled copy of each queued message. Monitors receive exit
-or abort messages on join. There is no parallel thread in the parent,
-so `Ractor.count` counts local Ractors only. Live communication during
-execution and mixed or timed selection of guest handles are unsupported.
+Guest Ractors run in separate Wasm instances. Joining a guest or waiting
+for a message with untimed `Ractor.receive` in the parent starts a child.
+The parent holds a shareable CRuby `Ractor::Guest` handle. Its default port
+queues messages until launch. The child receives a marshalled copy of each
+queued message. A child can send a marshalled message back to its immediate
+parent via `Ractor.main.send` (up to 72 KiB before Base64). The VM pauses
+there until the parent joins or waits for another message. End of evaluation
+cancels suspended VMs. Up to eight relays can be active in one evaluation.
+
+The guest can import ordinary instance methods of directly referenced,
+top-level Ruby classes defined in the same source as the block. It does
+not replay class bodies, copy class state, or transfer native handles.
+Monitors receive exit or abort messages on completion. There is no parallel
+thread in the parent, so `Ractor.count` counts local Ractors only. Timed
+receives use the local port. Post-launch parent-to-child messages, mixed
+or timed selection of guest handles and arbitrary closures are unsupported.
 Timeout uses cooperative line tracing.
 Use Go deadlines as an outer limit. The OpenSSL compatibility layer uses
 Go crypto for SHA-family HMAC, HKDF, PBKDF2 and single-update AES-256-CTR, CBC or GCM. It does not

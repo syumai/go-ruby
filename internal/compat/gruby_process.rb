@@ -17,14 +17,14 @@ module GuestProcess
   def self.pending?(pid) = @pending.key?(pid)
   def self.serial = (@serial += 1)
 
-  def self.run(code, input = '', cwd = nil, relay: nil)
+  def self.run(code, input = '', cwd = nil, relay: nil, &on_message)
     require "go_services"
     listeners = BasicSocket::BINDINGS[:tcp].select { |_, s| s.respond_to?(:enqueue, true) && s.respond_to?(:accept) } if defined?(BasicSocket::BINDINGS)
     reply = if relay
       relay.run(code, input, cwd)
-    elsif listeners && !listeners.empty?
+    elsif on_message || (listeners && !listeners.empty?)
       require_relative "gruby_socket/parent"
-      SocketRelay.new(listeners).run(code, input, cwd)
+      SocketRelay.new(listeners || {}, &on_message).run(code, input, cwd)
     else
       GoServices.request(op: "ruby", cwd: cwd, stdin: [input].pack("m0"), payload: [code].pack("m0"))
     end
@@ -1048,18 +1048,38 @@ module GuestProcess
 end
 
 class Ractor
-  # Running the child inline at construction can deadlock the creator
-  # before it can send input. A one-shot child runs when joined.
+  # Children start on join or when the parent needs a message. A child
+  # yielding a message stays suspended in its isolated VM until resumed.
   class Guest
     # CRuby owns the shareable handle and its default port. Keep mutable
     # execution state in the parent heap, outside the shareable object.
     States = ObjectSpace::WeakKeyMap.new
     State = Struct.new(:run, :monitors, :value, :error, :taken)
-    private_constant :States, :State
+    Ready = []
+    private_constant :States, :State, :Ready
+
+    def self.deliver
+      until Ready.empty?
+        child = Ready.shift
+        child.__send__(:advance)
+        if child.alive?
+          Ready << child
+          return true
+        end
+      end
+      false
+    end
+
+    def self.parent?(handle) = handle.equal?(@parent)
+
+    def self.parent
+      @parent ||= __guest_handle("main").freeze
+    end
 
     def self.build(name, &run)
       handle = __guest_handle(name)
       States[handle] = State.new(run, [])
+      Ready << handle
       handle.freeze
     end
 
@@ -1071,6 +1091,14 @@ class Ractor
     alias to_s inspect
 
     def send(message, move: false)
+      if Guest.parent?(self)
+        raise NotImplementedError, "moving guest objects" if move && !Ractor.shareable?(message)
+        require "go_services"
+        bytes = [Marshal.dump(message)].pack("m0")
+        raise ArgumentError, "oversized Ractor message" if bytes.bytesize > 96 * 1024
+        GoServices.request(op: "ruby", action: "message", payload: bytes)
+        return self
+      end
       raise ClosedError unless alive?
       raise NotImplementedError, "moving guest objects" if move && !Ractor.shareable?(message)
       default_port.send(message)
@@ -1095,24 +1123,34 @@ class Ractor
       self
     end
 
-    def join
+    private def advance
       state = States[self]
-      if state.run
-        run, state.run = state.run, nil
-        begin
-          messages = []
-          while (pair = Ractor.select(default_port, timeout: 0))
-            messages << Marshal.dump(pair.last)
-          end
-          state.value = run.call(messages)
-        rescue Exception => error
-          state.error = error
-        ensure
-          default_port.close
-          ports, state.monitors = state.monitors, nil
-          ports.each { |port| notify(port) }
+      return unless state.run
+      unless Fiber === state.run
+        messages = []
+        while (pair = Ractor.select(default_port, timeout: 0))
+          messages << Marshal.dump(pair.last)
         end
+        run = state.run
+        state.run = Fiber.new { run.call(messages) }
       end
+      begin
+        value = state.run.resume
+        return if state.run.alive?
+        state.value = value
+      rescue Exception => error
+        state.error = error
+      end
+      state.run = nil
+      default_port.close
+      ports, state.monitors = state.monitors, nil
+      ports.each { |port| notify(port) }
+    end
+
+    def join
+      Ready.delete(self)
+      advance while alive?
+      state = States[self]
       error = state.error
       if RemoteError === error
         remote = error.dup
@@ -1140,6 +1178,16 @@ class Ractor
   end
 
   class << self
+    def receive(timeout: nil)
+      port = current.default_port
+      return port.receive(timeout: timeout) unless timeout.nil?
+      if (pair = select(port, timeout: 0))
+        return pair.last
+      end
+      raise ThreadError, "no runnable guest Ractor" unless Guest.deliver
+      port.receive
+    end
+    alias recv receive
     alias guest_original_select select
     def select(*ports, **options)
       return guest_original_select(*ports, **options) unless ports.any? { |p| Guest === p }
@@ -1150,6 +1198,37 @@ class Ractor
       [first, first.value]
     end
   end
+
+  # Import simple top-level Ruby classes from the block's own source.
+  # Never reload the defining script, copy native state, or replay class
+  # body side effects. Only ordinary def bodies with retained source qualify.
+  def self.guest_classes(iseq)
+    paths = iseq.to_a.last.filter_map do |insn|
+      insn[1] if Array === insn && insn.first == :opt_getconstant_path
+    end
+    paths.uniq.filter_map do |path|
+      next unless path.size == 1
+      name = path.first
+      next if Object.autoload?(name) || !Object.const_defined?(name, false)
+      klass = Object.const_get(name, false)
+      next unless Class === klass && klass.superclass == Object && klass.name == name.to_s
+      next unless Object.const_source_location(name, false)&.first == iseq.path
+      methods = []
+      valid = [:public, :protected, :private].all? do |visibility|
+        klass.public_send(:"#{visibility}_instance_methods", false).all? do |id|
+          code = RubyVM::InstructionSequence.of(klass.instance_method(id))
+          next false unless code && code.path == iseq.path && code.script_lines == iseq.script_lines
+          body = GuestProcess.retained_source(code)
+          next false unless body.start_with?("def ")
+          methods << "#{visibility}\n#{body}\n"
+          true
+        end
+      end
+      next unless valid && !methods.empty?
+      "unless Object.const_defined?(:#{name}, false)\nclass #{name}\n#{methods.join}end\nend\n"
+    end.join
+  end
+  private_class_method :guest_classes
 
   def self.new(*args, name: nil, &block)
     iseq = RubyVM::InstructionSequence.of(block)
@@ -1162,6 +1241,7 @@ class Ractor
         setup << "require #{lib.dump}\n" if $".any? { |path| path.end_with?("/#{lib}.rb") }
       end
     end
+    setup << guest_classes(iseq)
     payload = if defined?(FFI::RactorBindings)
       FFI::RactorBindings.setup(setup, block, iseq, args)
     else
@@ -1172,6 +1252,7 @@ class Ractor
       args = Marshal.load(#{Marshal.dump(payload).dump}.b)
       #{immutable.inspect}.each { |i| Ractor.make_shareable(args[i]) }
       def Ractor.main? = false
+      def Ractor.main = Ractor::Guest.parent
       value = proc #{src}
       begin
         result = value.call(*args)
@@ -1193,7 +1274,10 @@ class Ractor
   end
 
   def self.run_guest(setup, args)
-    reply = GuestProcess.run(setup)
+    reply = GuestProcess.run(setup) do |bytes|
+      Ractor.current.send(Marshal.load(bytes))
+      Fiber.yield
+    end
     $stdout.write(reply["stdout"])
     raise IsolationError, reply["stderr"] unless reply["status"].zero?
     $stderr.write(reply["stderr"])

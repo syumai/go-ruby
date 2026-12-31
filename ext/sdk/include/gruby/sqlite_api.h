@@ -40,7 +40,8 @@ void gr_sql_register(const char *, void (*)(void));
           !strcmp(#f, "bind_parameter_count"))))                               \
       gr_sql_register(#f, (void (*)(void))f);                                  \
   } while (0)
-#define rb_ext_ractor_safe(...) ((void)0)
+void gr_sql_ractor_safe(int);
+#define rb_ext_ractor_safe(enabled) gr_sql_ractor_safe(enabled)
 #define rb_ivar_get(...) Qnil
 #define rb_str_new_frozen(v) (v)
 #define rb_default_internal_encoding() NULL
