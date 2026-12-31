@@ -5,12 +5,13 @@ require "digest"
 require "fileutils"
 require "zlib"
 
-manifest, cache, root = ARGV
+manifest, cache, root, *extra = ARGV
 base = File.join(root, "mirror")
 quick = File.join(base, "quick", "Marshal.4.8")
 FileUtils.mkdir_p(quick)
 FileUtils.mkdir_p(File.join(base, "gems"))
-specs = File.readlines(manifest, chomp: true).sort.map do |line|
+pins = [manifest, *extra].flat_map { |path| File.readlines(path, chomp: true) }
+specs = pins.sort.map do |line|
   name, version, sha = line.split
   file = File.join(cache, "#{name}-#{version}.gem")
   abort "bad checksum for #{name}" unless Digest::SHA256.file(file).hexdigest == sha
@@ -31,3 +32,5 @@ end
 config = File.join(root, "tmp", ".bundle")
 FileUtils.mkdir_p(config)
 File.write(File.join(config, "config"), %Q{BUNDLE_MIRROR__HTTPS://RUBYGEMS__ORG/: "file:///mirror/"\n})
+# RubyGems itself uses its own source list independently of Bundler.
+File.write(File.join(root, "tmp", ".gemrc"), "---\n:sources:\n- file:///mirror/\n")

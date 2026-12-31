@@ -147,10 +147,15 @@ provides the signatures used by the RBS installer tests.
 
 For the CLI tests, gruby installs [nine locked packages](gemext/rbs-bundle.txt)
 into a separate guest gem home. The [index builder](gemext/rbs_index.rb)
-reads those same verified archives with the host Ruby and creates a
-RubyGems file mirror. A guest-only Bundler user config points rubygems.org
-at this mirror. The upstream `bundle install` and `bundle exec` commands,
-temporary Gemfiles and test sources are unchanged. Warm
+reads those verified archives and [two catalog packages](gemext/rbs-catalog.txt)
+with the host Ruby. It builds a file mirror with full and latest indexes
+and compressed gemspecs. The catalog adds fileutils and rubygems-update
+without installing either into the guest gem home. The guest's Bundler
+config and `/tmp/.gemrc` point Bundler and RubyGems at `file:///mirror/`.
+`Gem.latest_spec_for`, `Gem.latest_version_for` and `Gem.latest_rubygems_version`
+therefore query the pinned mirror. These tests do not measure live registry
+access or determine the latest public release. The upstream `bundle install`
+and `bundle exec` commands, temporary Gemfiles and test sources are unchanged. Warm
 `bin/gemtests/rbs-gem-cache` or set `GRUBY_GEM_CACHE` before an offline run.
 
 The RBS and Bootsnap harnesses provide a minimal Gemfile for Bundler setup
