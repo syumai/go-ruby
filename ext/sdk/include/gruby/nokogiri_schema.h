@@ -61,6 +61,44 @@ static int g_xsd_merge(xmlDocPtr doc, xmlDocPtr included, const xmlChar *href) {
   return 0;
 }
 
+// An xs:import location is a hint. Resolve it in the guest and pass the
+// compiler only a local snapshot key, or omit the hint if unavailable.
+static VALUE g_schema_import(VALUE self, VALUE source, VALUE path, VALUE key) {
+  Check_Type(source, T_STRING);
+  const xmlChar *href = BAD_CAST StringValueCStr(path);
+  const xmlChar *alias = NIL_P(key) ? NULL : BAD_CAST StringValueCStr(key);
+  xmlDocPtr doc = g_schema_doc(source);
+  xmlNodePtr root = doc ? xmlDocGetRootElement(doc) : NULL;
+  int changed = 0;
+  if (g_xsd_element(root, "schema")) {
+    for (xmlNodePtr node = root->children; node; node = node->next) {
+      if (!g_xsd_element(node, "import")) continue;
+      xmlChar *url = xmlGetNoNsProp(node, BAD_CAST "schemaLocation");
+      int match = xmlStrEqual(url, href);
+      xmlFree(url);
+      if (!match) continue;
+      if (alias)
+        changed = xmlSetProp(node, BAD_CAST "schemaLocation", alias) != NULL;
+      else
+        changed = xmlUnsetProp(node, BAD_CAST "schemaLocation") == 0;
+      break;
+    }
+  }
+  xmlBufferPtr out = xmlBufferCreate();
+  int ok = changed && out && xmlNodeDump(out, doc, root, 0, 0) >= 0;
+  xmlFreeDoc(doc);
+  if (!ok || xmlBufferLength(out) > 65535) {
+    if (out) xmlBufferFree(out);
+    rb_raise(g_syntax, "invalid schema import");
+  }
+  g_xpath_state *state = g_xpath_data();
+  g_xpath_clear(state);
+  state->buffer = out;
+  VALUE result = rb_utf8_str_new((const char *)xmlBufferContent(out), xmlBufferLength(out));
+  g_xpath_clear(state);
+  return result;
+}
+
 static VALUE g_schema_include(VALUE self, VALUE source, VALUE path, VALUE child) {
   Check_Type(source, T_STRING);
   Check_Type(child, T_STRING);

@@ -1008,6 +1008,7 @@ void Init_gruby_nokogiri(void) {
   rb_define_singleton_method(native, "html5_document", g_gumbo_doc, 4);
   rb_define_singleton_method(native, "html5_output", g_gumbo_save, 3);
   rb_define_singleton_method(native, "pi_markup", g_pi_markup, 2);
+  rb_define_singleton_method(native, "schema_import", g_schema_import, 3);
   rb_define_singleton_method(native, "schema_include", g_schema_include, 3);
   rb_define_singleton_method(native, "schema_check", g_schema_check, 3);
   rb_define_singleton_method(native, "new_dtd", g_new_dtd, 4);

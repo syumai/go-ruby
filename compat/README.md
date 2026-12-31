@@ -278,6 +278,13 @@ result. Only RBS receives access to `www.ruby-lang.org:80`,
 `www.ruby-lang.org:443` and `8.8.8.8:53`. Results depend on connectivity.
 The runner ignores any inherited `GRUBY_TCP_ALLOW`.
 
+Pass `--guest-fork` to enable experimental block forks for every selected
+suite. The runner records `guest_fork` in each result. For example,
+`python3 -B compat/gem_suites.py --guest-fork --parallel-modes --seed 55924 nokogiri`
+runs the unmodified MockServer listener in an isolated guest. The child
+accepts guest connections and reports them through a pipe. This does not
+grant access to host sockets. See the [fork limitations](../docs/runtime.md).
+
 The suite runner sets `GRUBY_GUEST_PROCESSES=1` on the packaged script.
 This enables the experimental `ruby.Config.GuestProcesses` option. Ruby
 children run synchronously in fresh Wasm sessions with private copies of the

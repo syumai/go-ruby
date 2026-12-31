@@ -74,6 +74,25 @@ its writer closes. A tight polling loop without a scheduling point cannot
 advance the child. `Process.kill(:KILL, pid)` cancels a deferred guest
 child and reports signal 9. It cannot interrupt a running child or send
 a signal to the host.
+For scripts, opt into block forks with `GRUBY_GUEST_FORK=1` or
+`ruby.Config{GuestFork: true}`. This also enables guest processes.
+`Process.fork { ... }` and `Kernel.fork { ... }` run retained Ruby source
+in a fresh Wasm child. The child gets a guest PID, copies of referenced
+Marshal-compatible values, and access to explicitly captured guest TCP
+listeners and IO.pipe ends. One child may inherit a listener at a time.
+A parent can close its listener and pipe ends, exchange stream data with
+the child, send TERM, INT or KILL to a suspended child and wait for it.
+All relays are cancelled when evaluation ends. No host fork, file
+descriptors, port binding or OS signals are involved.
+
+This is experimental. A child runs synchronously until it exits or waits
+for accept or a stream read. Waiting for a suspended child with no input
+can raise EAGAIN. Use a Go deadline for untrusted scripts. Captures are
+selected by name from the retained source. The child does not inherit
+the full heap, native handles, method definitions, lexical nesting, the
+parent stack or an enclosing yield block. The no-block form is unsupported.
+Leave the option disabled for applications that assume POSIX fork semantics.
+
 Combined file redirections collect stdout followed by stderr. Open3
 receives a cooperative `Process::Waiter`. Simple `echo`, `exit` and `:` invocations
 are handled in the guest, with no host shell. Single-string `echo $NAME`

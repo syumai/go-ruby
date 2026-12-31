@@ -567,4 +567,30 @@ raise unless page.xpath("nokogiri:count_items()", handlers.new) == 2
 large = Nokogiri::HTML4("<p>" + "x" * 70000 + "</p>")
 raise unless large.text.size == 70000
 
+# Check real response bytes as well as the upstream connection counter.
+if Process.respond_to?(:fork) && defined?(GuestProcess::ForkJob)
+  def serve_xml(body)
+    server = TCPServer.new("127.0.0.1",0)
+    port = server.addr[1]
+    pid = Process.fork do
+      sock = server.accept
+      raise unless sock.gets.start_with?("GET /resource ")
+      sock.write("HTTP/1.0 200 OK\r\n\r\n" + body)
+      sock.close
+    end
+    server.close
+    yield "http://127.0.0.1:#{port}/resource"
+    raise unless Process.wait2(pid).last.success?
+  end
+  serve_xml("<foo>included</foo>") do |url|
+    doc = Nokogiri::XML(%Q[<doc xmlns:xi="http://www.w3.org/2001/XInclude"><xi:include href="#{url}"/></doc>])
+    doc.do_xinclude { |c| c.nononet }
+    raise unless doc.at_xpath("//foo").text == "included"
+  end
+  serve_xml('<schema xmlns="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:t"><simpleType name="number"><restriction base="integer"/></simpleType></schema>') do |url|
+    schema = Nokogiri::XML::Schema.new(%Q[<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:t="urn:t"><xs:import namespace="urn:t" schemaLocation="#{url}"/><xs:element name="count" type="t:number"/></xs:schema>], Nokogiri::XML::ParseOptions.new.nononet)
+    raise unless schema.valid?(Nokogiri::XML("<count>1</count>")) && !schema.valid?(Nokogiri::XML("<count>bad</count>"))
+  end
+end
+
 puts "ok #{RUBY_PLATFORM} #{GRUBY_NATIVE_MODE} nokogiri 1.20.0 readers"

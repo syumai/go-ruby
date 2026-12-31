@@ -195,7 +195,17 @@ missing, the adapter can insert the children of a matching fallback
 element. Detached XML subtrees retain inherited namespace bindings for
 XPath queries. Applications enabling
 XInclude should only expose files they are willing to include in the
-result. Network targets, recursive loading and XPointer are unsupported.
+result. Recursive XInclude loading and XPointer are unsupported.
+
+Clearing NONET explicitly allows XInclude and XSD import reads from a
+guest `TCPServer` bound to `127.0.0.1` or `localhost`. The SDK resolves the
+listener in the VM's own table, even when host TCP grants are configured.
+It never follows redirects, resolves host DNS or passes remote URLs to a
+native loader. Supported transfers are bounded HTTP 200 responses without
+transfer coding and passive anonymous FTP using EPSV. Both FTP ports must
+belong to guest listeners. The payload must be smaller than 64 KiB.
+The upstream network tests therefore measure guest connection attempts.
+They do not monitor arbitrary host traffic from native code.
 
 Nokogiri's CSS parser translates selectors to XPath. The SDK reparses the
 snapshot with libxml2 for document and node queries, registers Nokogiri's
@@ -307,13 +317,15 @@ paths against the document URL. The SDK merges declarations with matching
 target namespaces and form, block and final defaults. A merged snapshot
 is limited to 60,000 bytes. Includes with DTDs remain unsupported.
 
-For `xs:import`, the SDK preserves separate namespaces. Each import must
+For `xs:import`, the SDK preserves separate namespaces. Each local import must
 name an ordinary file in the same guest directory using an ASCII basename
 of at most 255 bytes. Imports may share a dependency. The guest parses
 imports with NONET and passes normalized snapshots without DTDs to the
 schema compiler. The dependency graph is limited to 16 files and eight
-levels. Cycles, symlinks, URL schemes, xml:base and external Relax NG
-references are unsupported.
+levels. Remote schema locations are hints. The SDK replaces a resolved
+URL with a private snapshot key and removes unavailable location hints
+from a disposable schema copy. Types from missing imports cannot resolve.
+Cycles, symlinks, xml:base and external Relax NG references are unsupported.
 
 The XML reader accepts up to 1 MiB of input. It snapshots
 strings at creation and buffers IO in chunks on demand. A native call

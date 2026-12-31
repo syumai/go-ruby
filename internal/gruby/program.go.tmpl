@@ -77,7 +77,7 @@ func runScript(ctx context.Context, app *zip.Reader, args []string, script strin
 	if value := os.Getenv("GRUBY_TCP_ALLOW"); value != "" {
 		allow = strings.Split(value, ",")
 	}
-	r, err := ruby.Run(ctx, script, ruby.Config{TCPAllow: allow, FS: app, MaxMemoryBytes: limit, Args: args, Stdin: os.Stdin, GuestProcesses: os.Getenv("GRUBY_GUEST_PROCESSES") == "1"})
+	r, err := ruby.Run(ctx, script, ruby.Config{TCPAllow: allow, FS: app, MaxMemoryBytes: limit, Args: args, Stdin: os.Stdin, GuestProcesses: os.Getenv("GRUBY_GUEST_PROCESSES") == "1", GuestFork: os.Getenv("GRUBY_GUEST_FORK") == "1"})
 	fmt.Print(r.Stdout)
 	fmt.Fprint(os.Stderr, r.Stderr, r.Exception)
 	if err != nil {

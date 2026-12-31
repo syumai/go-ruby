@@ -129,9 +129,12 @@ func newSession(ctx context.Context, cfg Config, img *internal.Image) (*Session,
 		if len(cfg.TCPAllow) > 0 {
 			setup.WriteString("require 'gruby_socket/external';")
 		}
-		if cfg.GuestProcesses {
+		if cfg.GuestProcesses || cfg.GuestFork {
 			s.child = guestRunner(cfg)
 			setup.WriteString("require '/usr/local/lib/ruby/4.1.0/gruby_process.rb';")
+			if cfg.GuestFork {
+				setup.WriteString("require 'gruby_fork';")
+			}
 		}
 		for i := len(cfg.LoadPaths) - 1; i >= 0; i-- {
 			fmt.Fprintf(&setup, "$LOAD_PATH.unshift(['%x'].pack('H*').force_encoding('UTF-8'));", cfg.LoadPaths[i])

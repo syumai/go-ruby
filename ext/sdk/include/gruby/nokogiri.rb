@@ -1014,20 +1014,23 @@ module Nokogiri::XML
       local = %r{\Afile://(?=/)}
       href = href.sub(local, "")
       base = base.sub(local, "")
-      if href.empty? || href.match?(%r{\A(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)}) ||
-          (!href.start_with?("/") && base.match?(%r{\A(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)})) ||
-          self["xpointer"]
-        raise SyntaxError, "unsupported XInclude target"
+      raise SyntaxError, "unsupported XInclude target" if self["xpointer"]
+      if href.start_with?("http://", "ftp://")
+        path = href
+        bytes = GuestResource.fetch(href, options)
+      else
+        if href.empty? || href.match?(%r{\A(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)}) ||
+            (!href.start_with?("/") && base.match?(%r{\A(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)}))
+          raise SyntaxError, "unsupported XInclude target"
+        end
+        path = File.expand_path(href, File.dirname(base))
+        bytes = File.binread(path, 65536) if File.file?(path)
       end
-      path = File.expand_path(href, File.dirname(base))
-      unless File.file?(path)
+      unless bytes
         fallback = element_children.find { |child| child.name == "fallback" && child.namespace&.href == namespace&.href }
         raise SyntaxError, "expected guest file" unless fallback
-        # Move only the fallback children. Nested includes must not cause
-        # another filesystem read during this pass.
         return replace(fallback.children)
       end
-      bytes = File.binread(path, 65536)
       raise SyntaxError, "oversized XInclude" if bytes.bytesize >= 65536
       bytes.force_encoding(Encoding::UTF_8)
       raise SyntaxError, "expected UTF-8" unless bytes.valid_encoding?
@@ -2032,6 +2035,71 @@ end
 
 
 module Nokogiri::XML
+  # No host DNS, redirects, proxies or host network grants. Even when
+  # NONET is cleared, only an existing VM-local listener is eligible.
+  module GuestResource
+    module_function
+
+    def open_port(port)
+      return unless defined?(TCPServer)
+      listener = BasicSocket::BINDINGS[:tcp][port]
+      return unless TCPServer === listener && !listener.closed?
+      address = Addrinfo.tcp("127.0.0.1", port)
+      stream = TCPSocket.allocate
+      stream.__send__(:connect_pair, listener, Addrinfo.tcp("127.0.0.1", rand(49152..65535)), address, TCPSocket)
+      stream
+    end
+
+    def fetch(url, options)
+      return unless (options.to_i & ParseOptions::NONET).zero?
+      match = %r{\A(http|ftp)://(127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?(/[^\x00-\x20\x7f#]*)?\z}.match(url)
+      return unless match
+      scheme, host, port, path = match.captures
+      port = port ? port.to_i : (scheme == "http" ? 80 : 21)
+      path ||= "/"
+      return if path.bytesize > 4096 || !(1..65535).cover?(port)
+      stream = open_port(port) or return
+      return ftp(stream, path) if scheme == "ftp"
+      stream.write("GET #{path} HTTP/1.0\r\nHost: #{host}:#{port}\r\nConnection: close\r\n\r\n")
+      raw = stream.read(81920) or return
+      headers, separator, body = raw.partition("\r\n\r\n")
+      return if separator.empty?
+      length = headers[/^Content-Length: *([0-9]+)/i, 1]
+      return if length && length.to_i != body.bytesize
+      return unless headers.bytesize < 16384 && headers.match?(/\AHTTP\/1\.[01] 200\b/) &&
+                    !headers.match?(/^Transfer-Encoding:/i) && body.bytesize < 65536
+      body
+    rescue IOError, SystemCallError, NotImplementedError
+      nil
+    ensure
+      stream&.close
+    end
+
+    # Passive anonymous FTP. The data port must also be local to the VM.
+    def ftp(stream, path)
+      return unless stream.gets("\n", 1024)&.start_with?("220 ")
+      stream.write("USER anonymous\r\n")
+      response = stream.gets("\n", 1024)
+      if response&.start_with?("331 ")
+        stream.write("PASS guest@localhost\r\n")
+        response = stream.gets("\n", 1024)
+      end
+      return unless response&.start_with?("230 ")
+      stream.write("TYPE I\r\n")
+      return unless stream.gets("\n", 1024)&.start_with?("200 ")
+      stream.write("EPSV\r\n")
+      port = stream.gets("\n", 1024)&.[](/\A229 .*\(\|\|\|(\d{1,5})\|\)/, 1)
+      return unless port && (1..65535).cover?(port.to_i)
+      data = open_port(port.to_i) or return
+      stream.write("RETR #{path}\r\n")
+      return unless stream.gets("\n", 1024)&.match?(/\A1(?:25|50) /)
+      bytes = data.read(65536)
+      bytes if bytes && bytes.bytesize < 65536
+    ensure
+      data&.close
+    end
+  end
+
   class Schema
     def self.from_document(document, options = ParseOptions::DEFAULT_SCHEMA)
       unless Document === document
@@ -2063,6 +2131,21 @@ module Nokogiri::XML
       document.xpath("/xsd:schema/xsd:import[@schemaLocation]", ns).each do |directive|
         href = directive["schemaLocation"].to_s
         base = document.url.to_s
+        remote = %r{\A[a-zA-Z][a-zA-Z0-9+.-]*:(?:[a-zA-Z]+:)?//}
+        if (href.match?(remote) || base.match?(remote)) && !href.start_with?("file:") && !base.start_with?("file:")
+          raise SyntaxError, "invalid schema import" if depth >= 8 || visited.size >= 16
+          url = href.match?(remote) ? href : base.sub(%r{[^/]*\z}, "") + href
+          raise SyntaxError, "recursive schema import" if visited[url]
+          key = nil
+          if (input = GuestResource.fetch(url, @parse_options))
+            key = "import-#{Random.urandom(12).unpack1('H*')}.xsd"
+            visited[url] = :import
+            child = Document.parse(input, url, nil, ParseOptions::NONET)
+            imports[key] = schema_snapshot(child, visited, depth + 1, imports).freeze
+          end
+          xml = Nokogiri::Native.schema_import(xml, href, key)
+          next
+        end
         unless href.match?(/\A[A-Za-z0-9_-][A-Za-z0-9_.-]{0,254}\z/) &&
             !base.match?(/[:\\]/) && !base.start_with?("//") &&
             !directive["xml:base"] && !document.root["xml:base"]

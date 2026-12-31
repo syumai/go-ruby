@@ -431,6 +431,7 @@ module GuestStreamSocket
     peer.attach(self, remote, local)
     server.enqueue(peer)
     attach(peer, local, remote)
+    server.wake_acceptor if server.respond_to?(:wake_acceptor)
     0
   end
 end

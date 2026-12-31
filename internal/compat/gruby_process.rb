@@ -379,6 +379,7 @@ module GuestProcess
 
   def self.cancel(pid, signal)
     child = @pending.fetch(pid) { raise Errno::ESRCH }
+    raise Errno::ENOTSUP if signal == 15 && !(defined?(ForkJob) && ForkJob === child)
     raise Errno::ENOTSUP if child.running?
     child.complete(signal)
   end
@@ -777,6 +778,8 @@ module Process
         targets.each { |target| guest_target(target) }
       when :INT, "INT", "SIGINT", 2
         targets.each { |target| GuestProcess.cancel(guest_integer(target), 2) }
+      when :TERM, "TERM", "SIGTERM", 15
+        targets.each { |target| GuestProcess.cancel(guest_integer(target), 15) }
       when :KILL, "KILL", "SIGKILL", 9
         targets.each { |target| GuestProcess.cancel(guest_integer(target), 9) }
       else

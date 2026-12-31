@@ -22,7 +22,7 @@ RELEASES = dict((name, rest) for name, *rest in
 REQUIRED_BINDINGS = {
     "ffi": {"__bound_call", "EmbedTest.testfunc"},
     "sqlite3": {"packaged_version", "prepare", "step", "enable_load_extension", "load_extension_internal"},
-    "nokogiri": {"document_size", "xpath", "xpath_functions", "stylesheet", "stylesheet_functions", "html5_document", "html5_output", "schema_check", "schema_include"},
+    "nokogiri": {"document_size", "xpath", "xpath_functions", "stylesheet", "stylesheet_functions", "html5_document", "html5_output", "schema_check", "schema_include", "schema_import"},
     "openssl": {"__crl", "__revoked", "__store_verify", "__pkcs12", "__ocsp", "__ocsp_constants", "__pkcs7", "__pkcs7_constants", "__spki"},
 }
 
@@ -233,7 +233,7 @@ def isolate_ffi(row, root, pattern, binary, timeout):
 def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_modes=False, rbs_network=None):
     repo, tag, pattern, digest, count = RELEASES[name]
     rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
-                 max_memory=1 << 30, passed=False) for m in ("link", "load")]
+                 max_memory=1 << 30, guest_fork=os.getenv("GRUBY_GUEST_FORK") == "1", passed=False) for m in ("link", "load")]
     with tempfile.TemporaryDirectory(dir=REPORT) as work:
         work = Path(work)
         root = work / "root"
@@ -361,7 +361,10 @@ def main():
                         help="number of independent RBS batch VMs to run concurrently")
     parser.add_argument("--rbs-network", type=Path, metavar="CA_FILE",
                         help="allow the three external RBS TCP endpoints and embed public PEM roots")
+    parser.add_argument("--guest-fork", action="store_true",
+                        help="enable isolated guest block forks for all selected suites")
     args = parser.parse_args()
+    os.environ["GRUBY_GUEST_FORK"] = "1" if args.guest_fork else "0"
     os.environ.pop("GRUBY_TCP_ALLOW", None)
     if args.rbs_jobs < 1:
         parser.error("--rbs-jobs must be positive")

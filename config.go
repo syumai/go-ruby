@@ -14,6 +14,9 @@ type Config struct {
 	// GuestProcesses enables synchronous Ruby children in fresh Wasm sessions
 	// and cooperative Fiber tasks. No host processes are started.
 	GuestProcesses bool
+	// GuestFork enables isolated block forks with retained source, guest
+	// TCP listeners and pipes. It also enables GuestProcesses.
+	GuestFork bool
 	// SendMail grants trusted guest code access to a host-supplied mail delivery callback.
 	SendMail func(from string, to []string, message []byte) error
 	// MaxMemoryBytes limits Wasm linear memory. Zero uses 256 MiB. Maximum 1 GiB.
