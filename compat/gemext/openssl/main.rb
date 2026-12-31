@@ -26,6 +26,21 @@ if OpenSSL::KDF.respond_to?(:scrypt)
     raise unless error.message.include?("outside SDK limits")
   end
 end
+count = Object.new
+def count.to_int = 23
+raise unless OpenSSL::Random.random_bytes(count).bytesize == 23
+first = +"before"
+second = Object.new
+second.define_singleton_method(:to_str) do
+  first.replace("x" * 100_000)
+  "x" * 100_000
+end
+raise "borrowed before coercion" unless OpenSSL.fixed_length_secure_compare(first, second)
+begin
+  OpenSSL.fixed_length_secure_compare("only", Object.new)
+  raise "missing to_str"
+rescue TypeError
+end
 raise unless OpenSSL::Random.random_bytes(31).bytesize == 31
 raise unless OpenSSL.fixed_length_secure_compare("abc", "abc")
 raise if OpenSSL.fixed_length_secure_compare("abc", "abd")
@@ -111,6 +126,26 @@ raise unless OpenSSL::OPENSSL_LIBRARY_VERSION.include?("OpenSSL")
   raise method.inspect unless method.source_location.first.include?("/gruby_entry_")
 end
 raise unless OpenSSL::VERSION == "4.1.0" && OpenSSL.debug == false
+mac_input = +"guest\0key"
+mac_key = OpenSSL::PKey.generate_key("HMAC", key: mac_input)
+expected_mac = OpenSSL::HMAC.digest("SHA256", mac_input, "payload")
+mac_input.clear
+raise "PKey HMAC" unless mac_key.sign("SHA256", "payload") == expected_mac
+raise "HMAC key copy" unless mac_key.raw_private_key == "guest\0key"
+if OpenSSL::OPENSSL_VERSION_NUMBER >= 0x30500000
+  %w[X25519 ML-KEM-512 ML-KEM-768 ML-KEM-1024].each do |algorithm|
+    secret_key = OpenSSL::PKey.generate_key(algorithm)
+    public_only = OpenSSL::PKey.new_raw_public_key(algorithm, secret_key.raw_public_key)
+    ciphertext, secret = public_only.encapsulate
+    from_der = OpenSSL::PKey.read(secret_key.private_to_der)
+    raise "PKey round trip" unless from_der.decapsulate(ciphertext) == secret
+    begin
+      public_only.decapsulate(ciphertext)
+      raise "missing private key"
+    rescue OpenSSL::PKey::PKeyError
+    end
+  end
+end
 extension = OpenSSL::X509::Extension.new("1.2.3.4", "abc")
 extension.oid = "1.2.3.5"
 extension.value = "abc\0def"

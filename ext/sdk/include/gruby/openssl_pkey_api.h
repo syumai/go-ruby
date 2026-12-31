@@ -105,6 +105,13 @@ VALUE gr_derive(EVP_PKEY *key, EVP_PKEY *peer) {
   return ossl_pkey_derive(1, &arg, (VALUE)&local);
 }
 
+#ifdef HAVE_EVP_PKEY_ENCAPSULATE_INIT
+static VALUE ossl_pkey_encapsulate(VALUE);
+static VALUE ossl_pkey_decapsulate(VALUE, VALUE);
+VALUE gr_key_pair(VALUE, VALUE);
+#undef rb_assoc_new
+#define rb_assoc_new gr_key_pair
+#endif
 static VALUE ossl_pkey_sign(int, VALUE *, VALUE);
 static VALUE ossl_pkey_verify(int, VALUE *, VALUE);
 static VALUE ossl_pkey_sign_raw(int, VALUE *, VALUE);
@@ -114,7 +121,7 @@ static VALUE ossl_pkey_encrypt(int, VALUE *, VALUE);
 static VALUE ossl_pkey_decrypt(int, VALUE *, VALUE);
 VALUE gr_pkey_operation(EVP_PKEY *key, int op, VALUE digest, VALUE data,
                         VALUE signature, const char **controls) {
-  struct gr_key_view view = {key, op == 0 || op == 2 || op == 6};
+  struct gr_key_view view = {key, op == 0 || op == 2 || op == 6 || op == 8};
   struct gr_rsa_options options = {.controls = controls};
   VALUE self = (VALUE)&view;
   VALUE opt = controls && *controls ? (VALUE)&options : Qnil;
@@ -128,6 +135,10 @@ VALUE gr_pkey_operation(EVP_PKEY *key, int op, VALUE digest, VALUE data,
   case 4: return ossl_pkey_verify_recover(3, args, self);
   case 5: return ossl_pkey_encrypt(2, args + 1, self);
   case 6: return ossl_pkey_decrypt(2, args + 1, self);
+#ifdef HAVE_EVP_PKEY_ENCAPSULATE_INIT
+  case 7: return ossl_pkey_encapsulate(self);
+  case 8: return ossl_pkey_decapsulate(self, data);
+#endif
   default: gr_ssl_fail(0);
   }
 }

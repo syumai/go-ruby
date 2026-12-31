@@ -175,6 +175,14 @@ func (s *Set) Open() (files map[string][]byte, err error) {
 			} else if match[2] == "@" {
 				args = strings.TrimSuffix("::GrubyExtension.receiver(self),"+args, ",")
 			}
+			// Run coercions before the bridge borrows any Wasm string. In
+			// particular, b.to_str can replace a or run a nested extension.
+			if match[1] == "OpenSSL" && match[3] == "fixed_length_secure_compare" && args == "a,b" {
+				b.WriteString(" a = ::String.try_convert(a) || raise(::TypeError, 'expected a string')\n b = ::String.try_convert(b) || raise(::TypeError, 'expected a string')\n")
+			}
+			if match[1] == "OpenSSL::Random" && match[3] == "random_bytes" && args == "a" {
+				b.WriteString(" a = ::Integer.try_convert(a) || raise(::TypeError, 'expected an integer')\n raise ::RangeError, 'length out of range' unless (-2147483648..2147483647).cover?(a)\n")
+			}
 			// ERB converts in Ruby before passing ASCII-compatible bytes into C.
 			html := match[1] == "+ERB::Escape" && match[3] == "html_escape" && args == "a"
 			if html {

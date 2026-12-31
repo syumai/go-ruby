@@ -89,10 +89,14 @@ static VALUE g_key_snapshot(g_crypto *state, EVP_PKEY *key) {
   return row;
 }
 
+word gr_key_pair(word ciphertext, word secret) {
+  return (word)rb_ary_new_from_args(2, (VALUE)ciphertext, (VALUE)secret);
+}
+
 extern word gr_pkey_operation(EVP_PKEY *, int, word, word, word, const char **);
 static VALUE g_key_operation(VALUE mod, VALUE der, VALUE operation, VALUE input, VALUE opts) {
   int op = NUM2INT(operation);
-  if (op < 0 || op > 6 || RARRAY_LEN(input) != 3) gr_ssl_fail(0);
+  if (op < 0 || op > 9 || RARRAY_LEN(input) != 3) gr_ssl_fail(0);
   VALUE digest = rb_ary_entry(input, 0), data = rb_ary_entry(input, 1);
   VALUE signature = rb_ary_entry(input, 2);
   Check_Type(der, T_STRING);
@@ -103,7 +107,7 @@ static VALUE g_key_operation(VALUE mod, VALUE der, VALUE operation, VALUE input,
   // Validate before entering any upstream method that holds an EVP context.
   const char *controls[9] = {0};
   long n = RARRAY_LEN(opts);
-  if (n > 8 || n % 2) gr_ssl_fail(0);
+  if (n > 8 || n % 2 || (op > 6 && n)) gr_ssl_fail(0);
   for (int i = 0; i < n; i += 2) {
     const char *key = StringValueCStr(rb_ary_entry(opts, i));
     const char *val = StringValueCStr(rb_ary_entry(opts, i + 1));
@@ -116,9 +120,17 @@ static VALUE g_key_operation(VALUE mod, VALUE der, VALUE operation, VALUE input,
   gr_ssl_reset();
   ERR_clear_error();
   const unsigned char *p = (const unsigned char *)RSTRING_PTR(der);
-  EVP_PKEY *key = op == 0 || op == 2 || op == 6
-      ? d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(der))
-      : d2i_PUBKEY(NULL, &p, RSTRING_LEN(der));
+  EVP_PKEY *key;
+  if (op == 9) {
+    // HMAC keys have no PKCS#8 representation. Reconstruct the provider
+    // key from the original bytes and use the upstream sign operation.
+    key = EVP_PKEY_new_raw_private_key_ex(NULL, "HMAC", NULL, p, RSTRING_LEN(der));
+    op = 0;
+  } else if (op == 0 || op == 2 || op == 6 || op == 8) {
+    key = d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(der));
+  } else {
+    key = d2i_PUBKEY(NULL, &p, RSTRING_LEN(der));
+  }
   if (!key) gr_ssl_fail(0);
   g_crypto_state()->key = key;
   VALUE result = (VALUE)gr_pkey_operation(key, op, (word)digest, (word)data, (word)signature, controls);
@@ -216,7 +228,8 @@ static VALUE g_key_generate(VALUE mod, VALUE kind, VALUE option) {
       gr_ssl_fail(0);
     key = EVP_PKEY_Q_keygen(NULL, NULL, name);
   } else if (!strcmp(name, "ML-DSA-44") || !strcmp(name, "ML-DSA-65") ||
-             !strcmp(name, "ML-DSA-87")) {
+             !strcmp(name, "ML-DSA-87") || !strcmp(name, "ML-KEM-512") ||
+             !strcmp(name, "ML-KEM-768") || !strcmp(name, "ML-KEM-1024")) {
     EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, name, NULL);
     if (ctx && EVP_PKEY_keygen_init(ctx) > 0 && EVP_PKEY_keygen(ctx, &key) <= 0) {
       EVP_PKEY_free(key);
@@ -262,6 +275,12 @@ static VALUE g_raw_key(VALUE mod, VALUE type, VALUE data, VALUE operation) {
                        : EVP_PKEY_new_raw_public_key_ex(NULL, name, NULL, p, size);
     if (!key)
       gr_ssl_fail(0);
+    if (op && EVP_PKEY_is_a(key, "HMAC")) {
+      g_crypto_state()->key = key;
+      VALUE raw = (VALUE)gr_raw_key(key, 1);
+      gr_ssl_reset();
+      return rb_ary_new_from_args(7, rb_utf8_str_new_cstr("HMAC"), Qnil, Qnil, Qnil, Qnil, Qnil, raw);
+    }
     return g_key_snapshot(g_crypto_state(), key);
   }
   EVP_PKEY *key = op == 2 ? d2i_PUBKEY(NULL, &p, size)

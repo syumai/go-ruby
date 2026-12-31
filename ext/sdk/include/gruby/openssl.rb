@@ -250,9 +250,15 @@ module OpenSSL::PKey
       raise PKeyError, error.message
     end
     def raw_private_key
+      return @mac_key.dup if @mac_key
       OpenSSL::PKey.__raw_key(nil, private_to_der, 3)
     rescue ArgumentError => error
       raise PKeyError, error.message
+    end
+    def encapsulate = operate(7, nil, "".b, nil, nil)
+    def decapsulate(ciphertext)
+      bytes = String.try_convert(ciphertext) || raise(TypeError, "expected ciphertext")
+      operate(8, nil, bytes, nil, nil)
     end
     def compare?(other)
       raise TypeError, "expected PKey" unless OpenSSL::PKey::PKey === other
@@ -289,7 +295,11 @@ module OpenSSL::PKey
         raise TypeError, "expected signature bytes" unless String === signature
       end
       digest = OpenSSL.__gruby_digest_name(digest) unless digest.nil?
-      der = [0, 2, 6].include?(op) ? private_to_der : public_to_der
+      if @mac_key
+        raise PKeyError, "unsupported HMAC operation" unless op.zero? && (!options || options.empty?)
+        return OpenSSL::PKey.__operate(@mac_key, 9, [digest, data, nil], [])
+      end
+      der = [0, 2, 6, 8].include?(op) ? private_to_der : public_to_der
       if op <= 1 && !options
         return OpenSSL::PKey.__signature(der, digest, data, signature)
       end
@@ -347,7 +357,7 @@ module OpenSSL::PKey
       "-----BEGIN #{label}-----\n" + [bytes].pack("m48") + "-----END #{label}-----\n"
     end
     def load_der(fields)
-      @type_name, @oid, @public_der, @private_der, @traditional, @parameters_der = fields.map { |x| x&.freeze }
+      @type_name, @oid, @public_der, @private_der, @traditional, @parameters_der, @mac_key = fields.map { |x| x&.freeze }
       self
     end
   end
@@ -490,6 +500,10 @@ module OpenSSL::PKey
       return from_fields(__from_params(DH === kind ? "DH" : "DSA", der))
     end
     raise PKeyError, "expected key algorithm" unless String === kind
+    if kind.upcase == "HMAC"
+      raise PKeyError, "expected an HMAC key" unless options.keys == ["key"] && String === options["key"]
+      return new_raw_private_key("HMAC", options["key"])
+    end
     if kind.upcase == "RSA"
       raise PKeyError, "unsupported key options" unless (options.keys - %w[rsa_keygen_bits rsa_keygen_pubexp]).empty?
       bits = Integer(options.fetch("rsa_keygen_bits", 2048))
