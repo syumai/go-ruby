@@ -1567,15 +1567,25 @@ Go テスト、ランナー 29 件、互換試験 67 件、Rails 統合試験、
 の名前と期待値も変更する。旧版に対する件数比較と個別名比較はこの差を検出する。
 比較ツールの除外規則は追加していない。新しい 6 件も両モードで成功した。
 
-### 上流テストの最新集計（13 件一括実行）
+### 上流テストの最新集計（13 件、RBS は再実行）
 
-go-ruby `8cf61fb` から `7c47fef` にかけて 13 件を順次再ビルドした。上流 C ソースとテストは無変更。
-各モードで全 588 ファイルを読み込み、**38,748 件中 38,625 件成功**、
-失敗 0 件、エラー 11 件、スキップ・省略 110 件、保留 2 件。
-Nokogiri、ffi、Bootsnap、sqlite3 でゲスト内のブロック形式の fork を有効にした。
-RBS には限定した TCP 接続を許可した。上流テストの独自除外はない。
-前回（`6d4a87a`、各 38,743 件中 38,603 件成功）との集計・個別ケース比較と
-ソース照合を通過した。下表は既定の root 所有者での結果。Bootsnap の非 root 試験は別集計。
+各モードで全 588 ファイルを読み込み、**38,746 件中 38,670 件成功**。
+失敗 0 件、エラー 11 件、スキップ・省略 63 件、保留 2 件。5 Gem が全件成功。
+上流 C ソースとテストは無変更。独自の除外はない。
+
+- go-ruby `4b1409f` 相当のビルドで 13 件を再実行。各 38,746 件中 38,658 件成功、
+  エラー 11 件、スキップ・省略 75 件、保留 2 件。前回（`7c47fef`）に対する
+  件数・個別ケース比較では、前節の Nokogiri のバージョン分岐だけが差として検出された。
+- 下表は RBS の行だけを `9c4097e` の再実行で更新した。RBS は各モードで
+  固定したリリースの 238 ファイルを 34 バッチに分けて各 1 回読み込み、
+  4,804 件、78,291 アサーション。スキップ・省略は 42 件から 30 件に減った。
+  パス依存の rbs-amber で 6 件、Minitest と RSpec で 3 件、パイプの
+  pathconf・容量変更と主スクリプトの DATA で各 1 件が通過した。
+  RubyGems の索引再構築後もテスト用 Gem を再解決できることを確認した。
+- リリースの SHA-256、ビルド時の上流ソース照合、ネイティブ登録、
+  両モードの実行ログと集計を監査した。Nokogiri、ffi、Bootsnap、sqlite3 は
+  ゲスト内のブロック形式の fork を有効にした。Bootsnap はゲスト UID 1001、
+  RBS は限定した TCP 接続を使用した。
 
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
@@ -1590,12 +1600,12 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [x] io-console 0.9.6 | 40 / 0 / 0 / 0 / 0 | 40 / 0 / 0 / 0 / 0 |
 | [ ] openssl 4.1.0 | 688 / 0 / 2 / 2 / 0 | 688 / 0 / 2 / 2 / 0 |
 | [x] prism 2.3.0 | 22623 / 0 / 0 / 0 / 0 | 22623 / 0 / 0 / 0 / 0 |
-| [ ] rbs 4.4.1 | 4804 / 0 / 2 / 42 / 0 | 4804 / 0 / 2 / 42 / 0 |
+| [ ] rbs 4.4.1 | 4804 / 0 / 2 / 30 / 0 | 4804 / 0 / 2 / 30 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
 | [x] ffi 1.17.4 | 5058 / 0 / 0 / 0 / 0 | 5058 / 0 / 0 / 0 / 0 |
-| [ ] bootsnap 1.27.1 | 196 / 0 / 0 / 4 / 0 | 196 / 0 / 0 / 4 / 0 |
-| [ ] nokogiri 1.20.0 | 3085 / 0 / 0 / 53 / 0 | 3085 / 0 / 0 / 53 / 0 |
+| [ ] bootsnap 1.27.1 | 196 / 0 / 0 / 1 / 0 | 196 / 0 / 0 / 1 / 0 |
+| [ ] nokogiri 1.20.0 | 3083 / 0 / 0 / 21 / 0 | 3083 / 0 / 0 / 21 / 0 |
 | [ ] sqlite3 2.12.0 | 465 / 0 / 0 / 8 / 0 | 465 / 0 / 0 / 8 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
@@ -1637,8 +1647,8 @@ date のアサーションは各 162,807 件、io-console は各 150 件。
   は書き込み不能なソケットを用意する箇所で `pending` を呼ぶ。
 - **sqlite3** は fork 10 件が成功し、Ractor 非対応ビルド専用 1 件、文字列長制限 7 件がスキップ。ネイティブ接続ではホストファイルを開く ATTACH と任意の拡張ロードを許可していない。
 - **openssl** は AES-GCM のタグ長指定と鍵ログの通知にエラーが残る。省略された 2 件は FIPS モード専用。
-- **bootsnap** は fork の試験が通過した。所有者判定 3 件と YJIT 1 件はスキップ。
-- **nokogiri** は HTML5 の複製上限のテストも成功した。上流のスキップが 53 件残る。
+- **bootsnap** は fork の試験が通過した。非 root の所有者判定 3 件が通過し、YJIT 1 件はスキップ。
+- **nokogiri** は HTML5 の複製上限のテストも成功した。上流のスキップが 21 件残る。
 
 再現手順は [テストランナーの説明](../compat/README.md) を参照。
 各 VM のメモリ上限は 1 GiB。今回の ffi は全体実行のみ。Nokogiri の seed は両モードとも 55924、sqlite3 と Bootsnap は seed 60866 で実行した。
@@ -1647,7 +1657,8 @@ date のアサーションは各 162,807 件、io-console は各 150 件。
 make gruby
 python3 compat/gem_suites.py --timeout 2400 --rbs-jobs 2 --rbs-network /etc/ssl/cert.pem --parallel-modes --seed 60866 \
   date bigdecimal json io-console openssl prism rbs msgpack nio4r
-python3 compat/gem_suites.py --timeout 2400 --parallel-modes --guest-fork --seed 60866 bootsnap ffi sqlite3
+python3 compat/gem_suites.py --timeout 2400 --parallel-modes --guest-fork --seed 60866 ffi sqlite3
+GRUBY_GUEST_UID=1001 python3 compat/gem_suites.py --timeout 2400 --parallel-modes --guest-fork --seed 60866 bootsnap
 python3 compat/gem_suites.py --timeout 2400 --parallel-modes --guest-fork --seed 55924 nokogiri
 python3 compat/gem_report.py --audit --compare
 ```
