@@ -1426,6 +1426,22 @@ Nokogiri は各 3,085 件、10,883 アサーション。
 Nokogiri 個別試験、Rails 統合試験（各 19 API と Active Support・Active Record）、
 集計処理の単体試験 24 件と `--audit --compare --compare-cases` が通過した。
 
+### RBS の外部通信とストリーム展開
+
+go-ruby `1c76c08` で 13 件を再ビルドし、両モードで全 588 ファイルを再実行した。
+各モード **38,743 件中 38,526 件成功**、失敗 0 件、エラー 11 件、
+スキップ・省略 203 件、保留 3 件。独自除外と前回結果の流用はない。
+Rails 統合試験では上流 676 ファイルの一致、各 19 API、Active Support と
+Active Record の動作を確認した。これらの試験は全呼び出しの実装元を追跡していない。
+
+RBS に限りホストから www.ruby-lang.org の TCP 80・443 番と 8.8.8.8 の TCP 53 番を
+許可し、公開 CA 証明書を同梱した。既定では外部 TCP 接続を許可しない。
+ruby-wasm [7788b33](https://github.com/syumai/ruby-wasm/commit/7788b33) で
+CRuby 同梱 zlib の rb_protect コールバックの型を修正し、
+rubywasm2go [35491ba](https://github.com/syumai/rubywasm2go/commit/35491ba) に反映した。
+対象 13 Gem のソースとテストは無変更。RBS は各 238 ファイル、4,804 件、
+78,258 アサーション。Net::HTTP、URI.open、Resolv::DNS の 3 件が両モードで通った。
+
 ### 上流テストの最新集計
 
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
@@ -1441,7 +1457,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [x] io-console 0.9.6 | 40 / 0 / 0 / 0 / 0 | 40 / 0 / 0 / 0 / 0 |
 | [ ] openssl 4.1.0 | 688 / 0 / 2 / 2 / 0 | 688 / 0 / 2 / 2 / 0 |
 | [x] prism 2.3.0 | 22623 / 0 / 0 / 0 / 0 | 22623 / 0 / 0 / 0 / 0 |
-| [ ] rbs 4.4.1 | 4804 / 0 / 5 / 42 / 0 | 4804 / 0 / 5 / 42 / 0 |
+| [ ] rbs 4.4.1 | 4804 / 0 / 2 / 42 / 0 | 4804 / 0 / 2 / 42 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 5054 / 0 / 0 / 0 / 1 | 5054 / 0 / 0 / 0 / 1 |
@@ -1458,7 +1474,7 @@ date のアサーションは各 162,807 件、io-console は各 150 件。
 - **msgpack** は [上流の spec](https://github.com/msgpack/msgpack-ruby/blob/v1.8.8/spec/msgpack_spec.rb#L119) に無条件の `skip` がある。未変更のままでは保留 0 件にならない。
 - **bigdecimal** では wasm32 の指数範囲を超える演算にエラーが出る。上流は `EXPONENT_MAX` の値によって 1 件を省略する。
 - **prism** は [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) を含む各 22,623 件、2,530,034 アサーションが成功した。
-- **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。外部通信・名前解決（Net::HTTP、URI.open、Resolv::DNS）で 3 件、OpenSSL の AES-GCM と keylog_cb で 2 件のエラーが残る。
+- **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。外部通信を許可した実行では OpenSSL の AES-GCM と keylog_cb で 2 件のエラーが残る。
 - **ffi** は go-ruby `a69c529` で上流 255 ファイルの一致を確認した。
   上流の GNUmakefile で事前にビルドし、テスト用の 14 オブジェクトと別途ビルドした embed.o を組み込んだ。
   ゲストは上流の MAKE 設定を通して引数、入力と生成物のハッシュを照合する。
@@ -1496,7 +1512,7 @@ date のアサーションは各 162,807 件、io-console は各 150 件。
 
 ```sh
 make gruby
-python3 compat/gem_suites.py --timeout 2400 --rbs-jobs 2 --parallel-modes --seed 60866 \
+python3 compat/gem_suites.py --timeout 2400 --rbs-jobs 2 --rbs-network /etc/ssl/cert.pem --parallel-modes --seed 60866 \
   date bigdecimal json io-console openssl prism rbs msgpack nio4r ffi bootsnap sqlite3
 python3 compat/gem_suites.py --timeout 2400 --parallel-modes --seed 55924 nokogiri
 python3 compat/gem_report.py --audit --compare
