@@ -61,7 +61,8 @@ when "nokogiri"
   %i[xpath xpath_functions stylesheet stylesheet_functions].map { |m| Nokogiri::Native.method(m) }
 when "openssl"
   [OpenSSL::X509.method(:__crl), OpenSSL::X509.method(:__revoked),
-   OpenSSL.method(:__store_verify), OpenSSL.method(:__pkcs12)]
+   OpenSSL.method(:__store_verify), OpenSSL.method(:__pkcs12),
+   OpenSSL.method(:__ocsp), OpenSSL.method(:__ocsp_constants)]
 else
   []
 end

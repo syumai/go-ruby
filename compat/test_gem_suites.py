@@ -251,7 +251,7 @@ class UpstreamReports(unittest.TestCase):
         origin = "/gruby_entry_" + "a" * 64 + ".rb"
         common = [marker + origin] + [
             f"UPSTREAM_NATIVE openssl {name} {origin}"
-            for name in ("__crl", "__revoked", "__store_verify", "__pkcs12")
+            for name in ("__crl", "__revoked", "__store_verify", "__pkcs12", "__ocsp", "__ocsp_constants")
         ]
         ec = "__ec_field __ec_point __ec_operation __ec_check __ec_curves"
         both = ec + " __hpke_setup __hpke"
@@ -259,6 +259,9 @@ class UpstreamReports(unittest.TestCase):
             lines = common + [f"UPSTREAM_OPENSSL OpenSSL {version} / OpenSSL 3.5.10"]
             binding = f"UPSTREAM_OPENSSL_BINDINGS {methods} {origin}"
             self.assertTrue(native_entry("\n".join(lines + [binding]), "openssl", marker))
+            for method in ("__ocsp", "__ocsp_constants"):
+                missing = [line for line in lines if f" {method} " not in line]
+                self.assertFalse(native_entry("\n".join(missing + [binding]), "openssl", marker))
             for bad in ([], [binding] * 2, [binding.replace("__ec_field ", "")],
                         [binding.replace(origin, "/other.rb")],
                         [binding.replace(methods, both if methods == ec else ec)]):

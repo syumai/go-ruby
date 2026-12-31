@@ -246,6 +246,31 @@ raise unless store.error == OpenSSL::X509::V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT
 store.add_cert(cert)
 store.time = Time.at(1_000_000_000)
 raise unless store.verify(copy) && store.chain == [cert] && store.error == OpenSSL::X509::V_OK
+
+ocsp = OpenSSL::OCSP
+raise unless OpenSSL.method(:__ocsp).source_location.first == OpenSSL.method(:__tls).source_location.first
+cid = ocsp::CertificateId.new(copy, cert, "SHA256")
+raise unless cid.serial == cert.serial && cid.cmp(ocsp::CertificateId.new(cid.to_der))
+request = ocsp::Request.new.add_certid(cid).add_nonce
+response = ocsp::BasicResponse.new
+raise unless response.copy_nonce(request) == 1 && request.check_nonce(response) == 1
+other_response = response.dup.add_status(cid, ocsp::V_CERTSTATUS_GOOD, nil, nil, -60, 600, [])
+raise unless response.responses.empty? && other_response.find_response(cid).check_validity
+other_response.sign(cert, key, [])
+raise unless ocsp::Response.create(ocsp::RESPONSE_STATUS_SUCCESSFUL, other_response).basic.to_der == other_response.to_der
+request.sign(cert, key, [])
+events = []
+store.verify_callback = proc { |ok, ctx| events << [ctx.error_depth, ctx.current_cert]; ok }
+raise unless request.verify([], store) && events.include?([0, cert])
+store.verify_callback = proc { false }
+raise if request.verify([], store)
+store.verify_callback = nil
+begin
+  ocsp::Request.new(request.to_der + "trailing")
+  raise "OCSP trailing input accepted"
+rescue ocsp::OCSPError
+end
+raise unless request.verify([], store)
 expired = OpenSSL::X509::StoreContext.new(store, cert)
 expired.time = Time.at(2_000_000_001)
 raise if expired.verify

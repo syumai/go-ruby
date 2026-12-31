@@ -5,6 +5,7 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/pkcs12.h>
+#include <openssl/ocsp.h>
 #include <openssl/err.h>
 #include <openssl/conf.h>
 #include <openssl/rand.h>
@@ -68,6 +69,11 @@ typedef struct {
   X509_NAME *names[2];
   X509 *certs[2];
   X509_CRL *crl;
+  OCSP_CERTID *cid;
+  OCSP_REQUEST *oc_req;
+  OCSP_RESPONSE *oc_res;
+  OCSP_BASICRESP *oc_basic;
+  OCSP_SINGLERESP *oc_single;
   PKCS12 *p12;
   X509_REVOKED *revoked;
   X509_STORE *store;
@@ -87,6 +93,11 @@ typedef struct {
 } g_crypto;
 static void g_crypto_free(void *storage) {
   g_crypto *state = storage;
+  OCSP_CERTID_free(state->cid);
+  OCSP_REQUEST_free(state->oc_req);
+  OCSP_RESPONSE_free(state->oc_res);
+  OCSP_BASICRESP_free(state->oc_basic);
+  OCSP_SINGLERESP_free(state->oc_single);
   EVP_PKEY_free(state->key);
   EVP_PKEY_free(state->peer);
   BN_clear_free(state->param);
@@ -517,6 +528,7 @@ static VALUE g_fips_mode(VALUE self) {
 #include <gruby/openssl_cert.h>
 #include <gruby/openssl_pkcs12.h>
 #include <gruby/openssl_store.h>
+#include <gruby/openssl_ocsp.h>
 #include <gruby/openssl_tls.h>
 extern void Init_openssl(void);
 #undef GRUBY_INIT
@@ -546,6 +558,8 @@ void Init_gruby_openssl(void) {
   g_init_x509_name();
   g_init_asn1();
   g_init_cert();
+  rb_define_singleton_method(mOSSL, "__ocsp_constants", g_ocsp_constants, 0);
+  rb_define_singleton_method(mOSSL, "__ocsp", g_ocsp, 4);
   rb_define_singleton_method(mOSSL, "__pkcs12", g_p12_call, 3);
   VALUE pkey = rb_define_module_under(mOSSL, "PKey");
   rb_define_singleton_method(pkey, "__export", g_key_export, 4);

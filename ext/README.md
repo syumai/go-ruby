@@ -424,6 +424,18 @@ CA chain to the guest when present. The password protects the serialized
 bundle. The decoded key remains accessible to the guest. Import does not
 establish trust in the enclosed certificates.
 
+The OCSP adapter builds the original `ossl_ocsp.c` for certificate IDs,
+nonces, status insertion, validity checks, DER output, signing and
+verification. The guest stores encoded values. An unsigned basic response
+keeps up to 128 changes with absolute timestamps and fixed nonce bytes.
+The SDK replays these changes on temporary libcrypto objects, so a copy
+can be modified independently. A verification call accepts up to 64
+intermediates, 64 trust anchors and 64 CRLs within the SDK frame limit.
+Only certificates supplied by the guest store are trusted. Store callbacks
+run in Ruby between verification passes and receive the current certificate,
+error code and depth. The callback view omits the full chain and CRL.
+The adapter performs no responder discovery or network requests.
+
 The SDK also handles ASN.1, X.509 names, attributes, selected extensions,
 certificates and signing requests. X.509 extension setters update a
 temporary native extension and return fresh DER to the guest. Verifying a signature with a supplied

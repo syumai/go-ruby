@@ -47,7 +47,7 @@ static int g_store_callback(int ok, X509_STORE_CTX *ctx) {
   return event->decision == X509_V_OK;
 }
 
-static void g_store_prepare(X509_STORE_CTX *ctx, g_store_callbacks *cb, VALUE answers) {
+static void g_store_answers(g_store_callbacks *cb, VALUE answers) {
   Check_Type(answers, T_ARRAY);
   if (RARRAY_LEN(answers) > 128) gr_ssl_fail(0);
   cb->count = RARRAY_LEN(answers);
@@ -58,6 +58,10 @@ static void g_store_prepare(X509_STORE_CTX *ctx, g_store_callbacks *cb, VALUE an
         NUM2INT(rb_ary_entry(row, 0)), NUM2INT(rb_ary_entry(row, 1)),
         NUM2INT(rb_ary_entry(row, 2)), NUM2INT(rb_ary_entry(row, 3))};
   }
+}
+
+static void g_store_prepare(X509_STORE_CTX *ctx, g_store_callbacks *cb, VALUE answers) {
+  g_store_answers(cb, answers);
   if (!X509_STORE_CTX_set_app_data(ctx, cb)) gr_ssl_fail(0);
   X509_STORE_CTX_set_verify_cb(ctx, g_store_callback);
 }
