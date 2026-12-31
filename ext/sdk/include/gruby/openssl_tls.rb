@@ -158,7 +158,7 @@ module OpenSSL::SSL
   VERIFY_FAIL_IF_NO_PEER_CERT = 2
   SSL2_VERSION, SSL3_VERSION = 2, 0x300
   TLS1_VERSION, TLS1_1_VERSION, TLS1_2_VERSION, TLS1_3_VERSION = (0x301..0x304).to_a
-  OP_ALL, OP_DONT_INSERT_EMPTY_FRAGMENTS, OP_NO_COMPRESSION, DEFAULT_OPTIONS = OpenSSL.__tls_options
+  OP_ALL, OP_DONT_INSERT_EMPTY_FRAGMENTS, OP_NO_COMPRESSION, DEFAULT_OPTIONS, DEFAULT_SECURITY_LEVEL = OpenSSL.__tls_options
   class SSLErrorWaitReadable < SSLError
     include IO::WaitReadable
   end
@@ -210,11 +210,19 @@ module OpenSSL::SSL
         value
       end
     end
+    alias ecdh_curves= groups=
+    def security_level = @security_level || DEFAULT_SECURITY_LEVEL
+    def security_level=(value)
+      level = Integer.try_convert(value) || raise(TypeError, "expected security level")
+      raise RangeError, "invalid security level" unless (0..5).cover?(level)
+      @security_level = level
+    end
     def each_setting(&block) = @settings&.each(&block)
 
     def ciphers
       # Use the same libssl defaults and per-connection settings as handshake.
       id = OpenSSL.__tls_open(false, nil, nil, VERIFY_NONE)
+      OpenSSL.__tls(id, 42, security_level)
       each_setting { |op, value| OpenSSL.__tls(id, op, value) }
       OpenSSL.__tls(id, 30, nil)
     ensure
@@ -225,8 +233,26 @@ module OpenSSL::SSL
       @options = mask || OP_ALL
     end
     def add_certificate(cert, key, chain = nil)
-      @cert, @key, @extra_chain_cert = cert, key, chain
+      identity = validate_identity(cert, key, chain)
+      @identities = [*@identities, identity].freeze
       self
+    end
+    def each_identity(&block) = @identities&.each(&block)
+    # Validate at registration time, including provider security policy.
+    def validate_identity(cert, key, chain)
+      raise ArgumentError, "certificate and key mismatch" unless cert.check_private_key(key)
+      der = [cert.to_der.freeze, key.private_to_der.freeze].freeze
+      extra = Array(chain).map { |ca| ca.to_der.freeze }.freeze
+      id = OpenSSL.__tls_open(false, nil, nil, VERIFY_NONE)
+      OpenSSL.__tls(id, 42, security_level)
+      OpenSSL.__tls(id, 43, der)
+      extra.each { |ca| OpenSSL.__tls(id, 12, ca) }
+      [der, extra].freeze
+    rescue ArgumentError => e
+      raise unless id
+      raise SSLError, e.message
+    ensure
+      OpenSSL.__tls(id, 0, nil) if id
     end
     def setup
       return if frozen?
@@ -270,7 +296,17 @@ module OpenSSL::SSL
     end
     def pending = native(7)
     def ssl_version = native(8)
-    def cert = @context.cert
+    def add_certificate(cert, key, chain = nil)
+      raise SSLError, "handshake already started" if @id
+      identity = @context.validate_identity(cert, key, chain)
+      @identities = [*@identities, identity].freeze
+      self
+    end
+    def cert
+      return @context.cert unless @id
+      der = native(44)
+      OpenSSL::X509::Certificate.new(der) if der
+    end
     def client_ca = native(33).map { |der| OpenSSL::X509::Name.new(der) }
     def peer_cert
       der = native(9)
@@ -320,9 +356,10 @@ module OpenSSL::SSL
       end
       ctx = @context
       raise SSLError, "server name callbacks unavailable" if ctx.servername_cb
-      @id = OpenSSL.__tls_open(server, ctx.cert&.to_der, ctx.key&.private_to_der, ctx.verify_mode)
-      native(41, ctx.tmp_dh&.to_der) if server
+      @id = OpenSSL.__tls_open(server, nil, nil, ctx.verify_mode)
       TRANSPORTS[@id] = @io
+      native(42, ctx.security_level)
+      native(41, ctx.tmp_dh&.to_der) if server
       native(17, ctx.options)
       native(35, ctx.session_id_context) if ctx.session_id_context
       native(32, true) if !server && ctx.client_cert_cb
@@ -339,7 +376,14 @@ module OpenSSL::SSL
       native(31, ctx.cert_store.verification_parameters) if ctx.cert_store
       ctx.cert_store&.each_crl { |der| native(39, der) }
       ctx.cert_store&.each_der { |der| native(11, der) }
+      install = proc do |der, extra|
+        native(43, der)
+        extra.each { |ca| native(12, ca) }
+      end
+      ctx.each_identity(&install)
+      native(43, [ctx.cert&.to_der, ctx.key&.private_to_der]) if ctx.cert || ctx.key
       ctx.extra_chain_cert&.each { |cert| native(12, cert.to_der) }
+      @identities&.each(&install)
     end
 
     def ssl_connect = handshake(false)

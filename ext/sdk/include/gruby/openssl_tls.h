@@ -164,6 +164,22 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
       rb_ary_push(result, (VALUE)gr_cert_op(sk_X509_value(chain, j), 0, NULL, 0));
     return result;
   }
+  case 42: {
+    int level = NUM2INT(arg);
+    if (level < 0 || level > 5 || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
+    SSL_set_security_level(ssl, level);
+    return INT2NUM(SSL_get_security_level(ssl));
+  }
+  case 43:
+    Check_Type(arg, T_ARRAY);
+    if (SSL_is_init_finished(ssl) || RARRAY_LEN(arg) != 2 ||
+        !g_tls_identity(ssl, rb_ary_entry(arg, 0), rb_ary_entry(arg, 1)) ||
+        !SSL_clear_chain_certs(ssl)) gr_ssl_fail(0);
+    return Qnil;
+  case 44: {
+    X509 *local = SSL_get_certificate(ssl);
+    return local ? (VALUE)gr_cert_op(local, 0, NULL, 0) : Qnil;
+  }
   case 40: {
     EVP_PKEY *gr_tls_tmp_key(SSL *);
     gr_ssl_reset();
@@ -312,7 +328,8 @@ static VALUE g_tls_options(VALUE self) {
   SSL_CTX *ctx = SSL_CTX_new(TLS_method());
   if (!ctx) gr_ssl_fail(0);
   long defaults = SSL_CTX_get_options(ctx);
+  int level = SSL_CTX_get_security_level(ctx);
   SSL_CTX_free(ctx);
-  return rb_ary_new_from_args(4, LONG2NUM(SSL_OP_ALL),
-      LONG2NUM(SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS), LONG2NUM(SSL_OP_NO_COMPRESSION), LONG2NUM(defaults));
+  return rb_ary_new_from_args(5, LONG2NUM(SSL_OP_ALL),
+      LONG2NUM(SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS), LONG2NUM(SSL_OP_NO_COMPRESSION), LONG2NUM(defaults), INT2NUM(level));
 }
