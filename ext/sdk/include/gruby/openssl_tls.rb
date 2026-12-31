@@ -192,7 +192,13 @@ module OpenSSL::SSL
     undef_method :initialize_copy
     attr_accessor :cert, :key, :verify_mode, :verify_hostname, :cert_store, :ca_file,
                   :extra_chain_cert, :client_cert_cb, :client_ca, :session_id_context,
-                  :alpn_select_cb, :alpn_protocols, :verify_callback
+                  :alpn_select_cb, :alpn_protocols, :verify_callback,
+                  :renegotiation_cb, :tmp_dh_callback
+    attr_reader :fallback_scsv
+    def enable_fallback_scsv
+      @fallback_scsv = true
+      nil
+    end
     attr_reader :tmp_dh
     def tmp_dh=(value)
       raise TypeError, "expected DH parameters" unless OpenSSL::PKey::DH === value
@@ -373,14 +379,37 @@ module OpenSSL::SSL
     private
 
     def release
+      raise SSLError, "SSL call reentered" if @in_callback
       native(0) if TRANSPORTS.delete(@id)
       @id = nil
     end
 
     def native(op, arg = nil)
       raise SSLError, "SSL session is not started" unless @id
+      if @eventful && (3..6).cover?(op)
+        callback_error = nil
+        return OpenSSL.__tls_events(@id, op, arg) do |dh, export, bits|
+          begin
+            @in_callback = true
+            if dh
+              params = @context.tmp_dh_callback.call(self, export, bits)
+              raise TypeError, "expected DH parameters" unless OpenSSL::PKey::DH === params
+              params.to_der
+            else
+              @context.renegotiation_cb&.call(self)
+              nil
+            end
+          rescue ArgumentError => error
+            callback_error = error
+            raise
+          ensure
+            @in_callback = false
+          end
+        end
+      end
       OpenSSL.__tls(@id, op, arg)
     rescue ArgumentError => e
+      raise if e.equal?(callback_error)
       raise SSLError, e.message
     end
 
@@ -393,6 +422,13 @@ module OpenSSL::SSL
       ctx = @context
       @id = OpenSSL.__tls_open(server, nil, nil, ctx.verify_mode)
       TRANSPORTS[@id] = @io
+      @eventful = false
+      if server && ctx.renegotiation_cb
+        native(56)
+        @eventful = true
+      elsif !server && ctx.fallback_scsv
+        native(55)
+      end
       if server && (ctx.servername_cb || ctx.alpn_select_cb)
         native(45)
       else
@@ -403,7 +439,14 @@ module OpenSSL::SSL
     def apply_settings(server)
       ctx = @context
       native(42, ctx.security_level)
-      native(41, ctx.tmp_dh&.to_der) if server
+      if server
+        if ctx.tmp_dh_callback && !ctx.tmp_dh
+          native(57)
+          @eventful = true
+        else
+          native(41, ctx.tmp_dh&.to_der)
+        end
+      end
       native(17, ctx.options)
       native(35, ctx.session_id_context) if ctx.session_id_context
       native(32, true) if !server && ctx.client_cert_cb

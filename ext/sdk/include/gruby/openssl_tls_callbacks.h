@@ -2,6 +2,8 @@
 // concurrent handshakes in one guest never share selections or decisions.
 typedef struct {
   int hello, alert;
+  int calling, failed;
+  EVP_PKEY *dh;
   unsigned char *sni, *alpn;
   size_t sni_len, alpn_len;
   unsigned char selected[255];
@@ -16,6 +18,7 @@ static void g_tls_free(SSL *ssl) {
   g_tls_callbacks *cb = SSL_get_app_data(ssl);
   SSL_free(ssl);
   if (!cb) return;
+  EVP_PKEY_free(cb->dh);
   OPENSSL_free(cb->sni);
   OPENSSL_free(cb->alpn);
   sk_X509_pop_free(cb->chain, X509_free);
@@ -34,6 +37,42 @@ static g_tls_callbacks *g_tls_state(SSL *ssl) {
   }
   return cb;
 }
+
+// These libssl callbacks have no WANT_* result. The resumable SDK
+// worker owns the SSL stack while guest Ruby runs. Catch cancellation at
+// the callback boundary so libssl can unwind before dispatch exits.
+static void g_tls_callback(g_tls_callbacks *cb, int dh, int is_export, int bits) {
+  if (!cb || cb->failed) return;
+  gruby_state *frame = &gruby_sdk_state;
+  jmp_buf guard, *previous = frame->guard;
+  frame->guard = &guard;
+  cb->calling = 1;
+  if (setjmp(guard)) {
+    cb->failed = 1;
+  } else if (dh) {
+    VALUE der = rb_yield_values(3, Qtrue, INT2NUM(is_export), INT2NUM(bits));
+    EVP_PKEY *params = g_load_params(rb_str_new_cstr("DH"), der);
+    EVP_PKEY_free(cb->dh);
+    cb->dh = params;
+  } else {
+    rb_yield(Qfalse);
+  }
+  frame->guard = previous;
+  cb->calling = 0;
+}
+
+static void g_tls_handshake_start(const SSL *ssl, int where, int ret) {
+  if ((where & SSL_CB_HANDSHAKE_START) && SSL_is_server(ssl))
+    g_tls_callback(SSL_get_app_data(ssl), 0, 0, 0);
+}
+
+#if !defined(OPENSSL_NO_DH) && !defined(OPENSSL_NO_DEPRECATED_3_0)
+static DH *g_tls_choose_dh(SSL *ssl, int is_export, int bits) {
+  g_tls_callbacks *cb = SSL_get_app_data(ssl);
+  g_tls_callback(cb, 1, is_export, bits);
+  return cb && !cb->failed && cb->dh ? (DH *)EVP_PKEY_get0_DH(cb->dh) : NULL;
+}
+#endif
 
 static int g_tls_extension(SSL *ssl, unsigned int type, unsigned char **dst, size_t *len) {
   const unsigned char *src;

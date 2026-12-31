@@ -586,6 +586,7 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(mOSSL, "__hpke", g_hpke, 3);
 #endif
   rb_define_singleton_method(mOSSL, "__tls", g_tls, 3);
+  gruby_define_callback_method(mOSSL, "__tls_events", g_tls, 3);
   rb_define_singleton_method(mOSSL, "__tls_open", g_tls_open, 4);
   rb_define_singleton_method(mOSSL, "__store_verify", g_store_verify, 4);
   rb_define_singleton_method(mOSSL, "__store_constants", g_store_constants, 0);

@@ -113,6 +113,10 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   if (i == G_TLS_LIMIT || !vm->sessions[i])
     rb_raise(rb_eArgError, "closed TLS session");
   SSL *ssl = vm->sessions[i];
+  g_tls_callbacks *callbacks = SSL_get_app_data(ssl);
+  if (callbacks && callbacks->calling)
+    rb_raise(rb_eArgError, "SSL call reentered");
+  if (callbacks && callbacks->failed && op != 0) gr_ssl_fail(0);
   BIO *in = SSL_get_rbio(ssl), *out = SSL_get_wbio(ssl);
   char buf[16384];
   int n;
@@ -139,20 +143,24 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
     return rb_str_new(buf, n);
   case 3:
     n = SSL_do_handshake(ssl);
+    if (callbacks && callbacks->failed) gr_ssl_fail(0);
     break;
   case 4:
     n = NUM2INT(arg);
     if (n <= 0 || n > 16384) rb_raise(rb_eArgError, "invalid TLS read length");
     n = SSL_read(ssl, buf, n);
+    if (callbacks && callbacks->failed) gr_ssl_fail(0);
     if (n > 0) return rb_str_new(buf, n);
     break;
   case 5:
     Check_Type(arg, T_STRING);
     if (RSTRING_LEN(arg) > 16384) rb_raise(rb_eArgError, "oversized TLS write");
     n = SSL_write(ssl, RSTRING_PTR(arg), RSTRING_LEN(arg));
+    if (callbacks && callbacks->failed) gr_ssl_fail(0);
     break;
   case 6:
     n = SSL_shutdown(ssl);
+    if (callbacks && callbacks->failed) gr_ssl_fail(0);
     if (n >= 0) return INT2NUM(n);
     break;
   case 7: return (VALUE)gr_tls_pending(ssl);
@@ -226,6 +234,24 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
     SSL_set_verify(ssl, mode, NULL);
     return Qnil;
   }
+  case 55:
+    if (SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
+    SSL_set_mode(ssl, SSL_MODE_SEND_FALLBACK_SCSV);
+    return Qnil;
+  case 56:
+    if (!SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
+    g_tls_state(ssl);
+    SSL_set_info_callback(ssl, g_tls_handshake_start);
+    return Qnil;
+  case 57:
+#if !defined(OPENSSL_NO_DH) && !defined(OPENSSL_NO_DEPRECATED_3_0)
+    if (!SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
+    g_tls_state(ssl);
+    SSL_set_tmp_dh_callback(ssl, g_tls_choose_dh);
+    return Qnil;
+#else
+    rb_raise(rb_eArgError, "temporary DH callback unavailable");
+#endif
   case 54:
     BIO_set_mem_eof_return(in, 0);
     return Qnil;
