@@ -379,9 +379,11 @@ GRUBYNATIVE=load gruby build -ext crypto.grubyext -o shared main.rb
 
 The adapter registers upstream KDF, HMAC, cipher, random
 and comparison functions. It supports PBKDF2, HKDF, scrypt, HMAC.digest, random
-bytes, fixed-length comparison and one-shot AES in GCM, GCM-SIV, CBC, CTR, ECB,
+bytes, fixed-length comparison and one-shot AES in GCM, GCM-SIV, CCM, OCB, CBC, CTR, ECB,
 CFB, OFB and padded key wrap modes, subject to the linked provider and
-the SDK frame limit. GCM decryption requires a 16-byte tag. Call `update`
+the SDK frame limit. For CCM and OCB the adapter calls the upstream
+`ossl_cipher.c` setters. Configure `auth_tag_len` before processing data
+and supply the exact `ccm_data_len` for CCM. GCM decryption requires a 16-byte tag. Call `update`
 once and append the result of `final`. A failed GCM authentication returns
 no plaintext and raises `AuthTagError` on `final`. The Ruby wrapper normalizes digest names and
 finishes authentication before returning plaintext. Incremental HMAC
@@ -439,8 +441,12 @@ groups ffdhe2048, ffdhe3072 and ffdhe4096. Provider restrictions still
 apply. Parameter-only DH and DSA objects store DER separately from public
 and private keys. The adapter uses `ossl_pkey_dh.c` to read components,
 export DH parameters and check them. TLS servers use automatic DH selection
-unless `SSLContext#tmp_dh=` supplies parameters. `SSLSocket#tmp_key` uses
-the gem's accessor. Dynamic DH callbacks are still unsupported.
+unless the server sets `SSLContext#tmp_dh=` or provides a `tmp_dh_callback`.
+Explicit parameters take precedence. The callback requires libssl's deprecated
+DH callback API. When libssl requests parameters, the SDK resumes guest Ruby
+with the socket and libssl's export and key length arguments. It retains the
+returned DH parameters for that connection. `SSLSocket#tmp_key` uses
+the gem's accessor.
 
 The EC adapter calls the original `ossl_pkey_ec.c` for curve listing,
 key checks, group properties, point conversion and point operations.
@@ -515,7 +521,10 @@ signature algorithms and key exchange group. The upstream C method
 `export_keying_material` accepts a label and optional context after the
 handshake. The SDK limits the requested output to 16 KiB.
 The SDK drives libssl through memory BIOs
-for handshakes, record IO and shutdown. The host library receives bytes
+for handshakes, record IO and shutdown. Client `enable_fallback_scsv` sets
+libssl's fallback signaling mode. On servers the SDK forwards libssl's
+handshake start event to `renegotiation_cb`, including the initial handshake.
+Callbacks cannot reenter the same SSL connection. The host library receives bytes
 from the guest transport and never opens a network socket. Each VM has
 128 session slots. Close sockets explicitly to release them. Closing only
 the transport releases the slot at the next session allocation.

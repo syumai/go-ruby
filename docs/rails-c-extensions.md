@@ -17,6 +17,12 @@ Rails 8.1.4.1、CRuby 4.1.0、macOS arm64 で `rails new` が生成したアプ�
 ## 上流 C 拡張の無変更ビルド
 
 **13 件とも上流ソースは無変更。13 件ともネイティブ API の対応範囲は部分的。**
+
+ここで検証するのは `gruby ext build` でビルドした拡張を `-ext` で指定した場合。
+`GRUBYNATIVE=link` は実行ファイルにリンクし、`load` は実行時にロードする。
+どちらも CRuby は Wasm で実行し、指定した C 拡張はホスト権限で実行する。
+`-ext` を指定しない標準構成では Nokogiri と OpenSSL に Go の代替実装がある。
+
 通常の MRI 用に配布された共有ライブラリを直接ロードすることはできない。
 [ビルド処理](../internal/gruby/native/package.rb)で SDK のヘッダーを読み込ませ、
 Wasm の CRuby とホスト側の C 関数を接続する。例えば msgpack の基本型の符号化は
@@ -76,7 +82,7 @@ SDK が生成したメソッドの定義元を確認する。Gem 全体の互換
 | msgpack 1.8.8 | 部分 | 部分 | pack/dump の基本型、バイナリ、配列、Hash を上流 C で符号化。IO・StringIO への出力にも対応。復号、拡張型は上流 Wasm 版 |
 | sqlite3 2.12.0 | 部分 | 部分 | メモリ DB の open、prepare、bind、step、トランザクション、制約違反、errmsg、errcode、busy_timeout=、statement_timeout=、拡張エラーコード、容量制限付きの直列化・復元。トレース、認可、関数、集約、照合順序、一括実行、メモリ DB 間および Wasm ファイル DB との双方向バックアップ。ファイル DB は Wasm の VFS で再読込 |
 | nokogiri 1.20.0 | 部分 | 部分 | 上流 XML・HTML4 メモリ読み込み、XML Reader の属性・XML 断片取得、HTML4 実体参照と要素情報。DTD の属性・要素・実体宣言には上流 C の取得関数を、検証には libxml2 を使用。CSS は上流の Ruby パーサー、文書・ノードの XPath は libxml2 と上流の組み込み関数・結果変換を使用。XSD・Relax NG は上流 C のメモリ内検証に対応。同一名前空間の XSD の相対 include と SAX の外部実体（置換を明示した場合）はゲスト内で解決。ノード順序比較と特殊文字の変換に上流 xml_node.c を使用。XPathContext、XPath・CSS の独自関数、メモリ内 XSLT と EXSLT の一部に対応。名前空間の削除は上流 xml_document.c を使用。隣接テキストの結合と HTML4 出力時の Content-Type 更新は SDK から libxml2 を呼び出す。ノード移動時の名前空間の再宣言、属性内の実体参照、XML 宣言の読み取り、インデント指定は SDK の部分対応。XML・HTML4 の SAX と PushParser は上流 C コールバックを使用。HTML5 は未対応。XSLT の外部ファイル参照とネットワークアクセスは許可しない |
-| openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、scrypt、HMAC、AES（GCM・GCM-SIV・CBC・CTR・ECB・CFB・OFB・鍵ラップ）、乱数、固定長比較、Digest、BN 演算、RSA・EC・DSA・DH 鍵生成、EC の点演算、HPKE の base モード、OCSP の要求と応答の署名・検証、PKCS#7・S/MIME、Netscape SPKI、鍵の読み込みと暗号化出力、署名・検証、鍵共有、DHKEM・ML-KEM のカプセル化と復号、HMAC 鍵による署名、暗号化・復号、ASN.1、PKCS#12、X.509 証明書と署名要求、Config に上流 C または libcrypto を使用。上流の SSL・Buffering と libssl のメモリ BIO でゲスト内 TLS に対応。信頼ストアでの証明書チェーン検証、CRL の署名・検索・失効確認、クライアント証明書の選択、複数の証明書チェーン、TLS の一時鍵取得に対応。SNI による証明書選択と ALPN に対応。検証コールバックはストア単体、OCSP、PKCS#7、TLS クライアントで対応。サーバー側の検証コールバックと TLS のセッション再開は未対応 |
+| openssl 4.1.0 | 部分 | 部分 | PBKDF2、HKDF、scrypt、HMAC、AES（GCM・GCM-SIV・CCM・OCB・CBC・CTR・ECB・CFB・OFB・鍵ラップ）、乱数、固定長比較、Digest、BN 演算、RSA・EC・DSA・DH 鍵生成、EC の点演算、HPKE の base モード、OCSP の要求と応答の署名・検証、PKCS#7・S/MIME、Netscape SPKI、鍵の読み込みと暗号化出力、署名・検証、鍵共有、DHKEM・ML-KEM のカプセル化と復号、HMAC 鍵による署名、暗号化・復号、ASN.1、PKCS#12、X.509 証明書と署名要求、Config に上流 C または libcrypto を使用。上流の SSL・Buffering と libssl のメモリ BIO でゲスト内 TLS に対応。信頼ストアでの証明書チェーン検証、CRL の署名・検索・失効確認、クライアント証明書の選択、複数の証明書チェーン、TLS の一時鍵取得に対応。SNI による証明書選択と ALPN に対応。検証コールバックはストア単体、OCSP、PKCS#7、TLS クライアントで対応。サーバー側の検証コールバックと TLS のセッション再開は未対応 |
 | nio4r 2.8.1 | 部分 | 部分 | ByteBuffer の読み書き、位置、上限、mark/reset、compact、ゲスト IO での read_from・write_to、GC と例外。Selector は上流 Ruby。VM 内の TCP・UDP とパイプ、OpenSSL 拡張併用時の TLS 1.2・1.3 の監視に対応。libev とホスト FD 操作は未対応 |
 | bootsnap 1.27.1 | 部分 | 部分 | LoadPathCache の走査、保存、再読込、require。上流 C でパスとハッシュを計算し、ISeq・YAML のキャッシュをゲスト内に保存。再利用は同じ VM が生成したメモリ上の値に限定 |
 | ffi 1.17.4 | 部分 | 部分 | libffi 経由で libc の strlen、strcmp、memcmp、abs、strspn、strcspn、strncmp。上流の AbstractMemory.c で数値の読み書き。同期コールバック、終了待ちを伴う別スレッドからの整数通知、関数ポインタの表、型を制限した可変長引数とブロッキング処理に対応。追加オブジェクトと型をビルド時に指定可能。任意の動的ロードやホストポインタの参照は対象外 |
@@ -727,6 +733,24 @@ OpenSSL を組み込む RBS と nio4r も両モードで再実行した。RBS �
 ネイティブ登録と集計を照合し、名前で比較できる範囲で新たな失敗はなかった。
 `make test`、`make compat`（67 件）、OpenSSL の追加テスト、Rails 統合テストも成功した。
 
+`87be026` と `50baa29` で OpenSSL 4.1.0 の上流ソース 57 ファイルを変更せず、
+両モードで 34 オブジェクトをビルドした。CCM・OCB は上流 `ossl_cipher.c` の
+設定関数を登録し、上流の条件付きテスト 2 件が新たに実行されて成功した。
+GCM 復号は引き続き 16 バイトの認証タグを要求する。TLS は SDK が libssl の
+ハンドシェイク開始と一時 DH パラメーター要求をゲストの Ruby に通知し、
+クライアントの fallback SCSV 設定を libssl に渡す。この経路は上流の
+`ossl_ssl.c` だけで動作するものではない。TLS の失敗・エラーが 4 件解消し、
+各モードで 688 件、5,918 アサーション、663 件成功、15 件失敗、8 件エラー、2 件省略。
+
+OpenSSL を組み込む RBS と nio4r も両モードで再実行した。RBS は 238 ファイル、
+4,798 件、77,141 アサーション。OpenSSLCipherTest のエラーが 1 件解消し、
+4,658 件成功。nio4r は 118 件成功、1 件保留。残り 10 Gem は `5c396a3` の結果を
+引き継いだ。各モードで 588 ファイル、37,976 件中 **37,592 件成功**（7 件増）、
+51 件失敗、78 件エラー、252 件スキップ・省略、3 件保留。上流テストの変更・
+独自除外はない。`--audit --compare --compare-cases` でネイティブ登録と集計を
+照合し、名前で比較できる範囲で新たな失敗はなかった。`make test`、
+`make compat`（67 件）、OpenSSL の追加テストと Rails 統合テストも成功した。
+
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
 両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
@@ -738,9 +762,9 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] bigdecimal 4.1.4 | 286 / 0 / 7 / 1 / 0 | 286 / 0 / 7 / 1 / 0 |
 | [ ] json 3.3.2 | 742 / 0 / 0 / 2 / 0 | 742 / 0 / 0 / 2 / 0 |
 | [x] io-console 0.9.6 | 9 / 0 / 0 / 0 / 0 | 9 / 0 / 0 / 0 / 0 |
-| [ ] openssl 4.1.0 | 686 / 16 / 11 / 2 / 0 | 686 / 16 / 11 / 2 / 0 |
+| [ ] openssl 4.1.0 | 688 / 15 / 8 / 2 / 0 | 688 / 15 / 8 / 2 / 0 |
 | [ ] prism 2.3.0 | 22623 / 1 / 0 / 0 / 0 | 22623 / 1 / 0 / 0 / 0 |
-| [ ] rbs 4.4.1 | 4798 / 22 / 58 / 61 / 0 | 4798 / 22 / 58 / 61 / 0 |
+| [ ] rbs 4.4.1 | 4798 / 22 / 57 / 61 / 0 | 4798 / 22 / 57 / 61 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 5051 / 1 / 0 / 0 / 1 | 5051 / 1 / 0 / 0 / 1 |
@@ -790,7 +814,7 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
   [上流の UDP テスト](https://github.com/socketry/nio4r/blob/v2.8.1/spec/nio/selectables/udp_socket_spec.rb#L51)
   は書き込み不能なソケットを用意する箇所で `pending` を呼ぶ。
 - **sqlite3** ではWAL、トランザクションのロック、巨大な関数引数、例外後の集約オブジェクトの回収などが残る。ホストファイルを開く ATTACH は禁止している。
-- **openssl** は AES-GCM のタグ長指定、大域的な FIPS モード変更、TLS の動的 DH 設定、セッション再開などに失敗が残る。省略された 2 件は FIPS モード専用。
+- **openssl** は AES-GCM のタグ長指定、大域的な FIPS モード変更、TLS のセッション再開などに失敗が残る。省略された 2 件は FIPS モード専用。
 - **bootsnap** は fork、所有者判定、YJIT などに未対応部分がある。
 - **nokogiri** はDTD と import を使うスキーマ、SAX の空のファイル名の判定、
   Shift_JIS の既定の出力、HTML5 の名前空間、メモリ使用量の計測などに失敗やエラーが残る。
