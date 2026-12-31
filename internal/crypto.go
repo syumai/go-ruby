@@ -28,6 +28,7 @@ type guestFS struct {
 	linked    ext.Set
 	transport *base.MemFS
 	db        dbState
+	tcp       tcpState
 	sendMail  func(string, []string, []byte) error
 
 	checkModes bool
@@ -38,6 +39,7 @@ func (f *guestFS) Close() error {
 
 	f.linked.Close()
 	f.db.release()
+	f.tcp.release()
 	f.transport.Close()
 	return f.FS.Close()
 }

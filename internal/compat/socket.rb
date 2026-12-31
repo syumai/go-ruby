@@ -1,4 +1,4 @@
-# Guest-local streams and datagrams. No host descriptors or network access.
+# Guest-local by default. An explicit TCP grant allows outbound streams.
 class SocketError < StandardError; end
 class BasicSocket < IO
   CAPACITY = 65536
@@ -400,6 +400,11 @@ module GuestStreamSocket
   def connect_guest(host, port)
     check_open
     raise Errno::EISCONN if @peer
+    if defined?(GuestExternalStream) && GuestExternalStream.allowed?(host, port)
+      raise NotImplementedError, "external socket binding unavailable" if @local
+      extend GuestExternalStream
+      return connect_external(host, port)
+    end
     address = endpoint(host, port)
     server = BasicSocket::BINDINGS[:tcp][address.ip_port]
     if !server && defined?(GuestProcess) && GuestProcess.respond_to?(:parent_ports) &&
@@ -689,6 +694,8 @@ module GuestSelect
         # peer a turn to make the descriptor ready before sleeping.
         next if defined?(GuestProcess::Task) && GuestProcess::Task.step
         sleep([remaining, 0.01].min)
+      elsif readers.any? { |io| io.respond_to?(:external_stream?) }
+        sleep 0.001
       elsif defined?(GuestProcess::Task)
         blocked = GuestProcess::Task.suspend do
           all.none?(&:closed?) && readers.none?(&:guest_readable?) && writers.none?(&:guest_writable?)

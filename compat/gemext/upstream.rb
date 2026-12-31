@@ -4,6 +4,7 @@ ENV["MT_CPU"] = "0" # WASI has no worker threads. These suites run serially.
 abort "wrong runtime" unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_MODE == mode &&
   GRUBY_NATIVE_GEMS.fetch(name) == version
 if name == "rbs"
+  ENV["SSL_CERT_FILE"] = "/rbs-roots.pem" if File.file?("/rbs-roots.pem")
   Dir.chdir("/project")
   # Expose the packaged Ruby sources at the path used by the upstream CLI.
   library = $LOAD_PATH.find { |path| path.end_with?("/gruby_gems/rbs-#{version}/lib") }

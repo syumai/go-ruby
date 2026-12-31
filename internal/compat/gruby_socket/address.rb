@@ -1,5 +1,4 @@
-# Address metadata is independent of the transport. Only guest loopback
-# endpoints can be bound or connected, even with a caller-built address.
+# Address metadata is independent of the transport. Connecting rechecks the grant.
 class Addrinfo
   attr_reader :ip_address, :ip_port, :socktype, :unix_path, :afamily
   alias pfamily afamily
@@ -16,7 +15,10 @@ class Addrinfo
   def self.unix(path) = new(nil, nil, Socket::SOCK_STREAM, path)
   def self.getaddrinfo(host, port, family = nil, type = nil, protocol = nil, flags = nil, timeout: nil)
     host = "127.0.0.1" if host == "localhost"
-    raise Socket::ResolutionError, "unknown guest address" unless ["127.0.0.1", "::1", "0.0.0.0"].include?(host)
+    unless ["127.0.0.1", "::1", "0.0.0.0"].include?(host) ||
+        (type == Socket::SOCK_STREAM && defined?(GuestExternalStream) && GuestExternalStream.allowed?(host, port))
+      raise Socket::ResolutionError, "unknown guest address"
+    end
     port = Integer(port || 0)
     raise SocketError, "invalid port" unless (0..65535).cover?(port)
     address = new(host, port, type || 0)

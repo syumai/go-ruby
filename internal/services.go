@@ -141,6 +141,8 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	}
 	var text string
 	switch q.Op {
+	case "tcp":
+		return f.respond(name, flags, f.tcp.request(q))
 	case "flock":
 		if f.tryFlock == nil {
 			return f.respond(name, flags, response{"error": "ENOTSUP"})

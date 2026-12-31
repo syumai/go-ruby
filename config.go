@@ -8,6 +8,9 @@ import (
 
 // Config sets the guest inputs and the host capabilities granted to a session.
 type Config struct {
+	// TCPAllow grants raw outbound TCP connections to exact host:port pairs.
+	// Empty by default. Child VMs do not inherit this capability.
+	TCPAllow []string
 	// GuestProcesses enables synchronous Ruby children in fresh Wasm sessions
 	// and cooperative Fiber tasks. No host processes are started.
 	GuestProcesses bool

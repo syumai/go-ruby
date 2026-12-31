@@ -142,6 +142,15 @@ build among these six gems. The adapters expose a subset of their Ruby APIs.
   Queries reparse serialized markup using Go HTML/XML libraries. Parser
   normalization can change markup. Full libxml2 semantics and arbitrary
   Loofah scrubbers remain unsupported.
+* `Config.TCPAllow` grants outbound TCP to exact `host:port` pairs in a
+  session. Standalone scripts read a comma-separated list from the host's
+  `GRUBY_TCP_ALLOW` at startup. The default is empty. Guest environment
+  changes and child VMs cannot grant access. A DNS name is resolved on the
+  host at connect time and non-global-unicast and private IPs are rejected.
+  An explicit literal IP grant can reach local services. Only grant trusted
+  destinations. The guest can send arbitrary bytes over these connections,
+  with up to 32 live connections per session. TLS requires a separate trust
+  store. These limits do not constrain host-native extensions.
 * Requiring `socket` enables IPv4 TCP and UDP loopback within one VM.
   Connections are limited to `localhost` and `127.0.0.1`. Binding to
   `0.0.0.0` selects guest loopback. UNIX stream pairs and named listeners

@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"syscall"
 	"strconv"
+	"strings"
 )
 
 //go:embed app.zip
@@ -72,7 +73,11 @@ func runScript(ctx context.Context, app *zip.Reader, args []string, script strin
 		}
 		limit = n
 	}
-	r, err := ruby.Run(ctx, script, ruby.Config{FS: app, MaxMemoryBytes: limit, Args: args, Stdin: os.Stdin, GuestProcesses: os.Getenv("GRUBY_GUEST_PROCESSES") == "1"})
+	var allow []string
+	if value := os.Getenv("GRUBY_TCP_ALLOW"); value != "" {
+		allow = strings.Split(value, ",")
+	}
+	r, err := ruby.Run(ctx, script, ruby.Config{TCPAllow: allow, FS: app, MaxMemoryBytes: limit, Args: args, Stdin: os.Stdin, GuestProcesses: os.Getenv("GRUBY_GUEST_PROCESSES") == "1"})
 	fmt.Print(r.Stdout)
 	fmt.Fprint(os.Stderr, r.Stderr, r.Exception)
 	if err != nil {

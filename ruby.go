@@ -71,6 +71,7 @@ func newTemplate(ctx context.Context, cfg Config, rack fs.FS) (*Template, error)
 	}
 	cfg.Databases = maps.Clone(cfg.Databases)
 	cfg.Env = append([]string(nil), cfg.Env...)
+	cfg.TCPAllow = append([]string(nil), cfg.TCPAllow...)
 	cfg.LoadPaths = append([]string(nil), cfg.LoadPaths...)
 	cfg.Args = append([]string(nil), cfg.Args...)
 	img, err := internal.BootImage(ctx, cfg.Env, cfg.MaxMemoryBytes, rack)
@@ -96,6 +97,10 @@ func newSession(ctx context.Context, cfg Config, img *internal.Image) (*Session,
 	}
 	s.vm.SetDatabases(cfg.Databases)
 	s.vm.SetSendMail(cfg.SendMail)
+	if err := s.vm.SetTCPAllow(cfg.TCPAllow); err != nil {
+		s.vm.Release()
+		return nil, err
+	}
 	if cfg.DataDir != "" {
 		if err := s.vm.MountData(cfg.DataDir); err != nil {
 			s.vm.Release()
@@ -121,6 +126,9 @@ func newSession(ctx context.Context, cfg Config, img *internal.Image) (*Session,
 			fmt.Fprintf(&setup, "srand(0x%x);", seed)
 		}
 		setup.WriteString("require '/usr/local/lib/ruby/4.1.0/session.rb';")
+		if len(cfg.TCPAllow) > 0 {
+			setup.WriteString("require 'gruby_socket/external';")
+		}
 		if cfg.GuestProcesses {
 			s.child = guestRunner(cfg)
 			setup.WriteString("require '/usr/local/lib/ruby/4.1.0/gruby_process.rb';")

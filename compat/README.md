@@ -263,6 +263,14 @@ diagnose every pinned ffi file in its own VM, run
 `results.json` are under `bin/gemtests/ffi.{link,load}.files/`. These
 extra runs do not alter the combined result, exit status or checklist.
 
+External TCP is disabled during upstream tests by default. To exercise
+RBS's live HTTP, HTTPS and DNS connections, supply a public PEM CA bundle
+with `python3 -B compat/gem_suites.py --rbs-network /etc/ssl/cert.pem rbs`.
+This embeds only certificate blocks and records the grants in each RBS
+result. Only RBS receives access to `www.ruby-lang.org:80`,
+`www.ruby-lang.org:443` and `8.8.8.8:53`. Results depend on connectivity.
+The runner ignores any inherited `GRUBY_TCP_ALLOW`.
+
 The suite runner sets `GRUBY_GUEST_PROCESSES=1` on the packaged script.
 This enables the experimental `ruby.Config.GuestProcesses` option. Ruby
 children run synchronously in fresh Wasm sessions with private copies of the

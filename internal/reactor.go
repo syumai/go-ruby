@@ -54,6 +54,8 @@ func (r *Reactor) call(ctx context.Context, fn func() (string, error)) (result s
 		}
 		guest.tryFlock = r.tryFlock
 		defer func() { guest.tryFlock = nil }()
+		guest.tcp.ctx = ctx
+		defer func() { guest.tcp.ctx = nil }()
 		guest.db.ctx = ctx
 		defer func() { guest.db.ctx = nil }()
 	}

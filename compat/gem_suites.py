@@ -158,6 +158,7 @@ def run_rbs(row, root, pattern, binary, log, timeout, jobs=1):
             try:
                 proc = subprocess.run([binary, "rbs", row["version"], mode, pattern, *batch],
                                       env=dict(os.environ, GRUBY_GUEST_PROCESSES="1",
+                                               GRUBY_TCP_ALLOW=",".join(row.get("tcp_allow", [])),
                                                GRUBY_MAX_MEMORY=str(row["max_memory"])),
                                       stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
                 result["exit"] = proc.returncode
@@ -229,7 +230,7 @@ def isolate_ffi(row, root, pattern, binary, timeout):
     (directory / "results.json").write_text(json.dumps(results, indent=2) + "\n")
 
 
-def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_modes=False):
+def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_modes=False, rbs_network=None):
     repo, tag, pattern, digest, count = RELEASES[name]
     rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
                  max_memory=1 << 30, passed=False) for m in ("link", "load")]
@@ -251,6 +252,17 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_mo
                 # Its selectable stream specs negotiate TLS 1.2 and 1.3.
                 gems.append("openssl@" + RELEASES["openssl"][1][1:])
             if name == "rbs":
+                if rbs_network:
+                    import ssl
+                    certs = re.findall(rb"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----",
+                                       rbs_network.read_bytes())
+                    if not certs:
+                        raise ValueError("missing PEM certificates")
+                    for cert in certs:
+                        ssl.PEM_cert_to_DER_cert(cert.decode("ascii"))
+                    (root / "rbs-roots.pem").write_bytes(b"\n".join(certs) + b"\n")
+                    for row in rows:
+                        row["tcp_allow"] = ["www.ruby-lang.org:80", "www.ruby-lang.org:443", "8.8.8.8:53"]
                 import rbs_mirror
                 rbs_mirror.stage(root, REPORT)
                 # The CLI tests run bundle install in nested temporary projects.
@@ -347,7 +359,10 @@ def main():
                         help="build and run link and load concurrently (RBS jobs apply per mode)")
     parser.add_argument("--rbs-jobs", type=int, default=1,
                         help="number of independent RBS batch VMs to run concurrently")
+    parser.add_argument("--rbs-network", type=Path, metavar="CA_FILE",
+                        help="allow the three external RBS TCP endpoints and embed public PEM roots")
     args = parser.parse_args()
+    os.environ.pop("GRUBY_TCP_ALLOW", None)
     if args.rbs_jobs < 1:
         parser.error("--rbs-jobs must be positive")
     names = args.gems or list(RELEASES)
@@ -368,7 +383,7 @@ def main():
                 dependencies = Path(tmp) / name
                 layout = ["-gem-home"] if name == "rbs" else []
                 subprocess.run([GRUBY, "gem", "install", *layout, "-dir", dependencies, manifest], check=True)
-            results = run(name, dependencies, args.timeout, args.seed, args.isolate_ffi, args.rbs_jobs, args.parallel_modes)
+            results = run(name, dependencies, args.timeout, args.seed, args.isolate_ffi, args.rbs_jobs, args.parallel_modes, args.rbs_network)
             rows.extend(results)
             print(json.dumps(results), flush=True)
             (REPORT / f"{name}.json").write_text(json.dumps(results, indent=2) + "\n")
