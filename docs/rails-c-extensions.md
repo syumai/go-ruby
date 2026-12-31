@@ -1285,6 +1285,26 @@ LP64、JRuby 固有の条件によるスキップがある。
 `--audit --compare --compare-cases`、`make test`、`make compat`（67/67）、
 Nokogiri 個別試験、Rails 統合試験（各モード 19 件と Active Support、Active Record）が通過した。
 
+### RBS の RubyGems ソース参照
+
+`56a9c40` で RBS 4.4.1 の上流 238 ファイルを変更・除外せず、
+link、load で各 33 グループに分けて再実行した。各 4,798 件、78,059 アサーション、
+**4,732 件成功**、失敗なし、5 件エラー、61 件省略。
+全グループでネイティブ登録と全ファイルの読み込みを確認した。
+RBS の上流 42 ファイルに加え、同時に組み込む Prism 120 ファイル、
+io-console 3 ファイル、OpenSSL 57 ファイルも無変更。
+
+上流の RubyGems が読むゲストの `/tmp/.gemrc` にローカルソースを設定した。
+ミラーに[固定版の fileutils と rubygems-update](../compat/gemext/rbs-catalog.txt)
+を追加し、ゲストの Gem ホームへのインストールと分離した。
+`test_latest_rubygems_version`、`test_latest_spec_for`、`test_latest_version_for`
+が成功した。ここでいう最新版はミラー内の最新版であり、外部ネットワークは使用しない。
+
+Nokogiri は `5300186`、他の 11 件は `2b165db` の結果を使用した。
+各モードで **38,706 件中 38,449 件成功**、3 件失敗、14 件エラー、
+237 件スキップ・省略、3 件保留。`--audit --compare --compare-cases`、
+`make test`、`make compat`（67/67）が通過した。
+
 ### 上流テストの最新集計
 
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
@@ -1300,7 +1320,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [x] io-console 0.9.6 | 9 / 0 / 0 / 0 / 0 | 9 / 0 / 0 / 0 / 0 |
 | [ ] openssl 4.1.0 | 688 / 1 / 2 / 2 / 0 | 688 / 1 / 2 / 2 / 0 |
 | [ ] prism 2.3.0 | 22623 / 1 / 0 / 0 / 0 | 22623 / 1 / 0 / 0 / 0 |
-| [ ] rbs 4.4.1 | 4798 / 0 / 8 / 61 / 0 | 4798 / 0 / 8 / 61 / 0 |
+| [ ] rbs 4.4.1 | 4798 / 0 / 5 / 61 / 0 | 4798 / 0 / 5 / 61 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 5054 / 1 / 0 / 0 / 1 | 5054 / 1 / 0 / 0 / 1 |
@@ -1317,7 +1337,7 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 - **msgpack** は [上流の spec](https://github.com/msgpack/msgpack-ruby/blob/v1.8.8/spec/msgpack_spec.rb#L119) に無条件の `skip` がある。未変更のままでは保留 0 件にならない。
 - **bigdecimal** では wasm32 の指数範囲を超える演算にエラーが出る。上流は `EXPONENT_MAX` の値によって 1 件を省略する。
 - **prism** は各 2,530,034 アサーションを完走。正規表現のコメント中の非 ASCII 文字をめぐり、parse.y と Prism が返すエンコーディングが異なる。同じ [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) がホスト版 CRuby 4.1.0 と Prism 2.3.0 でも失敗した。
-- **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。外部通信・名前解決で 6 件、OpenSSL の AES-GCM と keylog_cb で 2 件のエラーが残る。
+- **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。外部通信・名前解決（Net::HTTP、URI.open、Resolv::DNS）で 3 件、OpenSSL の AES-GCM と keylog_cb で 2 件のエラーが残る。
 - **ffi** は go-ruby `bea3d4e` で上流 255 ファイルの一致を確認した。
   上流の GNUmakefile で事前にビルドし、テスト用の 14 オブジェクトを組み込んだ。
   ゲストは上流の MAKE 設定を通して引数、入力と生成物のハッシュを照合する。
