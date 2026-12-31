@@ -1,6 +1,6 @@
 require "sqlite3"
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("sqlite3") == "2.12.0"
-%w[open prepare step bind errmsg errcode_ set_busy_timeout backup_init register_function register_collation callback_step callback_batch authorized_prepare].each do |op|
+%w[open prepare step bind receive supply errmsg errcode_ set_busy_timeout backup_init register_function register_collation callback_step callback_batch authorized_prepare].each do |op|
   raise op unless SQLite3::NativeMemory.method(op).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
 db = SQLite3::Database.new(":memory:")
@@ -144,6 +144,45 @@ rescue RuntimeError => ex
   raise unless ex.message == "guest error 9"
 end
 raise unless db.get_first_value("select double_it(3)") == 6
+# Exercise both directions of the callback copy across guest GC, including
+# embedded NULs, multiple columns, and an exception before SQLite resumes.
+large = "猫\0" * 32768
+binary = SQLite3::Blob.new("\xff\0".b * 65536)
+db.define_function("large_identity") do |value|
+  raise unless value.frozen?
+  GC.start
+  value
+end
+row = db.get_first_row("select large_identity(?), large_identity(?)", [large, binary])
+raise unless row == [large, binary] && row.all?(&:frozen?)
+raise unless row.map(&:encoding) == [Encoding::UTF_8, Encoding::BINARY]
+db.define_function("large_failure") { |value| raise "large failure" if value == large }
+begin
+  db.get_first_value("select large_failure(?)", [large])
+  raise "lost exception"
+rescue RuntimeError => ex
+  raise unless ex.message == "large failure"
+end
+db.define_function("too_large") { "x" * (8 * 1024 * 1024 + 1) }
+begin
+  db.get_first_value("select too_large()")
+  raise "oversized result accepted"
+rescue SQLite3::SQLException => ex
+  raise unless ex.message.include?("oversized")
+end
+db.create_aggregate("large_aggregate", 1) do
+  step { |ctx, value| ctx[:value] = value }
+  finalize { |ctx| ctx.result = ctx[:value] }
+end
+raise unless db.get_first_value("select large_aggregate(?)", [large]) == large
+db.define_function("large_text") { "z" * 90000 }
+raise unless db.execute_batch2("select large_text()") == [["z" * 90000]]
+raise unless db.get_first_value("select large_text()") == "z" * 90000
+begin
+  SQLite3::NativeMemory.supply(db.native_id, large)
+  raise "accepted an unsolicited result"
+rescue SQLite3::SQLException
+end
 stale = db.prepare("select ?")
 stale.bind_params(1)
 raise unless stale.expanded_sql == "select 1"

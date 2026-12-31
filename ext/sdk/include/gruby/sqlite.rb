@@ -130,6 +130,19 @@ module SQLite3
         @instances = {}
         @next = 0
       end
+      # Opaque handles stay rooted in the guest for this evaluation. The
+      # synchronous copy never retains a pointer into the guest across GC.
+      Buffer = Struct.new(:bytes)
+      def __sql_receive(length, text)
+        bytes = "\0".b * length
+        NativeMemory.receive(@db.native_id, bytes)
+        bytes.force_encoding(Encoding::UTF_8) if text
+        @transferred = true
+        Buffer.new(bytes)
+      end
+      def transferred? = @transferred
+      def unwrap(item) = Buffer === item ? item.bytes : item
+      def arguments(args) = args.map! { |item| unwrap(item) }
       def clear = @instances.clear
       def __sql_new(slot)
         id = (@next += 1)
@@ -137,17 +150,17 @@ module SQLite3
         id
       end
       def __sql_step(id, args)
-        @instances.fetch(id).step(*args.each(&:freeze))
+        @instances.fetch(id).step(*arguments(args).each(&:freeze))
         nil
       end
       def __sql_final(id)
         result = @instances.delete(id).finalize
         @db.send(:__sql_result, result)
       end
-      def __sql_compare(...) = @db.send(:__sql_compare, ...)
-      def __sql_function(...) = @db.send(:__sql_function, ...)
-      def __sql_authorize(...) = @db.send(:__sql_authorize, ...)
-      def __sql_trace(...) = @db.send(:__sql_trace, ...)
+      def __sql_compare(slot, a, b) = @db.send(:__sql_compare, slot, unwrap(a), unwrap(b))
+      def __sql_function(slot, args) = @db.send(:__sql_function, slot, arguments(args))
+      def __sql_authorize(*args) = @db.send(:__sql_authorize, *arguments(args))
+      def __sql_trace(sql) = @db.send(:__sql_trace, unwrap(sql))
     end
     def evaluation = Evaluation.new(self, @handlers)
     def collation(name, comparator)
@@ -186,8 +199,9 @@ module SQLite3
       __sql_result(result)
     end
     def __sql_result(result)
+      result = result.b if SQLite3::Blob === result
+      return NativeMemory.supply(@native_id, result) if String === result && result.bytesize > 24576
       case result
-      when SQLite3::Blob then result.b
       when nil, Float, String then result
       when Integer then result.bit_length > 63 ? result.to_f : result
       else raise RuntimeError, "can't return #{result.class}"
@@ -195,7 +209,16 @@ module SQLite3
     end
     def exec_batch(sql, hashes)
       frame = evaluation
-      NativeMemory.callback_batch(@native_id, sql, frame, callback_mask | (hashes ? 4 : 0))
+      rows = NativeMemory.callback_batch(@native_id, sql, frame, callback_mask | (hashes ? 4 : 0))
+      return rows unless frame.transferred?
+      rows.each do |row|
+        if Hash === row
+          row.transform_keys! { |key| frame.unwrap(key) }
+          row.transform_values! { |value| frame.unwrap(value) }
+        else
+          frame.arguments(row)
+        end
+      end
     ensure
       frame&.clear
     end
@@ -360,6 +383,7 @@ module SQLite3
       frame = @connection.evaluation unless mask.zero?
       row = frame ? NativeMemory.callback_step(handle, frame, mask) : NativeMemory.step(handle)
       row&.map! do |item|
+        item = frame.unwrap(item) if frame
         if String === item && item.encoding == Encoding::UTF_8 && Encoding.default_internal
           item = item.encode(Encoding.default_internal)
         end

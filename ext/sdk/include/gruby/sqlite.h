@@ -18,7 +18,19 @@ extern uintptr_t gr_backup_step(void *, uintptr_t);
 extern uintptr_t gr_backup_remaining(void *);
 extern uintptr_t gr_backup_pagecount(void *);
 extern void gr_backup_finish(void *);
+// Only a suspended SQLite worker owns these buffers. A nested synchronous
+// call copies bytes while its guest memory mapping is valid.
+#define G_SQL_TRANSFER_LIMIT (8u << 20)
 typedef struct {
+  const char *source;
+  size_t length, remaining;
+  struct g_value result;
+  bool accepting;
+} g_sql_transfer;
+static _Thread_local g_sql_transfer *g_transfer;
+static _Thread_local VALUE g_trace_handler, g_authorizer, g_dispatcher;
+typedef struct {
+  g_sql_transfer transfers[G_DB_COUNT];
   int64_t db_ids[G_DB_COUNT], stmt_ids[G_STMT_COUNT];
   int64_t backup_ids[G_BACKUP_COUNT];
   sqlite3BackupRuby backups[G_BACKUP_COUNT];
@@ -137,11 +149,58 @@ char gr_sql_tag(uintptr_t v) { return TYPE((VALUE)v); }
 int gr_sql_enc(uintptr_t v) { return g_string((VALUE)v)->encoding; }
 long gr_sql_len(uintptr_t v) { return RSTRING_LEN((VALUE)v); }
 char *gr_sql_ptr(uintptr_t v) { return RSTRING_PTR((VALUE)v); }
+static g_sql_transfer *g_sql_pending(VALUE id) {
+  g_sql *state = g_sql_state();
+  int64_t key = NUM2LL(id);
+  for (int i = 0; i < G_DB_COUNT; i++)
+    if (key > 0 && (state->callback_active & (1u << i)) && state->db_ids[i] == key)
+      return &state->transfers[i];
+  rb_raise(SQL_ERROR, "no suspended SQLite callback");
+}
+static VALUE g_sql_receive(VALUE mod, VALUE id, VALUE buffer) {
+  g_sql_transfer *t = g_sql_pending(id);
+  rb_str_modify(buffer);
+  if (!t->source || !buffer->borrowed || buffer->len != t->length)
+    rb_raise(SQL_ERROR, "unexpected SQLite callback buffer");
+  memcpy(buffer->ptr, t->source, t->length);
+  t->source = NULL;
+  return Qnil;
+}
+static VALUE g_sql_supply(VALUE mod, VALUE id, VALUE value) {
+  g_sql_transfer *t = g_sql_pending(id);
+  Check_Type(value, T_STRING);
+  if (!t->accepting || t->result.ptr || !value->borrowed ||
+      value->len > G_SQL_TRANSFER_LIMIT || value->len > t->remaining)
+    rb_raise(SQL_ERROR, "invalid or oversized SQLite callback result");
+  char *copy = malloc(value->len + 1);
+  if (!copy)
+    g_fail();
+  memcpy(copy, value->ptr, value->len);
+  copy[value->len] = 0;
+  t->remaining -= value->len;
+  t->result = (struct g_value){.type = T_STRING, .ptr = copy,
+      .len = value->len, .capacity = value->len, .encoding = value->encoding};
+  return Qnil;
+}
+static VALUE g_sql_string(const char *p, long n, bool text) {
+  if (g_transfer && n > 0 && (size_t)n + gruby_sdk_state.offset > 24576) {
+    if (!p || n > G_SQL_TRANSFER_LIMIT || (size_t)n > g_transfer->remaining)
+      g_fail();
+    g_transfer->remaining -= n;
+    g_transfer->source = p;
+    g_transfer->length = n;
+    VALUE ref = rb_funcall(g_dispatcher, "__sql_receive", 2, g_num(n), text ? Qtrue : Qfalse);
+    if (g_transfer->source || TYPE(ref) != 'o')
+      g_fail();
+    return ref;
+  }
+  return text ? rb_utf8_str_new(p, n) : rb_str_new(p, n);
+}
 uintptr_t gr_sql_text(const char *p, long n) {
-  return (uintptr_t)rb_utf8_str_new(p, n);
+  return (uintptr_t)g_sql_string(p, n, true);
 }
 uintptr_t gr_sql_blob(const char *p, long n) {
-  return (uintptr_t)rb_str_new(p, n);
+  return (uintptr_t)g_sql_string(p, n, false);
 }
 uintptr_t gr_sql_array(long n, const uintptr_t *items) {
   VALUE out = rb_ary_new2(n);
@@ -323,7 +382,7 @@ static VALUE g_sql_open(VALUE mod) {
                        Qnil);
     sqlite3_limit(d->db, SQLITE_LIMIT_COLUMN, 256);
     sqlite3_limit(d->db, SQLITE_LIMIT_ATTACHED, 0);
-    sqlite3_limit(d->db, SQLITE_LIMIT_LENGTH, 65535);
+    sqlite3_limit(d->db, SQLITE_LIMIT_LENGTH, G_SQL_TRANSFER_LIMIT);
     if (sqlite3_exec(d->db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL) !=
             SQLITE_OK ||
         sqlite3_set_authorizer(d->db, g_sql_auth, d) != SQLITE_OK) {
@@ -447,7 +506,6 @@ static VALUE g_sql_database_name(VALUE mod, VALUE stmt, VALUE index) {
   return (VALUE)call_database_name((uintptr_t)stmt, (uintptr_t)index);
 }
 extern void gr_sql_trace(sqlite3Ruby *, uintptr_t);
-static _Thread_local VALUE g_trace_handler, g_authorizer, g_dispatcher;
 extern int gr_sql_create_aggregate(sqlite3 *, const char *, int, uintptr_t);
 extern int gr_sql_create_function(sqlite3 *, const char *, int, int, uintptr_t);
 extern uintptr_t gr_sql_batch(uintptr_t, uintptr_t, uintptr_t);
@@ -505,16 +563,20 @@ uintptr_t gr_sql_agg_step(uintptr_t id, uintptr_t args) {
   rb_funcall(g_dispatcher, "__sql_step", 2, g_num(id), (VALUE)args);
   return 0;
 }
-uintptr_t gr_sql_agg_final(uintptr_t id) {
-  if (!g_dispatcher)
+static uintptr_t g_sql_invoke_result(const char *name, uintptr_t slot, VALUE params) {
+  if (!g_dispatcher || !g_transfer)
     g_fail();
-  return (uintptr_t)rb_funcall(g_dispatcher, "__sql_final", 1, g_num(id));
+  g_transfer->accepting = true;
+  VALUE args[] = {g_num(slot), params};
+  VALUE reply = rb_funcallv(g_dispatcher, name, params ? 2 : 1, args);
+  g_transfer->accepting = false;
+  return (uintptr_t)(g_transfer->result.ptr ? &g_transfer->result : reply);
+}
+uintptr_t gr_sql_agg_final(uintptr_t id) {
+  return g_sql_invoke_result("__sql_final", id, NULL);
 }
 uintptr_t gr_sql_apply(uintptr_t slot, uintptr_t params) {
-  if (!g_dispatcher)
-    g_fail();
-  return (uintptr_t)rb_funcall(g_dispatcher, rb_intern("__sql_function"), 2,
-                               g_num(slot), (VALUE)params);
+  return g_sql_invoke_result("__sql_function", slot, (VALUE)params);
 }
 static _Thread_local int g_callback_failed;
 
@@ -531,6 +593,13 @@ uintptr_t gr_sql_invoke(uintptr_t receiver, const char *method, int n,
   return (uintptr_t)rb_funcallv((VALUE)receiver, n == 1 ? "__sql_trace" : "__sql_authorize", n, values);
 }
 
+static void g_sql_clear_transfer(void) {
+  if (g_transfer) {
+    // Upstream passes SQLITE_TRANSIENT, so SQLite has copied the bytes.
+    free(g_transfer->result.ptr);
+    *g_transfer = (g_sql_transfer){.remaining = g_transfer->remaining};
+  }
+}
 // A guest raise, throw, cancellation or wire overflow must never longjmp
 // across sqlite3_step. Return through SQLite, then unwind the SDK frame.
 uintptr_t gr_sql_protect(uintptr_t (*body)(uintptr_t), uintptr_t data, int *failed) {
@@ -542,10 +611,12 @@ uintptr_t gr_sql_protect(uintptr_t (*body)(uintptr_t), uintptr_t data, int *fail
   gruby_sdk_state.guard = &guard;
   if (setjmp(guard)) {
     gruby_sdk_state.guard = previous;
+    g_sql_clear_transfer();
     *failed = g_callback_failed = 1;
     return 0;
   }
   uintptr_t result = body(data);
+  g_sql_clear_transfer();
   gruby_sdk_state.guard = previous;
   return result;
 }
@@ -577,6 +648,11 @@ static sqlite3Ruby *g_sql_enter(g_sql *state, sqlite3 *conn) {
     state->callback_active |= 1u << i;
     state->owner[i] = &gruby_sdk_state;
     g_callback_failed = 0;
+    if (g_dispatcher) {
+      g_transfer = &state->transfers[i];
+      // Bound total copies per statement step or batch, including nested SQL functions.
+      g_transfer->remaining = 4 * G_SQL_TRANSFER_LIMIT;
+    }
     db->authorizer = g_authorizer;
     if (g_trace_handler)
       gr_sql_trace(db, (uintptr_t)g_trace_handler);
@@ -587,6 +663,8 @@ static sqlite3Ruby *g_sql_enter(g_sql *state, sqlite3 *conn) {
 static void g_sql_leave(g_sql *state, sqlite3Ruby *db) {
   if (g_trace_handler)
     gr_sql_trace(db, 0);
+  g_sql_clear_transfer();
+  g_transfer = NULL;
   db->authorizer = Qnil;
   state->callback_active &= ~(1u << (db - state->dbs));
   state->owner[db - state->dbs] = NULL;
@@ -604,12 +682,9 @@ int gr_sql_prepare_v2(sqlite3 *conn, const char *sql, int n,
   return status;
 }
 int gr_sql_step(sqlite3_stmt *stmt) {
-  if (!g_dispatcher)
-    return sqlite3_step(stmt);
-  g_sql *state = g_sql_state();
-  sqlite3Ruby *db = g_sql_enter(state, sqlite3_db_handle(stmt));
   int status = sqlite3_step(stmt);
-  g_sql_leave(state, db);
+  if (g_callback_failed)
+    g_fail();
   return status;
 }
 static void g_sql_callbacks(VALUE dispatcher, VALUE flags) {
@@ -640,7 +715,22 @@ static VALUE g_sql_callback_batch(VALUE mod, VALUE db, VALUE sql, VALUE owner, V
 }
 static VALUE g_sql_callback_step(VALUE mod, VALUE stmt, VALUE owner, VALUE flags) {
   g_sql_callbacks(owner, flags);
-  return step(stmt);
+  g_sql *state = g_sql_state();
+  // Keep the connection reserved through upstream column conversion.
+  // A guest allocation can run a finalizer while column pointers are live.
+  sqlite3Ruby *db = g_sql_enter(state, g_sql_stmt(stmt)->db->db);
+  jmp_buf guard;
+  jmp_buf *previous = gruby_sdk_state.guard;
+  gruby_sdk_state.guard = &guard;
+  if (setjmp(guard)) {
+    gruby_sdk_state.guard = previous;
+    g_sql_leave(state, db);
+    g_fail();
+  }
+  VALUE row = step(stmt);
+  gruby_sdk_state.guard = previous;
+  g_sql_leave(state, db);
+  return row;
 }
 static VALUE g_sql_authorized_prepare(VALUE mod, VALUE db, VALUE sql, VALUE auth) {
   g_authorizer = auth;
@@ -818,6 +908,8 @@ void Init_gruby_sqlite(void) {
   G_SQL_METHOD(error_offset, 1);
   G_SQL_METHOD(prepare, 2);
   G_SQL_METHOD(bind, 3);
+  G_SQL_METHOD(receive, 2);
+  G_SQL_METHOD(supply, 2);
   G_SQL_METHOD(close_stmt, 1);
   if (call_memused)
     G_SQL_METHOD(memused, 1);
