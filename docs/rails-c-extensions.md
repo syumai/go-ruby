@@ -1164,6 +1164,32 @@ sqlite3 は `81491a0`、残る 11 件は `828c8b4` の結果を使用した。
 各モード合計で 38,703 件中 **38,368 件成功**、18 件失敗、47 件エラー、
 267 件スキップ・省略、3 件保留。比較監査で新たな失敗・エラーはなかった。
 
+### WASI 上の GC 圧縮とゲストのスレッド ID
+
+go-ruby `599751f`、ruby-wasm `8779562`、rubywasm2go `705cfdc` の公開ランタイムで
+13 Gem の上流テストを変更・独自除外なしで再実行した。
+両モードで各 588 ファイルを読み込み、上流 C 拡張の対象 676 ファイルが無変更であることを確認した。
+各モードで **38,706 件中 38,402 件成功**、18 件失敗、40 件エラー、
+243 件スキップ・省略、3 件保留。date、io-console、json の 3 件が全件成功した。
+
+`13a324e` では生存中の協調スレッドが WASI の実行スレッドの ID を共有し、
+終了後に `nil` を返すようにした。RBS のエラーが 36 件から 35 件に減った。
+`system` と `spawn` は出力先の数値指定にも対応した。Git のテストは
+`2 => IO::NULL` を処理できるようになったが、ゲストに git がなくエラーが残る。
+
+CRuby の移動 GC をシングルスレッドのリアクターで同期実行するようにした。
+圧縮中はオブジェクトの移動と参照更新が終わるまで Ruby の実行を再開しない。
+ホストのシグナルやメモリ保護を使わない。マルチスレッドの Wasm は対象外。
+
+- RBS の GC 関連 6 件が成功し、エラーは 29 件に減った。全 238 ファイルで 77,934 アサーション。
+- json のコールバック内圧縮 2 件、sqlite3 の 6 件、Nokogiri の 16 件がスキップから成功に変わった。
+- ffi は GC 圧縮の有無で定義が変わる 3 件も実行し、成功した。
+
+`--audit --compare --compare-cases` で前回および圧縮対応直前の全件結果を照合し、
+新たな失敗・エラーがないことを確認した。`npm test`、`make verify`、
+`sh scripts/verify-runtime.sh`、`make test`、`make compat`（67/67）、
+Rails の C 拡張統合試験（各モード 19 件、Active Support、Active Record）も通過した。
+
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
 両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
@@ -1173,28 +1199,28 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | --- | --- | --- |
 | [x] date 3.7.1 | 168 / 0 / 0 / 0 / 0 | 168 / 0 / 0 / 0 / 0 |
 | [ ] bigdecimal 4.1.4 | 286 / 0 / 7 / 1 / 0 | 286 / 0 / 7 / 1 / 0 |
-| [ ] json 3.3.2 | 742 / 0 / 0 / 2 / 0 | 742 / 0 / 0 / 2 / 0 |
+| [x] json 3.3.2 | 742 / 0 / 0 / 0 / 0 | 742 / 0 / 0 / 0 / 0 |
 | [x] io-console 0.9.6 | 9 / 0 / 0 / 0 / 0 | 9 / 0 / 0 / 0 / 0 |
 | [ ] openssl 4.1.0 | 688 / 1 / 2 / 2 / 0 | 688 / 1 / 2 / 2 / 0 |
 | [ ] prism 2.3.0 | 22623 / 1 / 0 / 0 / 0 | 22623 / 1 / 0 / 0 / 0 |
-| [ ] rbs 4.4.1 | 4798 / 14 / 36 / 61 / 0 | 4798 / 14 / 36 / 61 / 0 |
+| [ ] rbs 4.4.1 | 4798 / 14 / 29 / 61 / 0 | 4798 / 14 / 29 / 61 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
-| [ ] ffi 1.17.4 | 5051 / 1 / 0 / 0 / 1 | 5051 / 1 / 0 / 0 / 1 |
+| [ ] ffi 1.17.4 | 5054 / 1 / 0 / 0 / 1 | 5054 / 1 / 0 / 0 / 1 |
 | [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
-| [ ] nokogiri 1.20.0 | 3085 / 0 / 2 / 147 / 0 | 3085 / 0 / 2 / 147 / 0 |
-| [ ] sqlite3 2.12.0 | 465 / 1 / 0 / 44 / 0 | 465 / 1 / 0 / 44 / 0 |
+| [ ] nokogiri 1.20.0 | 3085 / 0 / 2 / 131 / 0 | 3085 / 0 / 2 / 131 / 0 |
+| [ ] sqlite3 2.12.0 | 465 / 1 / 0 / 38 / 0 | 465 / 1 / 0 / 38 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
 個々の呼び出しでは上表の範囲で Wasm・Ruby・Go への委譲がある。
 上流の条件分岐で WASI 上に定義されないテスト、実端末や OS スレッドの動作は保証しない。
 date のアサーションは各 162,807 件、io-console は各 32 件。
 
-- **json** は GC 圧縮を要求する 2 件を上流が省略した。WASI では CRuby が必要とするメモリ保護機能を利用できない。
+- **json** は GC 圧縮中の生成・解析コールバックを含む 742 件、4,760 アサーションが成功した。
 - **msgpack** は [上流の spec](https://github.com/msgpack/msgpack-ruby/blob/v1.8.8/spec/msgpack_spec.rb#L119) に無条件の `skip` がある。未変更のままでは保留 0 件にならない。
 - **bigdecimal** では wasm32 の指数範囲を超える演算にエラーが出る。上流は `EXPONENT_MAX` の値によって 1 件を省略する。
 - **prism** は各 2,530,034 アサーションを完走。正規表現のコメント中の非 ASCII 文字をめぐり、parse.y と Prism が返すエンコーディングが異なる。同じ [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) がホスト版 CRuby 4.1.0 と Prism 2.3.0 でも失敗した。
-- **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。Git を使う依存関係の解決、GC 圧縮、OpenSSL、ソケットなどに失敗が残る。
+- **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。Git を使う依存関係の解決、OpenSSL、ソケットなどに失敗が残る。
 - **ffi** は go-ruby `bea3d4e` で上流 255 ファイルの一致を確認した。
   上流の GNUmakefile で事前にビルドし、テスト用の 14 オブジェクトを組み込んだ。
   ゲストは上流の MAKE 設定を通して引数、入力と生成物のハッシュを照合する。
@@ -1210,14 +1236,14 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
   ClosureTest.c のコールバックは構造体の値渡し、関数の受け渡し、ポインタの同一性に対応。
   Fiddle 1.1.9 の上流 ffi バックエンドを使用し、ホストのアドレスをゲストに公開しない。
   上流の `FFI_TEST_GC=true` を有効にして既定で除外される 3 件も実行した。
-  両モードで全 37 ファイルの一括読み込みが完了し、各 5,051 件中 5,049 件成功、
+  両モードで全 37 ファイルの一括読み込みが完了し、各 5,054 件中 5,052 件成功、
   1 件失敗、保留 1 件。凍結済みの ffi 定義や構造体をゲスト VM 間で引き継ぎ、
   Ractor 関連 14 件が通過した。型とレイアウトの情報を CRuby が管理する TypedData に移し、
   ObjectSpace.memsize_of の 6 件も通過した。残る失敗は埋め込み用の拡張をビルドする 1 件。
   `Process.wait` と標準出力・標準エラーのファイル転送を通過した。子 VM が `extconf.rb` で
   `mkmf` を読み込めず、ゲスト内で `make` によるビルドもできない。fork が 1 件保留。
-  [個別診断](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles)
-  `--isolate-ffi` でも両モードで 37 ファイルを読み込み、同じ件数を確認した。
+  圧縮対応前の [個別診断](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles)
+  `--isolate-ffi` では両モードで 37 ファイル、各 5,051 件を確認した。
   32 ファイルが全件通過。fork、gc_compact、io は実行 0 件で、合格には含めていない。
   個別診断は一括実行の集計に加えていない。
 - **nio4r** は go-ruby `6f4bcb5` で両モードとも全 8 ファイルを読み込み、各 114 件中 108 件に成功した。
@@ -1236,8 +1262,8 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 
 ```sh
 make gruby
-python3 compat/gem_suites.py --timeout 2400 --rbs-jobs 3 --parallel-modes --seed 60866 \
+python3 compat/gem_suites.py --timeout 2400 --rbs-jobs 2 --parallel-modes --seed 60866 \
   date bigdecimal json io-console openssl prism rbs msgpack nio4r ffi bootsnap sqlite3
-python3 compat/gem_suites.py --timeout 1800 --parallel-modes --seed 4321 nokogiri
+python3 compat/gem_suites.py --timeout 2400 --parallel-modes --seed 4321 nokogiri
 python3 compat/gem_report.py --audit --compare
 ```
