@@ -50,6 +50,7 @@ if name == "openssl"
   else
     []
   end
+  methods.concat(%i[__parameters __parameters_progress __from_params __dh_params].map { |m| OpenSSL::PKey.method(m) })
   methods.concat(ec).concat(hpke)
   abort "wrong OpenSSL bindings" unless methods.all? { |m| m.source_location&.first == origin }
   puts "UPSTREAM_OPENSSL_BINDINGS #{(ec + hpke).map(&:name).join(' ')} #{origin}"

@@ -5,6 +5,9 @@ static inline VALUE gr_tls_string(const char *s) { return gr_ssl_new(s, strlen(s
 #define rb_str_new_cstr(s) gr_tls_string(s)
 #undef GetSSL
 #define GetSSL(obj, ptr) ((ptr) = (SSL *)(obj))
+#define ossl_pkey_wrap(key) ((VALUE)(key))
+static VALUE ossl_ssl_tmp_key(VALUE);
+EVP_PKEY *gr_tls_tmp_key(SSL *ssl) { return (EVP_PKEY *)ossl_ssl_tmp_key((VALUE)ssl); }
 VALUE gr_tls_number(int);
 #undef INT2NUM
 #define INT2NUM(n) gr_tls_number(n)

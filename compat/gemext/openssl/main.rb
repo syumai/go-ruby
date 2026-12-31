@@ -164,6 +164,17 @@ key = OpenSSL::PKey::EC.generate("prime256v1")
 other = OpenSSL::PKey::EC.generate("prime256v1")
 pub = OpenSSL::PKey.read(key.public_to_der)
 raise unless key.derive(other) == other.derive(pub)
+params = OpenSSL::PKey.generate_parameters("DH", group: "ffdhe2048")
+raise unless params.p.num_bits == 2048 && params.g.to_i == 2 && params.params_ok?
+alice = OpenSSL::PKey.generate_key(params)
+bob = OpenSSL::PKey.generate_key(OpenSSL::PKey::DH.new(params.to_der))
+raise unless alice.derive(bob) == bob.derive(alice)
+raise unless OpenSSL::PKey.generate_key("EC", ec_paramgen_curve: "prime256v1").private?
+begin
+  OpenSSL::PKey.generate_parameters("DH", group: "invalid")
+  raise "invalid group accepted"
+rescue OpenSSL::PKey::PKeyError
+end
 %i[__ec_field __ec_point __ec_operation __ec_check __ec_curves].each do |entry|
   raise unless OpenSSL::PKey.method(entry).source_location.first.include?("/gruby_entry_")
 end

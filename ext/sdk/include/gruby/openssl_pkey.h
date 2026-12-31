@@ -83,6 +83,8 @@ static VALUE g_key_snapshot(g_crypto *state, EVP_PKEY *key) {
   ERR_clear_error();
   VALUE row = rb_ary_new_from_args(5, rb_utf8_str_new_cstr(name),
                                    rb_utf8_str_new_cstr(oid), pub, priv, traditional);
+  if (type == EVP_PKEY_DH || type == EVP_PKEY_DSA)
+    rb_ary_push(row, g_param_der(key));
   g_crypto_free(state);
   return row;
 }
@@ -295,10 +297,20 @@ static VALUE g_key_param(VALUE mod, VALUE der, VALUE private_key, VALUE name) {
   ERR_clear_error();
   const unsigned char *p = (const unsigned char *)RSTRING_PTR(der);
   g_crypto *state = g_crypto_state();
-  state->key = RTEST(private_key) ? d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(der))
-                                  : d2i_PUBKEY(NULL, &p, RSTRING_LEN(der));
+  if (RB_TYPE_P(private_key, T_STRING))
+    state->key = g_load_params(private_key, der);
+  else
+    state->key = RTEST(private_key) ? d2i_AutoPrivateKey(NULL, &p, RSTRING_LEN(der))
+                                    : d2i_PUBKEY(NULL, &p, RSTRING_LEN(der));
   if (!state->key) gr_ssl_fail(0);
-  word raw = gr_key_get_param(state->key, (word)copy);
+  const char *field = RSTRING_PTR(copy);
+  word raw;
+  if (EVP_PKEY_base_id(state->key) == EVP_PKEY_DH &&
+      (!strcmp(field, "p") || !strcmp(field, "g") || !strcmp(field, "q") ||
+       !strcmp(field, "pub") || !strcmp(field, "priv")))
+    raw = gr_dh_component(state->key, field);
+  else
+    raw = gr_key_get_param(state->key, (word)copy);
   VALUE result;
   if (state->param) {
     int n = BN_num_bytes(state->param);
@@ -307,7 +319,7 @@ static VALUE g_key_param(VALUE mod, VALUE der, VALUE private_key, VALUE name) {
       gr_ssl_fail(0);
     result = rb_ary_new_from_args(1, bytes);
   } else {
-    result = (VALUE)raw;
+    result = raw ? (VALUE)raw : Qnil;
   }
   gr_ssl_reset();
   return result;

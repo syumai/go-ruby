@@ -12,7 +12,9 @@ struct gr_key_view {
   EVP_PKEY *key;
   int private_key;
 };
-#define GetPKey(obj, ptr) ((ptr) = ((struct gr_key_view *)(obj))->key)
+static char gr_base_marker;
+EVP_PKEY *gr_param_key(void);
+#define GetPKey(obj, ptr) ((ptr) = (obj) == (VALUE)&gr_base_marker ? gr_param_key() : ((struct gr_key_view *)(obj))->key)
 #undef OSSL_PKEY_IS_PRIVATE
 #define OSSL_PKEY_IS_PRIVATE(obj) (((struct gr_key_view *)(obj))->private_key)
 #undef rb_respond_to
@@ -68,7 +70,22 @@ VALUE gr_key_protect(VALUE (*)(VALUE), VALUE, int *);
 #undef rb_block_given_p
 #define rb_block_given_p() gr_key_block_given()
 #define rb_thread_call_with_gvl(fn, arg) fn(arg)
+// A parameter object enters pkey_generate through its PKey branch.
+// Compare identity only: algorithm strings are ordinary SDK values.
+
+#undef rb_obj_is_kind_of
+#define rb_obj_is_kind_of(o, klass) ((o) == (VALUE)&gr_base_marker)
 static VALUE ossl_pkey_s_generate_key(int, VALUE *, VALUE);
+static VALUE ossl_pkey_s_generate_parameters(int, VALUE *, VALUE);
+EVP_PKEY *gr_generate_parameters(VALUE name, const char **controls) {
+  struct gr_rsa_options options = {0, 0, controls};
+  VALUE args[] = {name, (VALUE)&options};
+  return (EVP_PKEY *)ossl_pkey_s_generate_parameters(2, args, Qnil);
+}
+EVP_PKEY *gr_generate_from(void) {
+  VALUE arg = (VALUE)&gr_base_marker;
+  return (EVP_PKEY *)ossl_pkey_s_generate_key(1, &arg, Qnil);
+}
 EVP_PKEY *gr_generate_rsa(VALUE name, int bits, unsigned long exponent) {
   struct gr_rsa_options options = {bits, exponent, NULL};
   VALUE args[] = {name, (VALUE)&options};

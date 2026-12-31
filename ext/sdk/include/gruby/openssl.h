@@ -508,6 +508,7 @@ static VALUE g_fips_mode(VALUE self) {
   return EVP_default_properties_is_fips_enabled(NULL) ? Qtrue : Qfalse;
 }
 #include <gruby/openssl_bn.h>
+#include <gruby/openssl_params.h>
 #include <gruby/openssl_pkey.h>
 #include <gruby/openssl_hpke.h>
 #include <gruby/openssl_ec.h>
@@ -554,6 +555,10 @@ void Init_gruby_openssl(void) {
   rb_define_singleton_method(pkey, "__ec_field", g_ec_field, 3);
   rb_define_singleton_method(pkey, "__ec_point", g_ec_point, 4);
   rb_define_singleton_method(pkey, "__ec_operation", g_ec_operation, 4);
+  rb_define_singleton_method(pkey, "__parameters", g_parameters, 3);
+  gruby_define_callback_method(pkey, "__parameters_progress", g_parameters, 3);
+  rb_define_singleton_method(pkey, "__from_params", g_key_from_params, 2);
+  rb_define_singleton_method(pkey, "__dh_params", g_dh_params, 2);
   rb_define_singleton_method(pkey, "__compare", g_key_compare, 2);
   rb_define_singleton_method(pkey, "__derive", g_key_derive, 2);
   rb_define_singleton_method(pkey, "__param", g_key_param, 3);

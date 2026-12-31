@@ -170,6 +170,11 @@ module OpenSSL::SSL
     undef_method :initialize_copy
     attr_accessor :cert, :key, :verify_mode, :verify_hostname, :cert_store, :ca_file,
                   :extra_chain_cert, :client_cert_cb, :client_ca, :session_id_context
+    attr_reader :tmp_dh
+    def tmp_dh=(value)
+      raise TypeError, "expected DH parameters" unless OpenSSL::PKey::DH === value
+      @tmp_dh = value
+    end
     attr_reader :ca_path, :min_version, :max_version
     VERSIONS = {TLS1: TLS1_VERSION, TLS1_1: TLS1_1_VERSION,
                 TLS1_2: TLS1_2_VERSION, TLS1_3: TLS1_3_VERSION}.freeze
@@ -259,6 +264,10 @@ module OpenSSL::SSL
     def to_io = @io.to_io
     def guest_readable? = !@rbuffer.empty? || (@id && native(19)) || to_io.guest_readable?
     def guest_writable? = to_io.guest_writable?
+    def tmp_key
+      fields = native(40)
+      OpenSSL::PKey.send(:from_fields, fields) if fields
+    end
     def pending = native(7)
     def ssl_version = native(8)
     def cert = @context.cert
@@ -312,6 +321,7 @@ module OpenSSL::SSL
       ctx = @context
       raise SSLError, "server name callbacks unavailable" if ctx.servername_cb
       @id = OpenSSL.__tls_open(server, ctx.cert&.to_der, ctx.key&.private_to_der, ctx.verify_mode)
+      native(41, ctx.tmp_dh&.to_der) if server
       TRANSPORTS[@id] = @io
       native(17, ctx.options)
       native(35, ctx.session_id_context) if ctx.session_id_context

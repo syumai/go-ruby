@@ -164,6 +164,23 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
       rb_ary_push(result, (VALUE)gr_cert_op(sk_X509_value(chain, j), 0, NULL, 0));
     return result;
   }
+  case 40: {
+    EVP_PKEY *gr_tls_tmp_key(SSL *);
+    gr_ssl_reset();
+    EVP_PKEY *key = gr_tls_tmp_key(ssl);
+    return key ? g_key_snapshot(g_crypto_state(), key) : Qnil;
+  }
+  case 41:
+    if (NIL_P(arg)) {
+      if (!SSL_set_dh_auto(ssl, 1)) gr_ssl_fail(0);
+    } else {
+      EVP_PKEY *key = g_load_params(rb_str_new_cstr("DH"), arg);
+      if (!SSL_set0_tmp_dh_pkey(ssl, key)) {
+        EVP_PKEY_free(key);
+        gr_ssl_fail(0);
+      }
+    }
+    return Qnil;
   case 39:
     g_store_add_crl(SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl)), arg);
     return Qnil;

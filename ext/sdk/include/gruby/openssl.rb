@@ -261,7 +261,11 @@ module OpenSSL::PKey
     end
     def get_param(name)
       name = String.try_convert(name) || raise(TypeError, "expected parameter name")
-      value = OpenSSL::PKey.__param(@private_der || public_to_der, private?, name)
+      if @parameters_der && !public? && !private?
+        value = OpenSSL::PKey.__param(@parameters_der, @type_name, name)
+      else
+        value = OpenSSL::PKey.__param(@private_der || public_to_der, private?, name)
+      end
       Array === value ? OpenSSL::BN.new(value.first, 2) : value
     rescue ArgumentError => error
       raise PKeyError, error.message
@@ -342,7 +346,7 @@ module OpenSSL::PKey
       "-----BEGIN #{label}-----\n" + [bytes].pack("m48") + "-----END #{label}-----\n"
     end
     def load_der(fields)
-      @type_name, @oid, @public_der, @private_der, @traditional = fields.map { |x| x&.freeze }
+      @type_name, @oid, @public_der, @private_der, @traditional, @parameters_der = fields.map { |x| x&.freeze }
       self
     end
   end
@@ -374,10 +378,32 @@ module OpenSSL::PKey
     def pub_key = get_param("pub")
     def priv_key = private? ? get_param("priv") : nil
   end
-  class DH < PKey; end
+  class DH < PKey
+    def p = get_param("p")
+    def g = get_param("g")
+    def q = get_param("q")
+    def pub_key = public? ? get_param("pub") : nil
+    def priv_key = private? ? get_param("priv") : nil
+    def to_der = @parameters_der.dup
+    def params_ok? = OpenSSL::PKey.__dh_params(@parameters_der, true)
+    def export = OpenSSL::PKey.__dh_params(@parameters_der, false)
+    alias to_pem export
+    alias to_s export
+  end
 
   module KeyConstructor
     def new(source, password = nil, &block)
+      if self == DH
+        source = source.to_der if source.respond_to?(:to_der)
+        if String === source && source.getbyte(0) == 0x30
+          # As in DH.new, probe DH parameter DER before generic key decoding.
+          begin
+            source = OpenSSL::PKey.__dh_params(source, false)
+          rescue ArgumentError
+            # Other DER encodings still go through the generic decoder.
+          end
+        end
+      end
       if self == RSA && String === source && source.getbyte(0) == 0x30
         fields = OpenSSL::PKey.__rsa_public(source)
         return allocate.send(:load_der, fields) if fields
@@ -415,7 +441,53 @@ module OpenSSL::PKey
     raise PKeyError, error.message
   end
 
+  def self.generate_parameters(kind, options = {}, &progress)
+    raise PKeyError, "expected key algorithm" unless String === kind
+    name = kind.upcase
+    settings = options.transform_keys(&:to_s)
+    case name
+    when "EC"
+      first = settings.delete("ec_paramgen_curve")
+      raise PKeyError, "expected named curve" unless String === first
+      second = nil
+    when "DSA"
+      first = Integer(settings.delete("dsa_paramgen_bits") || 2048)
+      second = Integer(settings.delete("dsa_paramgen_q_bits") || (first >= 2048 ? 256 : 160))
+    when "DH"
+      if settings.key?("group")
+        first = String.try_convert(settings.delete("group")) || raise(PKeyError, "expected DH group")
+        second = nil
+      else
+        first = Integer(settings.delete("dh_paramgen_prime_len") || 2048)
+        second = Integer(settings.delete("dh_paramgen_generator") || 2)
+      end
+    else
+      raise PKeyError, "unsupported parameter generation"
+    end
+    raise PKeyError, "unsupported parameter options" unless settings.empty?
+    der = if progress
+      __parameters_progress(name, first, second) do |*info|
+        progress.call(*info)
+        nil
+      end
+    else
+      __parameters(name, first, second)
+    end
+    return EC.new(EC::Group.new(der)) if name == "EC"
+    from_fields([name, nil, nil, nil, nil, der])
+  rescue ArgumentError => error
+    raise PKeyError, error.message
+  end
+
   def self.generate_key(kind, options = {}, &progress)
+    options = options.transform_keys(&:to_s)
+    if PKey === kind
+      raise PKeyError, "unsupported key options" unless options.empty?
+      return EC.generate(kind.group) if EC === kind
+      der = kind.instance_variable_get(:@parameters_der)
+      raise PKeyError, "unsupported parameters" unless der && (DH === kind || DSA === kind)
+      return from_fields(__from_params(DH === kind ? "DH" : "DSA", der))
+    end
     raise PKeyError, "expected key algorithm" unless String === kind
     if kind.upcase == "RSA"
       raise PKeyError, "unsupported key options" unless (options.keys - %w[rsa_keygen_bits rsa_keygen_pubexp]).empty?

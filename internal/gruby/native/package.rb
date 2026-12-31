@@ -180,6 +180,7 @@ def compile(root, name, ext)
         file.puts %Q{ossl_ssl.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_tls_api.h"}
         file.puts %Q{ossl_x509store.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_store_api.h"}
         file.puts %Q{ossl_hpke.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_hpke_api.h"}
+        file.puts %Q{ossl_pkey_dh.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_dh_api.h"}
         file.puts %Q{ossl_pkey_ec.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_ec_api.h"}
         file.puts %Q{ossl_pkcs12.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_pkcs12_api.h"}
         file.puts %Q{ossl_x509crl.o ossl_x509revoked.o: override CPPFLAGS += -DGR_OSSL -include "#{SDK}/include/gruby/openssl_crl_api.h"}
