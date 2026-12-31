@@ -589,8 +589,23 @@ It calls the same file's copy, comparison, ID, time, timeout and export
 methods. Ruby holds a frozen DER string and converts timestamps to and
 from seconds. Each call releases its temporary native session references.
 Changing a snapshot does not change the socket. Session data and text
-exports contain secrets. Keep them out of logs. Session caches and
-resumption across connections are not supported yet.
+exports contain secrets. Keep them out of logs.
+
+Set `SSLContext#session_cache_mode` to `SSLContext::SESSION_CACHE_CLIENT`
+before creating sockets to share a client-side libssl cache across connections
+using that context. Each connection keeps its own verification store and
+callback state. The upstream `ossl_ssl.c` methods configure the cache, read
+`session_cache_stats` and remove a cached session. The SDK resolves a guest
+snapshot to the matching cache entry before calling `session_remove`.
+The VM supports 128 client caches with up to 128 entries each. It reclaims
+unreferenced contexts on subsequent cache allocations or at VM shutdown.
+
+The SDK queues up to 64 new or removed sessions per operation and calls
+`session_new_cb` and `session_remove_cb` after libssl returns. For protocol
+errors, `SSLError#errors` contains libssl error strings captured before
+the callbacks run. Teardown does not invoke Ruby callbacks. Server-side
+caches are still per connection. Cross-connection resumption and external
+session lookup are not supported yet.
 
 The tests cover explicit trust, an untrusted peer, hostname mismatch,
 certificate expiry, missing and signed CRLs, revoked peers, callback
