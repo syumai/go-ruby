@@ -94,6 +94,13 @@ func TestDeadline(t *testing.T) {
 func TestGuestLinks(t *testing.T) {
 	s := session(t)
 	r, err := s.Eval(t.Context(), `
+		checks = Object.new.extend(FileTest)
+		raise if checks.respond_to?(:exist?) || checks.respond_to?(:directory?)
+		raise if checks.send(:exist?, "") || checks.send(:directory?, "")
+		[File, FileTest].each do |api|
+			raise if api.exist?("") || api.directory?("")
+			raise unless api.exist?(".") && api.directory?(".")
+		end
 		File.symlink("dest", "/tmp/link")
 		raise unless File.symlink?("/tmp/link") && !File.exist?("/tmp/link")
 		raise unless File.readlink("/tmp/link") == "dest"

@@ -203,6 +203,12 @@ static VALUE g_snapshot(xmlDocPtr doc, int *discarded) {
       for (xmlNodePtr node = doc->children; node; node = node->next) {
         if (node != root && node->type != XML_COMMENT_NODE && node->type != XML_PI_NODE)
           continue;
+        // In recovery mode a misplaced XML declaration is a PI. Keep it
+        // away from byte zero so a reparse does not consume it as a prolog.
+        if (!n && node->type == XML_PI_NODE && xmlStrEqual(node->name, BAD_CAST "xml")) {
+          if (xmlBufferCat(output, BAD_CAST " ")) { n = -1; break; }
+          n++;
+        }
         int bytes = xmlNodeDump(output, doc, node, 0, 0);
         if (bytes < 0 || bytes > INT_MAX - n) { n = -1; break; }
         n += bytes;
@@ -620,7 +626,8 @@ static VALUE g_element_xml_into(VALUE self, VALUE name, VALUE attrs, VALUE child
     VALUE pair = rb_ary_entry(attrs, i);
     Check_Type(pair, T_ARRAY);
     VALUE key = rb_ary_entry(pair, 0), value = rb_ary_entry(pair, 1);
-    if (xmlValidateQName(BAD_CAST StringValueCStr(key), 0))
+    const char *attr = StringValueCStr(key);
+    if (strncmp(attr, "xmlns:", 6) && xmlValidateQName(BAD_CAST attr, 0))
       rb_raise(rb_eArgError, "invalid XML attribute name");
     (void)StringValueCStr(value);
   }
@@ -634,7 +641,12 @@ static VALUE g_element_xml_into(VALUE self, VALUE name, VALUE attrs, VALUE child
   for (long i = 0; i < count && status >= 0; i++) {
     VALUE pair = rb_ary_entry(attrs, i);
     VALUE key = rb_ary_entry(pair, 0), value = rb_ary_entry(pair, 1);
-    status = xmlTextWriterWriteAttribute(writer, BAD_CAST RSTRING_PTR(key),
+    // create_element preserves malformed xmlns names as ordinary attributes
+    // on the Ruby node. Never emit them as declarations in the XPath snapshot.
+    const char *attr = RSTRING_PTR(key);
+    if (!strncmp(attr, "xmlns:", 6) && xmlValidateQName(BAD_CAST attr, 0))
+      continue;
+    status = xmlTextWriterWriteAttribute(writer, BAD_CAST attr,
                                          BAD_CAST RSTRING_PTR(value));
   }
   if (status >= 0 && *content)

@@ -1474,7 +1474,10 @@ module Nokogiri
           klass = {3 => XML::Text, 4 => XML::CDATA, 8 => XML::Comment}.fetch(type)
           node = klass.new(self, text)
         elsif type == 7
-          node = XML::ProcessingInstruction.new(self, name, text)
+          # Reuse the PI recovered by libxml, including reserved targets
+          # that the public constructor correctly refuses to create.
+          node = XML::ProcessingInstruction.allocate
+          node.send(:snapshot_init, {"Name"=>name, "Text"=>text, "Markup"=>markup, "Attrs"=>{}}, @format)
         elsif type == 2
           node = XML::Attr.new(self, name)
           node.value = text

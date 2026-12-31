@@ -200,6 +200,26 @@ module WASIPortReceive
 end
 Ractor::Port.prepend(WASIPortReceive)
 
+# WASI resolves an empty relative path to the preopened directory. It
+# names no file for Ruby's existence and directory checks.
+module WASIPathPredicates
+  def exist?(file)
+    return false if String === file && file.empty?
+    super
+  end
+
+  def directory?(file)
+    return false if String === file && file.empty?
+    super
+  end
+end
+File.singleton_class.prepend(WASIPathPredicates)
+FileTest.singleton_class.prepend(WASIPathPredicates)
+FileTest.prepend(Module.new do
+  include WASIPathPredicates
+  private :exist?, :directory?
+end)
+
 # Path-based chmod on private guest files. The service declines mounted
 # storage. Special bits are metadata only.
 module WASIPathPermissions

@@ -4,6 +4,23 @@ raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
 [Nokogiri::Native.method(:schema_include), Nokogiri::Native.method(:insert_text), Nokogiri::Native.method(:html_charset), Nokogiri::Native.method(:stylesheet), Nokogiri::Native.method(:compare_nodes), Nokogiri::Native.method(:encode_special_chars), Nokogiri::Native.method(:schema_check), Nokogiri::Native.method(:pi_markup), Nokogiri::Native.method(:subset), Nokogiri::Native.method(:read_memory), Nokogiri::Native.method(:sax_parse), Nokogiri::HTML4::EntityLookup.instance_method(:__native_get)].each do |m|
   raise "unexpected method #{m}" unless m.source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
+recovered = Nokogiri.XML(" \n<?xml version='1.0'?><root/>")
+pi, root = recovered.children.to_a
+raise unless pi.is_a?(Nokogiri::XML::ProcessingInstruction) && pi.name == "xml" && root.name == "root"
+raise unless recovered.xpath("/processing-instruction()").first.equal?(pi)
+begin
+  Nokogiri::XML::ProcessingInstruction.new(recovered, "xml", "version='1.0'")
+  raise "reserved PI target accepted by constructor"
+rescue ArgumentError
+end
+node = recovered.create_element("child", "xmlns:bad!name" => "urn:bad", "xmlns:valid" => "urn:ok")
+raise unless node["xmlns:bad!name"] == "urn:bad" && node.namespaces == {"xmlns:valid" => "urn:ok"}
+raise if node.to_xml.include?("bad!name")
+begin
+  Nokogiri::XML::SAX::Parser.new.parse_file("")
+  raise "empty path accepted"
+rescue Errno::ENOENT
+end
 raise unless Nokogiri::HTML4::ElementDescription["br"].empty?
 raise if Nokogiri::HTML4::ElementDescription["not-an-element"]
 raise unless Nokogiri.HTML4("<p>hi</p>").at_xpath("//p").text == "hi"

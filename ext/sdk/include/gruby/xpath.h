@@ -287,7 +287,11 @@ static xmlDocPtr g_parse_memory(const char *bytes, int n, int html, int recover)
 }
 
 static xmlDocPtr g_reparse(const char *bytes, int n, int html) {
-  return g_parse_memory(bytes, n, html, 0);
+  // A leading xml PI in a recovered snapshot remains a syntax error
+  // to a strict parser. Keep strict parsing for ordinary snapshots.
+  int misplaced = !html && n > 6 && !memcmp(bytes, " <?xml", 6) &&
+                  (bytes[6] == ' ' || bytes[6] == '?');
+  return g_parse_memory(bytes, n, html, misplaced);
 }
 
 // The callback protocol copies strings because guest memory may move
