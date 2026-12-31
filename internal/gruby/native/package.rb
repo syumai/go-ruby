@@ -260,6 +260,7 @@ def compile(root, name, ext)
       elsif name == "prism"
         file.puts %Q{extension.o api_node.o: override CPPFLAGS += -include "#{SDK}/include/gruby/prism_api.h"}
         file.puts "api_node.o: override CPPFLAGS += -DGRUBY_NODE"
+        file.puts "regexp.o: override CPPFLAGS += -Dpm_regexp_parse=gr_upstream_regexp_parse"
       elsif name == "io-console"
         file.puts %Q{console.o: override CPPFLAGS += -include "#{SDK}/include/gruby/console_api.h"}
       else

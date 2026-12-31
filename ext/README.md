@@ -727,6 +727,10 @@ Use `sh scripts/test-nio4r.sh` to check both modes.
 `gruby ext build -o prism.grubyext prism@2.3.0` compiles libprism from
 the source gem. The adapter calls its serialization API and passes the
 result to the gem's Ruby deserializer. The MRI bindings are omitted.
+For Prism 2.3.0 the SDK wraps the native regexp validator. Before
+serialization it clears an inferred US-ASCII flag when the pattern
+contains non-ASCII comment bytes, matching CRuby's encoding inference.
+This applies to both parsing and dumping. The gem sources stay unchanged.
 The parser supports default options and freezing the result. File helpers
 read bytes in the guest. Filepath metadata and custom parser options are
 unavailable. Serialized output must fit the SDK frame.

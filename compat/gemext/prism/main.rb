@@ -2,6 +2,14 @@ require "prism"
 raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("prism") == "2.3.0"
 raise unless Prism.method(:__native_serialize).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 raise unless Prism.method(:parse_success?).source_location.first.include?("/gruby_entry_")
+# Raw comment bytes affect regexp encoding, ASCII escape text does not.
+{"/a(?#\xE1)b/".b => "Windows-1253", "/a # \xE1\nb/x".b => "Windows-1253",
+ "/a(?#\\xE1)b/" => "US-ASCII"}.each do |literal, expected|
+  source = "# encoding: Windows-1253\n".b + literal
+  [Prism.parse(source, freeze: true), Prism.load(source, Prism.dump(source))].each do |result|
+    raise unless result.success? && result.value.statements.body.first.encoding.name == expected
+  end
+end
 # A full serialized AST would exceed the SDK frame.
 raise unless Prism.parse_success?("x = 1\n" * 4000)
 large = "x = 1\n" * 4000

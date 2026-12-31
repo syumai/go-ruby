@@ -4,6 +4,29 @@
 #include <prism.h>
 #include <prism/serialize.h>
 #include <prism/string_query.h>
+#include <prism/internal/regexp.h>
+
+// Prism 2.3 drops non-UTF-8 comment bytes when inferring US-ASCII.
+// CRuby counts them toward the literal's encoding (re.c, fix_comment_encoding).
+// Keep the native validation and correct the flag before AST serialization.
+extern pm_node_flags_t gr_upstream_regexp_parse(pm_parser_t *,
+    pm_regular_expression_node_t *, const pm_regexp_offsets_t *);
+pm_node_flags_t pm_regexp_parse(pm_parser_t *parser,
+    pm_regular_expression_node_t *node, const pm_regexp_offsets_t *offsets) {
+  pm_node_flags_t flags = gr_upstream_regexp_parse(parser, node, offsets);
+  if (flags & PM_REGULAR_EXPRESSION_FLAGS_FORCED_US_ASCII_ENCODING) {
+    const uint8_t *bytes = pm_string_source(&node->unescaped);
+    size_t size = pm_string_length(&node->unescaped);
+    if (size && memchr(bytes, '#', size)) {
+      for (size_t i = 0; i < size; i++) {
+        if (bytes[i] >= 0x80)
+          return flags & ~PM_REGULAR_EXPRESSION_FLAGS_FORCED_US_ASCII_ENCODING;
+      }
+    }
+  }
+  return flags;
+}
+
 
 // pm_options_read has no end pointer. Validate all lengths, counts and
 // discriminants before libprism can read from the borrowed option string.
