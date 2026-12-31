@@ -1084,6 +1084,31 @@ nio4r は `6cad13e`、残る 11 Gem は `73e8e48` の結果を使用した。
 `--audit --compare --compare-cases` でネイティブ登録、全ファイルの読み込み、
 前回から新たな失敗・エラーがないことを確認した。
 
+### 子 VM の Ractor ハンドル
+
+[ruby-wasm `f9ff60a`](https://github.com/syumai/ruby-wasm/commit/f9ff60a) で
+WASI 向けの CRuby 本体に親 VM 用のハンドルを追加し、
+[rubywasm2go `c19dd4d`](https://github.com/syumai/rubywasm2go/commit/c19dd4d) を再生成した。
+go-ruby `4f2f341` では CRuby の割り当て・初期化処理を通した
+`Ractor::Guest < Ractor` と親 VM の標準ポートを使用する。
+実行待ちの処理、監視先、結果は親 VM の弱キーのマップに保持する。
+[子 VM は join 時に実行](runtime.md)し、親と並列には動かない。
+実行中の双方向通信や、ポートと子 VM を混ぜた select は未対応。
+
+RBS の `Ractor_test.rb` は両モードで 25 件、190 アサーションがすべて成功した。
+`join`、`send`、`unmonitor`、`select` の型エラーが解消した。
+RBS 全 238 ファイルでは 4,798 件、77,834 アサーション、
+4,687 件成功、14 件失敗、36 件エラー、61 件省略。
+
+公開モジュールを使用し、13 Gem の上流テストを変更・独自除外なしで全件再実行した。
+上流 C 拡張の対象 676 ファイルは無変更。link、load ともに 588 ファイル、
+38,703 件中 **38,364 件成功**、21 件失敗、48 件エラー、267 件スキップ・省略、3 件保留。
+`--audit --compare --compare-cases` でネイティブ登録、全ファイルの読み込み、
+前回から新たな失敗・エラーがないことを確認した。
+`npm test`、`make verify`、`sh scripts/verify-runtime.sh`、`make test`、
+`make compat`（67/67）、Rails の C 拡張統合試験（各モード 19 件、
+Active Support、Active Record）も成功した。
+
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
 両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
@@ -1097,7 +1122,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [x] io-console 0.9.6 | 9 / 0 / 0 / 0 / 0 | 9 / 0 / 0 / 0 / 0 |
 | [ ] openssl 4.1.0 | 688 / 1 / 2 / 2 / 0 | 688 / 1 / 2 / 2 / 0 |
 | [ ] prism 2.3.0 | 22623 / 1 / 0 / 0 / 0 | 22623 / 1 / 0 / 0 / 0 |
-| [ ] rbs 4.4.1 | 4798 / 18 / 36 / 61 / 0 | 4798 / 18 / 36 / 61 / 0 |
+| [ ] rbs 4.4.1 | 4798 / 14 / 36 / 61 / 0 | 4798 / 14 / 36 / 61 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 5051 / 1 / 0 / 0 / 1 | 5051 / 1 / 0 / 0 / 1 |
@@ -1114,7 +1139,7 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 - **msgpack** は [上流の spec](https://github.com/msgpack/msgpack-ruby/blob/v1.8.8/spec/msgpack_spec.rb#L119) に無条件の `skip` がある。未変更のままでは保留 0 件にならない。
 - **bigdecimal** では wasm32 の指数範囲を超える演算にエラーが出る。上流は `EXPONENT_MAX` の値によって 1 件を省略する。
 - **prism** は各 2,530,034 アサーションを完走。正規表現のコメント中の非 ASCII 文字をめぐり、parse.y と Prism が返すエンコーディングが異なる。同じ [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) がホスト版 CRuby 4.1.0 と Prism 2.3.0 でも失敗した。
-- **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。Git を使う依存関係の解決、GC 圧縮、OpenSSL、ソケット、Ractor の分離実行などに失敗が残る。
+- **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。Git を使う依存関係の解決、GC 圧縮、OpenSSL、ソケットなどに失敗が残る。
 - **ffi** は go-ruby `bea3d4e` で上流 255 ファイルの一致を確認した。
   上流の GNUmakefile で事前にビルドし、テスト用の 14 オブジェクトを組み込んだ。
   ゲストは上流の MAKE 設定を通して引数、入力と生成物のハッシュを照合する。
