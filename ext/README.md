@@ -324,7 +324,13 @@ fragment = Nokogiri::HTML5.fragment("<p>one<p>two")
 p fragment.css("p").map(&:text)
 ```
 
-The guest stores a UTF-8 XML snapshot. The SDK passes the fragment context
+The guest stores a UTF-8 XML snapshot. In HTML5 snapshots the SDK escapes
+attribute names such as `@click`, `:class` and literal `xmlns:svg` declarations
+so the XML parser can preserve them. It escapes the reserved `gruby-html5-`
+prefix too. XPath evaluation and HTML output use the original names.
+XML output may expose the encoded spelling.
+
+The SDK passes the fragment context
 and parser limits to Gumbo. It caps tree depth at 512 and attributes per
 element at 4,096 even when the caller requests unlimited parsing with
 `-1`. Diagnostic transfer is limited to 32 messages and 16 KiB of message
