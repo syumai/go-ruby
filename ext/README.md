@@ -595,17 +595,31 @@ Set `SSLContext#session_cache_mode` to `SSLContext::SESSION_CACHE_CLIENT`
 before creating sockets to share a client-side libssl cache across connections
 using that context. Each connection keeps its own verification store and
 callback state. The upstream `ossl_ssl.c` methods configure the cache, read
-`session_cache_stats` and remove a cached session. The SDK resolves a guest
+`session_cache_stats`, add or remove entries and set the client session. The SDK resolves a guest
 snapshot to the matching cache entry before calling `session_remove`.
-The VM supports 128 client caches with up to 128 entries each. It reclaims
+The VM supports 128 client or server caches in total with up to 128 entries each. It reclaims
 unreferenced contexts on subsequent cache allocations or at VM shutdown.
 
-The SDK queues up to 64 new or removed sessions per operation and calls
+The SDK queues up to 128 new or removed sessions per operation and calls
 `session_new_cb` and `session_remove_cb` after libssl returns. For protocol
 errors, `SSLError#errors` contains libssl error strings captured before
-the callbacks run. Teardown does not invoke Ruby callbacks. Server-side
-caches are still per connection. Cross-connection resumption and external
-session lookup are not supported yet.
+the callbacks run. Teardown does not invoke Ruby callbacks.
+
+A server with a fixed certificate can reuse its libssl context across
+connections. Client and server caches are separate. Each server context
+gets a random session ID context by default. Set `session_id_context` before
+setup to choose an explicit namespace. `flush_sessions` expires entries
+using libssl. On an internal miss the SDK invokes `session_get_cb` with
+the socket and binary ID, checks the returned ID and passes the session
+to libssl for validation.
+
+Assign a session to `SSLSocket#session=` before connecting. The SDK
+only offers it when the client uses `VERIFY_NONE` without hostname or
+callback verification. Clients that verify peers perform a fresh handshake,
+as a DER snapshot lacks the guest's trust and hostname policy. Keep peer
+verification enabled for authenticated connections. Servers requiring client
+authentication, per-socket identities or SNI/ALPN callbacks also perform a
+fresh handshake.
 
 The tests cover explicit trust, an untrusted peer, hostname mismatch,
 certificate expiry, missing and signed CRLs, revoked peers, callback
