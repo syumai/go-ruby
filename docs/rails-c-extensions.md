@@ -1261,6 +1261,32 @@ XSD と Relax NG の上流 C 実装を、Gem 同梱の libxml2 2.13.9 ととも�
 `--audit --compare --compare-cases`、`make test`、`make compat`（67/67）、
 Nokogiri 個別試験、Rails 統合試験（各モード 19 件と Active Support、Active Record）が通過した。
 
+### Nokogiri の HTML5 書式要素の複製
+
+`5300186` で Nokogiri 1.20.0 の上流 101 ファイルを変更・除外せず、
+link と load で再実行した。各 3,085 件、10,857 アサーション、
+**2,954 件成功**、失敗・エラーなし、131 件スキップ。両モードで
+ネイティブ登録を確認し、上流ソース 88 ファイルの一致と 55 オブジェクトを照合した。
+
+`max_tree_depth: -1` を上流 Gumbo に渡し、SDK はこの指定時に解析用の割り当てを
+96 MiB、マークアップを 64 MiB に制限する。XPath の再解析では libxml2 に
+大きな入力を分割して渡す。文書・フラグメントの両方で 5,001 個の書式要素を
+検索でき、割り当て上限で例外を返した後も解析できることを確認した。
+[HTML5 の制限](../ext/README.md#html5-documents-and-fragments)を参照。
+
+追加の link 詳細実行で 131 件中 67 件のスキップ理由が
+`MockServer not supported` だった。上流の
+[ProcessListener](https://github.com/sparklemotion/nokogiri/blob/v1.20.0/test/helpers/mock_server.rb)
+は CRuby で `Process.fork` を必要とする。他にも文字コード、libxml2 のバージョン、
+LP64、JRuby 固有の条件によるスキップがある。
+
+残り 12 件は `2b165db` の結果を使用した。各モードで **38,706 件中 38,446 件成功**、
+3 件失敗、17 件エラー、237 件スキップ・省略、3 件保留。
+`--audit --compare --compare-cases`、`make test`、`make compat`（67/67）、
+Nokogiri 個別試験、Rails 統合試験（各モード 19 件と Active Support、Active Record）が通過した。
+
+### 上流テストの最新集計
+
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
 両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
@@ -1279,7 +1305,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
 | [ ] ffi 1.17.4 | 5054 / 1 / 0 / 0 / 1 | 5054 / 1 / 0 / 0 / 1 |
 | [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
-| [ ] nokogiri 1.20.0 | 3085 / 0 / 1 / 131 / 0 | 3085 / 0 / 1 / 131 / 0 |
+| [ ] nokogiri 1.20.0 | 3085 / 0 / 0 / 131 / 0 | 3085 / 0 / 0 / 131 / 0 |
 | [ ] sqlite3 2.12.0 | 465 / 0 / 0 / 32 / 0 | 465 / 0 / 0 / 32 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
@@ -1326,15 +1352,16 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 - **sqlite3** のネイティブ接続ではホストファイルを開く ATTACH と任意の拡張ロードを許可していない。
 - **openssl** は AES-GCM のタグ長指定、大域的な FIPS モード変更、鍵ログの通知に失敗が残る。省略された 2 件は FIPS モード専用。
 - **bootsnap** は fork、所有者判定、YJIT などに未対応部分がある。
-- **nokogiri** は HTML5 で max_tree_depth に -1 を指定して書式要素の複製上限を解除する試験に 1 件エラーが残る。
+- **nokogiri** は HTML5 の複製上限のテストも成功した。上流のスキップが 131 件残る。
 
 再現手順は [テストランナーの説明](../compat/README.md) を参照。
-各 VM のメモリ上限は 1 GiB。今回の ffi は全体実行のみ。Nokogiri は seed 4321、sqlite3 と Bootsnap は seed 60866 で実行した。
+各 VM のメモリ上限は 1 GiB。今回の ffi は全体実行のみ。Nokogiri の seed は link が 65264、load が 28841、sqlite3 と Bootsnap は seed 60866 で実行した。
 
 ```sh
 make gruby
 python3 compat/gem_suites.py --timeout 2400 --rbs-jobs 2 --parallel-modes --seed 60866 \
   date bigdecimal json io-console openssl prism rbs msgpack nio4r ffi bootsnap sqlite3
-python3 compat/gem_suites.py --timeout 2400 --parallel-modes --seed 4321 nokogiri
+python3 compat/gem_suites.py --timeout 2400 --parallel-modes --seed 65264 nokogiri
+python3 compat/gem_suites.py --timeout 2400 --parallel-modes --seed 28841 nokogiri
 python3 compat/gem_report.py --audit --compare
 ```
