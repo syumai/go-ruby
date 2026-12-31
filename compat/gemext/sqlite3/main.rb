@@ -6,6 +6,22 @@ end
 db = SQLite3::Database.new(":memory:")
 raise unless db.instance_of?(SQLite3::Database) && db.is_a?(SQLite3::MemoryDatabase)
 raise unless SQLite3::VERSION_INFO.dig(:sqlite, :packaged)
+if ARGV == ["fork"]
+  statement = db.prepare("select 42")
+  pid = Process.fork do
+    raise "inherited live handles" unless db.closed? && statement.closed?
+    fresh = SQLite3::Database.new(":memory:")
+    db.close
+    raise unless fresh.get_first_value("select 1") == 1
+    fresh.close
+  end
+  raise unless Process.wait2(pid).last.success?
+  raise unless statement.step == [42]
+  statement.close
+  db.close
+  puts "ok fork isolated sqlite3 handles"
+  exit 0
+end
 raise unless db.get_first_value("select sqlite_version()") == SQLite3::SQLITE_VERSION
 raise unless db.get_first_value("select count(*) from sqlite_dbpage").is_a?(Integer)
 raise unless db.execute("select * from dbstat").is_a?(Array)

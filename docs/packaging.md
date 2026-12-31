@@ -192,8 +192,10 @@ scripts against the target Ruby configuration. Update extensions.lock in
 the SDK to change the input set. Run `make relink` in ruby-wasm, then
 follow the [runtime refresh steps](development.md#refresh-the-standard-interpreter).
 For a single application, use the [isolated build](development.md#build-an-application-specific-gruby).
-The sync step applies memfs.patch and memfs-cow.patch to
-enable symbolic links and hard links in the generated WASI memory filesystem.
+The sync step applies memfs.patch, memfs-cow.patch and memfs-fork.patch to
+enable symbolic links, hard links and descriptor inheritance in the generated
+WASI memory filesystem. A fork only inherits open files backed by the same
+guest memory filesystem. Service files and host descriptors stay private.
 Hard links share contents and metadata within one guest. The first write
 detaches the inode from the immutable application image. Hard links to,
 from or within the host-backed `/data` mount are denied.

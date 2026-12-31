@@ -11,7 +11,6 @@ import (
 
 type Reactor struct {
 	forkEnabled bool
-	closing     bool
 	m           *Module
 	wasi        *base.WasiStubs
 	files       base.FS
@@ -112,19 +111,26 @@ func (r *Reactor) Open(ctx context.Context, cfg Config, maxBytes uint64) error {
 }
 
 func (r *Reactor) Eval(ctx context.Context, code, file string, script bool) (string, error) {
+	var mode uint64
+	if script {
+		mode = 1
+	}
+	return r.evaluate(ctx, code, file, mode)
+}
+
+func (r *Reactor) evaluate(ctx context.Context, code, file string, mode uint64) (string, error) {
 	return r.call(ctx, func() (string, error) {
 		req := pbAppendUint64(nil, 1, r.handle)
 		req = pbAppendString(req, 2, code)
 		req = pbAppendString(req, 3, file)
-		if script {
-			req = pbAppendUint64(req, 4, 1)
+		if mode != 0 {
+			req = pbAppendUint64(req, 4, mode)
 		}
 		return frame(r.m.invoke(0, 1, req, wasm2go.Inv_0_1))
 	})
 }
 
 func (r *Reactor) Close(ctx context.Context) (string, error) {
-	r.closing = true
 	return r.call(ctx, func() (string, error) {
 		return frame(r.m.invoke(0, 0, pbAppendUint64(nil, 1, r.handle), wasm2go.Inv_0_0))
 	})

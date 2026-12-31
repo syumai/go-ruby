@@ -27,6 +27,19 @@ module SQLite3
     @databases = {}
     @statements = {}
     @backups = {}
+    if defined?(GuestProcess) && GuestProcess.respond_to?(:after_copy)
+      GuestProcess.after_copy do
+        # A fresh extension starts numbering handles from one again.
+        # Inherited wrappers must never close or query a new allocation.
+        @owners.each_pair do |id, owner|
+          owner.instance_variable_set(@backups.key?(id) ? :@handle : :@native_id, nil)
+        end
+        @owners = ObjectSpace::WeakMap.new
+        @databases.clear
+        @statements.clear
+        @backups.clear
+      end
+    end
     class << self
       def open(owner)
         collect if @databases.size + @statements.size >= 16
@@ -173,17 +186,21 @@ module SQLite3
       def unwrap(item) = Buffer === item ? item.bytes : item
       def arguments(args) = args.map! { |item| unwrap(item) }
       def clear = @instances.clear
+      # Like aggregator.c, root the handler in a separate Ruby object
+      # allocated after the factory returns. Construction can raise or be
+      # interrupted before the instance is published to the native callback.
+      AggregateInstance = Struct.new(:handler)
       def __sql_new(slot)
         id = (@next += 1)
-        @instances[id] = @handlers.fetch(slot).new
+        @instances[id] = AggregateInstance.new(@handlers.fetch(slot).new)
         id
       end
       def __sql_step(id, args)
-        @instances.fetch(id).step(*arguments(args).each(&:freeze))
+        @instances.fetch(id).handler.step(*arguments(args).each(&:freeze))
         nil
       end
       def __sql_final(id)
-        result = @instances.delete(id).finalize
+        result = @instances.delete(id).handler.finalize
         @db.send(:__sql_result, result)
       end
       def __sql_compare(slot, a, b) = @db.send(:__sql_compare, slot, unwrap(a), unwrap(b))

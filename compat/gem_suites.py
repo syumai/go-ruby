@@ -248,6 +248,9 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_mo
                 (project / "main.rb").rename(root / "main.rb")
             shutil.copytree(vendor, root / "vendor")
             gems = [name + "@" + version]
+            if name == "bootsnap":
+                # Its static-library load-path test requires Prism inside a fork.
+                gems.append("prism@" + RELEASES["prism"][1][1:])
             if name == "nio4r":
                 # Its selectable stream specs negotiate TLS 1.2 and 1.3.
                 gems.append("openssl@" + RELEASES["openssl"][1][1:])

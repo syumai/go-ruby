@@ -63,6 +63,19 @@ class IO
       io
     end
 
+    # A suspended reader still holds a WASI descriptor after the parent
+    # closes its end. Its offset cannot change until the parent joins it.
+    def hold_reader
+      @fork_offset = guest_offset
+      @fork_refs = @fork_refs.to_i + 1
+    end
+
+    def release_reader
+      @fork_offset = nil if (@fork_refs -= 1).zero?
+    end
+
+    def guest_read_offset = closed? ? @fork_offset : guest_offset
+
     # Closing the parent's writer does not imply EOF while its child
     # still holds the redirected write end of this guest pipe.
     def guest_writer_closed? = closed? && (!@redirected_writer || @redirected_writer.closed?)
@@ -112,11 +125,11 @@ class IO
     reader.define_singleton_method(:guest_readable?) { !eof? || writer.guest_writer_closed? }
     reader.define_singleton_method(:guest_writable?) { false }
     writer.define_singleton_method(:guest_readable?) { false }
-    writer.define_singleton_method(:guest_writable?) { reader.closed? || stat.size - reader.guest_offset < 65536 }
+    writer.define_singleton_method(:guest_writable?) { !reader.guest_read_offset || stat.size - reader.guest_read_offset < 65536 }
     writer.define_singleton_method(:write_nonblock) do |bytes, exception: true|
       raise IOError, "closed stream" if closed?
-      raise Errno::EPIPE if reader.closed?
-      available = 65536 - (stat.size - reader.guest_offset)
+      raise Errno::EPIPE unless reader.guest_read_offset
+      available = 65536 - (stat.size - reader.guest_read_offset)
       if available <= 0 && !bytes.empty?
         raise IO::EAGAINWaitWritable if exception
         next :wait_writable

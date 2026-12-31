@@ -21,6 +21,37 @@ func TestGuestBlockFork(t *testing.T) {
  p Process.wait2(pid).last.exitstatus
  IO.popen("-") { |io| io ? p(io.read.bytes) : $stdout.write([0,255,1].pack("C*")) }
  p $?.exitstatus`, "42\n[0, 255, 1]\n0\n"},
+		{`at_exit do
+   reader, writer = IO.pipe
+   pid = fork do
+     writer.close
+     value = Marshal.load(reader)
+     File.write("/tmp/fork-output", value)
+     exit! 17
+   end
+   reader.close
+   writer.write_nonblock(Marshal.dump("from parent"))
+   writer.close
+   p Process.wait2(pid).last.exitstatus, File.read("/tmp/fork-output")
+ end`, "17\n\"from parent\"\n"},
+		{`at_exit do
+   reader, writer = IO.pipe
+   pid = fork do
+     $stdout.reopen(writer)
+     reader.close
+     puts "child output"
+     exit 0
+   end
+   writer.close
+   p Process.wait2(pid).last.exitstatus, reader.read
+ end`, "0\n\"child output\\n\"\n"},
+		{`module ForkHooks
+   def _fork
+     super.tap { |pid| puts(pid == 0 ? "child" : "parent") }
+   end
+ end
+ Process.singleton_class.prepend(ForkHooks)
+ Process.wait(fork { puts "block" })`, "child\nblock\nparent\n"},
 		{`class Listener
    def start
      server = TCPServer.new("127.0.0.1", 0)

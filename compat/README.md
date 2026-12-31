@@ -286,6 +286,9 @@ accepts guest connections and reports them through a pipe. This does not
 grant access to host sockets.
 Run `python3 -B compat/gem_suites.py --guest-fork --parallel-modes --seed 60866 ffi`
 to include forked callbacks and binary output through `IO.popen("-")`.
+Bootsnap also loads the pinned Prism extension in a fork. Run
+`python3 -B compat/gem_suites.py --guest-fork --parallel-modes --seed 60866 bootsnap sqlite3`
+to exercise exit hooks, worker pipes and SQLite connection disposal.
 See the [fork limitations](../docs/runtime.md).
 
 The suite runner sets `GRUBY_GUEST_PROCESSES=1` on the packaged script.

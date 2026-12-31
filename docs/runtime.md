@@ -81,13 +81,21 @@ parent, copy its Wasm memory and globals, then invoke the original block
 in a separate VM. Anonymous modules, methods and procs survive this copy.
 Guest files on the in-memory filesystem are shared. The child gets a new
 guest PID, fresh extension instances and separate standard streams.
-Open descriptors and native handles are unsupported in a copied VM.
-It runs synchronously, cannot fork again, and does not run exit hooks.
+The VM inherits open files from the same guest memory filesystem at
+their original WASI descriptor numbers, with shared offsets. Host handles,
+service files and native extension state are excluded. A block can fork
+from an exit hook. The copied child cannot fork again and does not run
+its own exit hooks.
+
+An inherited pipe reader held in a local or instance variable can yield
+once on an empty read or getbyte. The parent can then write a batch and
+join the child with Process.wait. This supports workers reading marshalled
+jobs. A continuous two-way pipeline can stall if it needs more input
+after the join or fills the pipe before the parent joins.
 The read-only block form of `IO.popen("-")` runs the same way and buffers
 binary stdout until the child exits.
 
-With a guest TCP listener, a guest pipe in a local or instance variable,
-or during shutdown, block forks use a relay instead. The child reconstructs
+With a guest TCP listener, block forks use a source-based relay. The child reconstructs
 the block from retained source with Marshal-compatible captures selected
 by name. This path cannot preserve arbitrary receivers or lexical scopes.
 One child may inherit a listener at a time. A parent can close its listener

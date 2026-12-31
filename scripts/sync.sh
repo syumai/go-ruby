@@ -14,6 +14,7 @@ rm -rf "$root"
 cp -R "$sdk/build/internal/internal/wasm2go" "$work/internal/internal/"
 patch -d "$work" -p1 < memfs.patch
 patch -d "$work" -p1 < memfs-cow.patch
+patch -d "$work" -p1 < memfs-fork.patch
 go run ./scripts/locals "$root"
 cp "$sdk/build/internal/ruby.go" internal/
 cp "$sdk/ruby-stdlib.zip" internal/stdlib.zip

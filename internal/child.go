@@ -45,13 +45,6 @@ func (f *guestFS) childProcess(name string, flags int, q serviceRequest) (base.F
 	if !ok {
 		return nil, os.ErrPermission
 	}
-	if q.Action == "fork" {
-		parent, ok := ctx.Value(forkKey{}).(*Reactor)
-		if !ok || parent.files != f {
-			return nil, os.ErrPermission
-		}
-		return f.respond(name, flags, parent.fork(ctx))
-	}
 	if q.Action == "socket" || q.Action == "message" {
 		parent, _ := ctx.Value(parentKey{}).(*childRelay)
 		if parent == nil || len(q.Payload) > 96<<10 {
@@ -68,6 +61,9 @@ func (f *guestFS) childProcess(name string, flags int, q serviceRequest) (base.F
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+	}
+	if scope.run == nil {
+		return nil, os.ErrPermission
 	}
 	id := q.ID
 	var relay *childRelay
@@ -87,7 +83,7 @@ func (f *guestFS) childProcess(name string, flags int, q serviceRequest) (base.F
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-	case "", "start":
+	case "", "start", "fork":
 		code, err := base64.StdEncoding.DecodeString(q.Payload)
 		if err != nil {
 			return nil, os.ErrInvalid
@@ -113,6 +109,17 @@ func (f *guestFS) childProcess(name string, flags int, q serviceRequest) (base.F
 		}
 		if len(scope.pending) >= 8 {
 			return nil, os.ErrPermission
+		}
+		if q.Action == "fork" {
+			parent, ok := ctx.Value(forkKey{}).(*Reactor)
+			if !ok || parent.files != f {
+				return nil, os.ErrPermission
+			}
+			copy, err := parent.copyGuest()
+			if err != nil {
+				return f.respond(name, flags, response{"error": err.Error()})
+			}
+			run = copy.run
 		}
 		child, cancel := context.WithCancel(ctx)
 		relay = &childRelay{make(chan response), make(chan string), cancel, make(chan struct{})}

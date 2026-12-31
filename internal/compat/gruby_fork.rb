@@ -196,62 +196,120 @@ module GuestProcess
     end
   end
 
-  class ClosingVM < StandardError; end
+  # A read on an inherited empty pipe can precede the parent's first
+  # write. Yield once to the parent and resume when it joins this child.
+  module CopiedReader
+    def await_input
+      return if @joined || !eof?
+      @joined = true
+      GoServices.request(op: "ruby", action: "message", payload: fileno.to_s)
+    end
+
+    def getbyte
+      await_input
+      super
+    end
+
+    def read(*args)
+      await_input unless args.first == 0
+      super
+    end
+  end
+
+  # SDK wrappers can drop references to native resources before any
+  # library fork hooks run in the new extension instances.
+  def self.after_copy(&block)
+    (@copy_hooks ||= []) << block
+  end
 
   def self.run_copy
-    pid, parent, block = @copy
+    pid, parent, block, readers = @copy
     @pending = {}
     @copy = nil
-    Process.define_singleton_method(:pid) { pid }
-    Process.define_singleton_method(:ppid) { parent }
+    identity = Module.new do
+      define_method(:pid) { pid }
+      define_method(:ppid) { parent }
+    end
+    Process.singleton_class.prepend(identity)
+    # Libraries prepend Process._fork to release unsafe inherited resources.
+    # Re-enter the hook chain in the copy, where the primitive returns zero.
+    @fork_block = nil
+    @copy_hooks&.each(&:call)
+    @in_child = true
+    Process._fork
+    @in_child = false
+    readers.each_value { |reader| reader.extend(CopiedReader) }
     block.call
     nil
   end
 
   def self.copy_job(pid, block, output = $stdout)
-    Child.new(nil) do
-      begin
-        @copy = [pid, Process.pid, block]
-        reply = GoServices.request(op: "ruby", action: "fork")
-      ensure
-        @copy = nil
-      end
-      raise ClosingVM, "cannot copy a closing VM" if reply["closing"]
-      output.write(reply.fetch("stdout").unpack1("m0"))
-      $stderr.write(reply.fetch("stderr").unpack1("m0"))
-      reply.fetch("status") & 255
+    env = block.binding
+    values = env.local_variables.map { |name| env.local_variable_get(name) }
+    env.receiver.instance_variables.each { |name| values << env.receiver.instance_variable_get(name) }
+    readers = {}
+    values.each do |io|
+      readers[io.fileno] = io if IO::GuestPipe === io && !io.closed_read?
     end
+    begin
+      @copy = [pid, Process.pid, block, readers]
+      reply = GoServices.request(op: "ruby", action: "fork")
+    ensure
+      @copy = nil
+    end
+    if reply.key?("message")
+      reader = readers.fetch(Integer(reply.fetch("message")))
+      reader.hold_reader
+    end
+    job = Child.new(nil) do |signal|
+      begin
+        while reply.key?("message")
+          id = reply.fetch("id")
+          if signal
+            GoServices.request(op: "ruby", action: "cancel", id: id)
+            break
+          end
+          reply = GoServices.request(op: "ruby", action: "resume", id: id, payload: "")
+        end
+        if signal
+          -signal
+        else
+          output.write(reply.fetch("stdout").unpack1("m0"))
+          $stderr.write(reply.fetch("stderr").unpack1("m0"))
+          reply.fetch("status") & 255
+        end
+      ensure
+        reader&.release_reader
+      end
+    end
+    job.complete unless reader
+    job
   end
 
   def self.fork(block)
     raise NotImplementedError, "guest fork requires a block" unless block
+    @fork_block = block
+    begin
+      Process._fork
+    ensure
+      @fork_block = nil
+    end
+  end
+
+  def self.fork_primitive
+    return 0 if @in_child
+    block, @fork_block = @fork_block, nil
+    raise NotImplementedError, "guest fork requires a block" unless block
     pid = serial
-    # Listeners and pipe ends need the parent relay. Avoid reconstructing
-    # ordinary closures from source so they retain anonymous classes,
-    # methods, local procs and the receiver.
-    env = block.binding
-    relay = !BasicSocket::BINDINGS[:tcp].empty? ||
-      env.local_variables.any? { |name| IO::GuestPipe === env.local_variable_get(name) } ||
-      env.receiver.instance_variables.any? { |name| IO::GuestPipe === env.receiver.instance_variable_get(name) }
-    child = @pending[pid] = relay ? ForkJob.new(pid, block) : copy_job(pid, block)
-    child.complete
-    if child.error.is_a?(ClosingVM) && !relay
-      @pending.delete(pid)
+    if BasicSocket::BINDINGS[:tcp].empty?
+      @pending[pid] = copy_job(pid, block)
+    else
       child = @pending[pid] = ForkJob.new(pid, block)
       child.complete
     end
     pid
   end
-end
 
-def Process.fork(&block) = GuestProcess.fork(block)
-
-module Kernel
-  def fork(&block) = Process.fork(&block)
-  module_function :fork
-end
-
-module GuestProcess
   def self.popen_copy(&block)
     reader, writer = IO.pipe
     pid = serial
@@ -268,6 +326,14 @@ module GuestProcess
       wait(pid, 0) if @pending.key?(pid)
     end
   end
+end
+
+def Process._fork = GuestProcess.fork_primitive
+def Process.fork(&block) = GuestProcess.fork(block)
+
+module Kernel
+  def fork(&block) = Process.fork(&block)
+  module_function :fork
 end
 
 module GuestProcess::ForkPopen

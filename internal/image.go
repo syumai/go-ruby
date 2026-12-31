@@ -50,20 +50,20 @@ func (r *Reactor) Restore(ctx context.Context, cfg Config, img *Image) error {
 	if img == nil || img.handle == 0 || uint64(len(img.memory)) > img.limit {
 		return errors.New("invalid CRuby boot image")
 	}
-	return r.restoreMemory(cfg, img.memory, img.globals, img.handle, img.limit)
+	cfg.FS = r.files
+	return r.restoreMemory(base.NewWASI(cfg), img.memory, img.globals, img.handle, img.limit)
 }
 
 // restoreMemory copies src synchronously. Only boot images may retain a
 // snapshot. A guest fork borrows src while its parent is suspended.
-func (r *Reactor) restoreMemory(cfg Config, src []byte, globals []uint64, handle, limit uint64) error {
+func (r *Reactor) restoreMemory(wasi *base.WasiStubs, src []byte, globals []uint64, handle, limit uint64) error {
+	r.wasi = wasi
 	memory, err := base.MapMemory(int(limit))
 	if err != nil {
 		return fmt.Errorf("map CRuby snapshot: %w", err)
 	}
 	r.mapping = memory
 	copy(memory, src)
-	cfg.FS = r.files
-	r.wasi = base.NewWASI(cfg)
 	r.m = &Module{g: wasm2go.NewFromSnapshot(r.wasi, memory, uint64(len(src)), globals)}
 	r.handle = handle
 	return nil
