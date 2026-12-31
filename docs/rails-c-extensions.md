@@ -1328,6 +1328,30 @@ RBS は `56a9c40`、Nokogiri は `5300186`、他の 10 件は `2b165db` の結�
 `make test`、`make compat`（67/67）、Rails 統合試験（各モード 19 件と
 Active Support、Active Record）が通過した。
 
+### ffi の埋め込み拡張からのコールバック
+
+`a69c529` で ffi 1.17.4 の上流 37 ファイルを変更・除外せず、
+`FFI_TEST_GC=true` で両モードとも一括実行した。各 5,054 件中 **5,053 件成功**、
+失敗・エラーなし、fork を使う非同期コールバック 1 件が保留。
+上流 255 ファイルの一致と ffi_c の 23 オブジェクトを確認した。
+
+[上流の embed.c](https://github.com/ffi/ffi/blob/v1.17.4/spec/ffi/embed-test/ext/embed.c)
+を付属の extconf.rb とホストの mkmf、make でビルドし、embed.o を ffi_c に組み込む。
+`Init_embed_test` が登録した `testfunc` と ffi_c のネイティブ登録元が一致し、
+実際に C の出力が 1 回あることをログで照合した。
+`do_work` が戻った後に `EmbedTest.testfunc` が C 側に保持した関数を呼び、
+ゲストの Ruby に文字列・整数を渡す。別スレッドから任意の時点で呼ぶ機能はない。
+
+ゲストの mkmf 補助処理と make はビルド済みの対象・入力・生成物を確認する。
+新規コンパイルやホストへのコマンド転送は行わない。
+[検証の仕組みと範囲](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles)を参照。
+
+sqlite3 は `ff906cf`、RBS は `56a9c40`、Nokogiri は `5300186`、
+他の 9 件は `2b165db` の結果を使用した。
+各モードで **38,706 件中 38,455 件成功**、2 件失敗、14 件エラー、
+232 件スキップ・省略、3 件保留。`--audit --compare --compare-cases`、
+`make test`、`make compat`（67/67）、ffi 個別試験が通過した。
+
 ### 上流テストの最新集計
 
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
@@ -1346,7 +1370,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] rbs 4.4.1 | 4798 / 0 / 5 / 61 / 0 | 4798 / 0 / 5 / 61 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
-| [ ] ffi 1.17.4 | 5054 / 1 / 0 / 0 / 1 | 5054 / 1 / 0 / 0 / 1 |
+| [ ] ffi 1.17.4 | 5054 / 0 / 0 / 0 / 1 | 5054 / 0 / 0 / 0 / 1 |
 | [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
 | [ ] nokogiri 1.20.0 | 3085 / 0 / 0 / 131 / 0 | 3085 / 0 / 0 / 131 / 0 |
 | [ ] sqlite3 2.12.0 | 465 / 0 / 0 / 27 / 0 | 465 / 0 / 0 / 27 / 0 |
@@ -1361,8 +1385,8 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
 - **bigdecimal** では wasm32 の指数範囲を超える演算にエラーが出る。上流は `EXPONENT_MAX` の値によって 1 件を省略する。
 - **prism** は各 2,530,034 アサーションを完走。正規表現のコメント中の非 ASCII 文字をめぐり、parse.y と Prism が返すエンコーディングが異なる。同じ [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) がホスト版 CRuby 4.1.0 と Prism 2.3.0 でも失敗した。
 - **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。外部通信・名前解決（Net::HTTP、URI.open、Resolv::DNS）で 3 件、OpenSSL の AES-GCM と keylog_cb で 2 件のエラーが残る。
-- **ffi** は go-ruby `bea3d4e` で上流 255 ファイルの一致を確認した。
-  上流の GNUmakefile で事前にビルドし、テスト用の 14 オブジェクトを組み込んだ。
+- **ffi** は go-ruby `a69c529` で上流 255 ファイルの一致を確認した。
+  上流の GNUmakefile で事前にビルドし、テスト用の 14 オブジェクトと別途ビルドした embed.o を組み込んだ。
   ゲストは上流の MAKE 設定を通して引数、入力と生成物のハッシュを照合する。
   PointerTest.c と StringTest.c の関数に渡すデータは SDK で範囲を確認してコピーする。
   メモリ確保・解放、ファイル操作、時刻とプロセス ID はゲスト側の API を使う。
@@ -1376,12 +1400,8 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
   ClosureTest.c のコールバックは構造体の値渡し、関数の受け渡し、ポインタの同一性に対応。
   Fiddle 1.1.9 の上流 ffi バックエンドを使用し、ホストのアドレスをゲストに公開しない。
   上流の `FFI_TEST_GC=true` を有効にして既定で除外される 3 件も実行した。
-  両モードで全 37 ファイルの一括読み込みが完了し、各 5,054 件中 5,052 件成功、
-  1 件失敗、保留 1 件。凍結済みの ffi 定義や構造体をゲスト VM 間で引き継ぎ、
-  Ractor 関連 14 件が通過した。型とレイアウトの情報を CRuby が管理する TypedData に移し、
-  ObjectSpace.memsize_of の 6 件も通過した。残る失敗は埋め込み用の拡張をビルドする 1 件。
-  `Process.wait` と標準出力・標準エラーのファイル転送を通過した。子 VM が `extconf.rb` で
-  `mkmf` を読み込めず、ゲスト内で `make` によるビルドもできない。fork が 1 件保留。
+  全 37 ファイルで各 5,054 件中 5,053 件成功。保留は fork の 1 件。
+  Ractor 関連 14 件、ObjectSpace.memsize_of の 6 件、埋め込み拡張からの呼び戻しが通過した。
   圧縮対応前の [個別診断](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles)
   `--isolate-ffi` では両モードで 37 ファイル、各 5,051 件を確認した。
   32 ファイルが全件通過。fork、gc_compact、io は実行 0 件で、合格には含めていない。
