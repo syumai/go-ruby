@@ -78,3 +78,29 @@ func TestRejectDataDir(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestHardLinks(t *testing.T) {
+	for _, dir := range []string{"", t.TempDir()} {
+		r, err := ruby.Run(t.Context(), `
+    File.write("/tmp/a","a")
+    File.link("/tmp/a","/tmp/b")
+    raise unless File.identical?("/tmp/a","/tmp/b") && File.stat("/tmp/a").nlink == 2
+    File.write("/tmp/b","b")
+    raise unless File.read("/tmp/a") == "b"
+    File.unlink("/tmp/a")
+    raise unless File.stat("/tmp/b").nlink == 1
+    if File.directory?("/data")
+      File.write("/data/file","disk")
+      [["/tmp/b","/data/new"],["/data/file","/tmp/new"],["/data/file","/data/alias"]].each do |src,dst|
+        begin
+          File.link(src,dst)
+          raise "unexpected host hard link"
+        rescue Errno::EACCES, Errno::EPERM, Errno::EXDEV
+        end
+      end
+    end`, ruby.Config{DataDir: dir})
+		if err != nil || r.Status != 0 {
+			t.Fatal(r, err)
+		}
+	}
+}

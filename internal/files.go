@@ -37,7 +37,10 @@ func loadLibrary() (map[string][]byte, error) {
 			libs["usr/local/lib/ruby/gems/4.1.0/"+f.Name] = data
 		} else {
 			name := f.Name
-			if name == "sqlite3/resultset.rb" {
+			switch name {
+			case "timeout.rb":
+				name = "gruby_stdlib_timeout.rb"
+			case "sqlite3/resultset.rb":
 				// The compatibility wrapper delegates to the original gem.
 				name = "sqlite3/native_resultset.rb"
 			}

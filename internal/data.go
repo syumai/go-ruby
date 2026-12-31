@@ -118,7 +118,14 @@ func (d *dataFS) Symlink(target, name string) error {
 	}
 	return d.FS.Symlink(target, name)
 }
-func (d *dataFS) Link(old, new string) error { return fs.ErrPermission }
+func (d *dataFS) Link(old, new string) error {
+	_, src := dataName(old)
+	_, dest := dataName(new)
+	if src || dest {
+		return fs.ErrPermission
+	}
+	return d.FS.Link(old, new)
+}
 func (d *dataFS) Chmod(name string, mode os.FileMode) error {
 	if _, ok := dataName(name); ok {
 		return fs.ErrPermission
