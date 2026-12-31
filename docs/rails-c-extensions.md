@@ -1109,6 +1109,29 @@ RBS 全 238 ファイルでは 4,798 件、77,834 アサーション、
 `make compat`（67/67）、Rails の C 拡張統合試験（各モード 19 件、
 Active Support、Active Record）も成功した。
 
+### sqlite3 のバインドと実行完了時の割り当て
+
+[ruby-wasm `c596326`](https://github.com/syumai/ruby-wasm/commit/c596326) と
+[rubywasm2go `00f4286`](https://github.com/syumai/rubywasm2go/commit/00f4286) を
+go-ruby `828c8b4` で使用した。整数ハンドルとインデックス付きの文字列を
+CRuby から既存の SDK 形式で渡し、上流 C の `bind_param` と `step` を実行する。
+行と例外のデータは再利用するバッファからコピーし、通常のデコーダーで処理する。
+上流の `test_bind_text_does_not_allocate` と `test_step_does_not_allocate_when_done`
+でウォームアップ後の Ruby オブジェクト割り当てが 0 件になった。
+sqlite3 は両モードとも 465 件、823 アサーション、419 件成功、1 件失敗、
+1 件エラー、44 件スキップ。ホストファイルを開く ATTACH と任意の共有ライブラリの
+ロードは引き続き禁止している。
+
+13 Gem すべての上流テストを変更・独自除外なしで公開モジュールから再実行し、
+C 拡張の対象 676 ファイルが無変更であることを確認した。
+link、load ともに 588 ファイル、38,703 件中 **38,366 件成功**、
+19 件失敗、48 件エラー、267 件スキップ・省略、3 件保留。
+`--audit --compare --compare-cases` でネイティブ登録、全ファイルの読み込み、
+前回から新たな失敗・エラーがないことを確認した。
+`npm test`、`make verify`、`sh scripts/verify-runtime.sh`、`make test`、
+`make compat`（67/67）、`sh scripts/test-sqlite3.sh`（厳格なライセンス確認を含む）、
+Rails の C 拡張統合試験（各モード 19 件、Active Support、Active Record）も成功した。
+
 [固定リリース一覧](../compat/gemext/releases.txt) の各テストツリーをそのまま収録した。
 各欄は **実行数 / 失敗 / エラー / スキップ・省略 / 保留** の順。
 両モードで全ファイルを読み込み、終了コード 0 で、実行数以外の 4 項目がすべて 0 の場合だけチェックを付ける。
@@ -1128,7 +1151,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [ ] ffi 1.17.4 | 5051 / 1 / 0 / 0 / 1 | 5051 / 1 / 0 / 0 / 1 |
 | [ ] bootsnap 1.27.1 | 195 / 0 / 0 / 10 / 0 | 195 / 0 / 0 / 10 / 0 |
 | [ ] nokogiri 1.20.0 | 3085 / 1 / 2 / 147 / 0 | 3085 / 1 / 2 / 147 / 0 |
-| [ ] sqlite3 2.12.0 | 465 / 3 / 1 / 44 / 0 | 465 / 3 / 1 / 44 / 0 |
+| [ ] sqlite3 2.12.0 | 465 / 1 / 1 / 44 / 0 | 465 / 1 / 1 / 44 / 0 |
 
 全 13 件で拡張のロードと対象メソッドのネイティブ登録を確認した。
 個々の呼び出しでは上表の範囲で Wasm・Ruby・Go への委譲がある。
@@ -1171,7 +1194,7 @@ date のアサーションは各 162,807 件、io-console は各 32 件。
   当時は TLS 1.2 で 5 件失敗、TLS 1.3 が未実行だった。今回の検証では両方とも成功した。
   [上流の UDP テスト](https://github.com/socketry/nio4r/blob/v2.8.1/spec/nio/selectables/udp_socket_spec.rb#L51)
   は書き込み不能なソケットを用意する箇所で `pending` を呼ぶ。
-- **sqlite3** ではバインド時と実行完了時の割り当てが残る。ネイティブ接続ではホストファイルを開く ATTACH と任意の拡張ロードを許可していない。
+- **sqlite3** のネイティブ接続ではホストファイルを開く ATTACH と任意の拡張ロードを許可していない。
 - **openssl** は AES-GCM のタグ長指定、大域的な FIPS モード変更、鍵ログの通知に失敗が残る。省略された 2 件は FIPS モード専用。
 - **bootsnap** は fork、所有者判定、YJIT などに未対応部分がある。
 - **nokogiri** は DTD と import を使うスキーマ、メモリ使用量の計測、HTML5 の書式要素の複製上限を解除する処理に失敗やエラーが残る。
