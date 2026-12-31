@@ -14,6 +14,13 @@ func TestGuestBlockFork(t *testing.T) {
  parent = Process.pid
  pid = Process.fork { value << 1; exit(value.length == 2 && Process.pid != parent && Process.ppid == parent ? 7 : 1) }
  p value, Process.wait2(pid).last.exitstatus`, "[42]\n7\n"},
+		{`mod = Module.new
+ mod.define_singleton_method(:answer) { 42 }
+ fun = proc { mod.answer }
+ pid = fork { GC.start; exit! fun.call }
+ p Process.wait2(pid).last.exitstatus
+ IO.popen("-") { |io| io ? p(io.read.bytes) : $stdout.write([0,255,1].pack("C*")) }
+ p $?.exitstatus`, "42\n[0, 255, 1]\n0\n"},
 		{`class Listener
    def start
      server = TCPServer.new("127.0.0.1", 0)

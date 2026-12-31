@@ -133,6 +133,7 @@ func newSession(ctx context.Context, cfg Config, img *internal.Image) (*Session,
 			s.child = guestRunner(cfg)
 			setup.WriteString("require '/usr/local/lib/ruby/4.1.0/gruby_process.rb';")
 			if cfg.GuestFork {
+				s.vm.EnableFork()
 				setup.WriteString("require 'gruby_fork';")
 			}
 		}

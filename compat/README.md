@@ -283,7 +283,10 @@ suite. The runner records `guest_fork` in each result. For example,
 `python3 -B compat/gem_suites.py --guest-fork --parallel-modes --seed 55924 nokogiri`
 runs the unmodified MockServer listener in an isolated guest. The child
 accepts guest connections and reports them through a pipe. This does not
-grant access to host sockets. See the [fork limitations](../docs/runtime.md).
+grant access to host sockets.
+Run `python3 -B compat/gem_suites.py --guest-fork --parallel-modes --seed 60866 ffi`
+to include forked callbacks and binary output through `IO.popen("-")`.
+See the [fork limitations](../docs/runtime.md).
 
 The suite runner sets `GRUBY_GUEST_PROCESSES=1` on the packaged script.
 This enables the experimental `ruby.Config.GuestProcesses` option. Ruby

@@ -1,5 +1,6 @@
 # Block-only guest forks never call fork(2). Each child runs retained Ruby
-# source in its own Wasm heap. The parent owns all inherited descriptors.
+# blocks in its own Wasm heap. The parent owns all inherited descriptors.
+require "go_services"
 require "socket"
 require_relative "gruby_socket/parent"
 
@@ -195,11 +196,50 @@ module GuestProcess
     end
   end
 
+  class ClosingVM < StandardError; end
+
+  def self.run_copy
+    pid, parent, block = @copy
+    @pending = {}
+    @copy = nil
+    Process.define_singleton_method(:pid) { pid }
+    Process.define_singleton_method(:ppid) { parent }
+    block.call
+    nil
+  end
+
+  def self.copy_job(pid, block, output = $stdout)
+    Child.new(nil) do
+      begin
+        @copy = [pid, Process.pid, block]
+        reply = GoServices.request(op: "ruby", action: "fork")
+      ensure
+        @copy = nil
+      end
+      raise ClosingVM, "cannot copy a closing VM" if reply["closing"]
+      output.write(reply.fetch("stdout").unpack1("m0"))
+      $stderr.write(reply.fetch("stderr").unpack1("m0"))
+      reply.fetch("status") & 255
+    end
+  end
+
   def self.fork(block)
     raise NotImplementedError, "guest fork requires a block" unless block
     pid = serial
-    child = @pending[pid] = ForkJob.new(pid, block)
+    # Listeners and pipe ends need the parent relay. Avoid reconstructing
+    # ordinary closures from source so they retain anonymous classes,
+    # methods, local procs and the receiver.
+    env = block.binding
+    relay = !BasicSocket::BINDINGS[:tcp].empty? ||
+      env.local_variables.any? { |name| IO::GuestPipe === env.local_variable_get(name) } ||
+      env.receiver.instance_variables.any? { |name| IO::GuestPipe === env.receiver.instance_variable_get(name) }
+    child = @pending[pid] = relay ? ForkJob.new(pid, block) : copy_job(pid, block)
     child.complete
+    if child.error.is_a?(ClosingVM) && !relay
+      @pending.delete(pid)
+      child = @pending[pid] = ForkJob.new(pid, block)
+      child.complete
+    end
     pid
   end
 end
@@ -210,3 +250,30 @@ module Kernel
   def fork(&block) = Process.fork(&block)
   module_function :fork
 end
+
+module GuestProcess
+  def self.popen_copy(&block)
+    reader, writer = IO.pipe
+    pid = serial
+    reader.define_singleton_method(:pid) { pid }
+    child = @pending[pid] = copy_job(pid, proc { block.call(nil) }, writer)
+    begin
+      child.complete
+      raise child.error if child.error
+      writer.close
+      block.call(reader)
+    ensure
+      writer.close
+      reader.close
+      wait(pid, 0) if @pending.key?(pid)
+    end
+  end
+end
+
+module GuestProcess::ForkPopen
+  def popen(*args, &block)
+    return super unless block && (args == ["-"] || args == ["-", "r"])
+    GuestProcess.popen_copy(&block)
+  end
+end
+IO.singleton_class.prepend(GuestProcess::ForkPopen)

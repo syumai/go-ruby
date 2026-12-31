@@ -45,6 +45,13 @@ func (f *guestFS) childProcess(name string, flags int, q serviceRequest) (base.F
 	if !ok {
 		return nil, os.ErrPermission
 	}
+	if q.Action == "fork" {
+		parent, ok := ctx.Value(forkKey{}).(*Reactor)
+		if !ok || parent.files != f {
+			return nil, os.ErrPermission
+		}
+		return f.respond(name, flags, parent.fork(ctx))
+	}
 	if q.Action == "socket" || q.Action == "message" {
 		parent, _ := ctx.Value(parentKey{}).(*childRelay)
 		if parent == nil || len(q.Payload) > 96<<10 {

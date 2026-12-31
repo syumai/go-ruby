@@ -14,7 +14,7 @@ type Config struct {
 	// GuestProcesses enables synchronous Ruby children in fresh Wasm sessions
 	// and cooperative Fiber tasks. No host processes are started.
 	GuestProcesses bool
-	// GuestFork enables isolated block forks with retained source, guest
+	// GuestFork enables isolated block forks with guest memory copies,
 	// TCP listeners and pipes. It also enables GuestProcesses.
 	GuestFork bool
 	// SendMail grants trusted guest code access to a host-supplied mail delivery callback.

@@ -10,11 +10,13 @@ import (
 )
 
 type Reactor struct {
-	m       *Module
-	wasi    *base.WasiStubs
-	files   base.FS
-	handle  uint64
-	mapping []byte
+	forkEnabled bool
+	closing     bool
+	m           *Module
+	wasi        *base.WasiStubs
+	files       base.FS
+	handle      uint64
+	mapping     []byte
 }
 type Config = base.WASIConfig
 
@@ -56,6 +58,9 @@ func (r *Reactor) call(ctx context.Context, fn func() (string, error)) (result s
 		defer func() { guest.tryFlock = nil }()
 		guest.tcp.ctx = ctx
 		defer func() { guest.tcp.ctx = nil }()
+		if r.forkEnabled {
+			ctx = context.WithValue(ctx, forkKey{}, r)
+		}
 		guest.db.ctx = ctx
 		defer func() { guest.db.ctx = nil }()
 	}
@@ -119,6 +124,7 @@ func (r *Reactor) Eval(ctx context.Context, code, file string, script bool) (str
 }
 
 func (r *Reactor) Close(ctx context.Context) (string, error) {
+	r.closing = true
 	return r.call(ctx, func() (string, error) {
 		return frame(r.m.invoke(0, 0, pbAppendUint64(nil, 1, r.handle), wasm2go.Inv_0_0))
 	})

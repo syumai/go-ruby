@@ -76,22 +76,28 @@ child and reports signal 9. It cannot interrupt a running child or send
 a signal to the host.
 For scripts, opt into block forks with `GRUBY_GUEST_FORK=1` or
 `ruby.Config{GuestFork: true}`. This also enables guest processes.
-`Process.fork { ... }` and `Kernel.fork { ... }` run retained Ruby source
-in a fresh Wasm child. The child gets a guest PID, copies of referenced
-Marshal-compatible values, and access to explicitly captured guest TCP
-listeners and IO.pipe ends. One child may inherit a listener at a time.
-A parent can close its listener and pipe ends, exchange stream data with
-the child, send TERM, INT or KILL to a suspended child and wait for it.
-All relays are cancelled when evaluation ends. No host fork, file
-descriptors, port binding or OS signals are involved.
+For ordinary blocks, `Process.fork { ... }` and `Kernel.fork { ... }` pause the
+parent, copy its Wasm memory and globals, then invoke the original block
+in a separate VM. Anonymous modules, methods and procs survive this copy.
+Guest files on the in-memory filesystem are shared. The child gets a new
+guest PID, fresh extension instances and separate standard streams.
+Open descriptors and native handles are unsupported in a copied VM.
+It runs synchronously, cannot fork again, and does not run exit hooks.
+The read-only block form of `IO.popen("-")` runs the same way and buffers
+binary stdout until the child exits.
 
-This is experimental. A child runs synchronously until it exits or waits
-for accept or a stream read. Waiting for a suspended child with no input
-can raise EAGAIN. Use a Go deadline for untrusted scripts. Captures are
-selected by name from the retained source. The child does not inherit
-the full heap, native handles, method definitions, lexical nesting, the
-parent stack or an enclosing yield block. The no-block form is unsupported.
-Leave the option disabled for applications that assume POSIX fork semantics.
+With a guest TCP listener, a guest pipe in a local or instance variable,
+or during shutdown, block forks use a relay instead. The child reconstructs
+the block from retained source with Marshal-compatible captures selected
+by name. This path cannot preserve arbitrary receivers or lexical scopes.
+One child may inherit a listener at a time. A parent can close its listener
+and pipe ends, exchange stream data with the child, send TERM, INT or KILL
+to a suspended child and wait for it. Waiting without input can raise
+EAGAIN. Evaluation cancels outstanding relays when it ends.
+
+Neither path forks the host or grants host descriptors, port binding or OS
+signals. Use a Go deadline for untrusted scripts. Leave this experimental
+option disabled for applications that rely on POSIX fork semantics.
 
 Combined file redirections collect stdout followed by stderr. Open3
 receives a cooperative `Process::Waiter`. Simple `echo`, `exit` and `:` invocations
