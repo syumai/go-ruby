@@ -142,6 +142,12 @@ The package loads the gem's original `nokogiri.rb` and connects its
 extension loader to the SDK. The adapter calls Nokogiri's XML and HTML4 memory readers and HTML4 entity
 lookup. It copies markup, text and the first diagnostic into the guest,
 including XML comments and processing instructions outside the root.
+If recovery turns a misplaced XML declaration into a processing instruction,
+the snapshot preserves that node for XPath. Creating a new instruction with
+the reserved target `xml` still raises an error. A malformed `xmlns:` prefix
+passed to `create_element` remains accessible as an ordinary attribute on
+the Ruby node. The SDK omits it from the serialized snapshot so it cannot
+declare a namespace.
 The XML reader lets libxml2 detect the encoding from the input bytes
 unless the caller supplies one. HTML4 defaults to UTF-8. The guest
 snapshot uses UTF-8. Native parsing always uses NONET.
