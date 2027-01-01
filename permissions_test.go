@@ -338,3 +338,47 @@ func TestGuestDescriptorDuplication(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestGuestFilePreallocation(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+ require "fcntl"
+ include Fcntl
+ format = "L<l<q<q<q<"
+ request = ->(n, flags = F_ALLOCATEALL, pos = F_PEOFPOSMODE) { [flags, pos, 0, n, -1].pack(format) }
+ path = "/tmp/preallocated"
+ File.write(path, "abc")
+ File.open(path, "r+") do |f|
+   f.pos = 1
+   before = f.stat
+   data = request.call(4096, F_ALLOCATECONTIG | F_ALLOCATEALL | F_ALLOCATEPERSIST)
+   raise unless f.fcntl(F_PREALLOCATE, data) == 0 && data.unpack(format).last == 4096
+   raise unless f.pos == 1 && f.stat.size == 3 && f.mtime == before.mtime && f.read == "bc"
+   [[request.call(0), Errno::EINVAL], [request.call(-1), Errno::EINVAL],
+    [request.call(64 << 20), Errno::EFBIG], [request.call(1, 128), Errno::EINVAL],
+    [request.call(1, 0, 4), Errno::ENOTSUP], ["short", Errno::EINVAL],
+    [request.call(1).freeze, FrozenError]].each do |buf, error|
+     begin
+       f.fcntl(F_PREALLOCATE, buf)
+       raise "invalid reservation"
+     rescue error
+     end
+   end
+ end
+ File.open(path, "a") { |f| f.write("def") }
+ raise unless File.read(path) == "abcdef"
+ [[path, "r", Errno::EBADF], ["/data/out", "w", Errno::ENOTSUP]].each do |name, mode, error|
+   File.open(name, mode) do |f|
+     begin
+       f.fcntl(F_PREALLOCATE, request.call(1024))
+       raise "unexpected reservation"
+     rescue error
+     end
+   end
+ end
+ raise unless File.zero?("/data/out")
+ puts "ok"
+`, ruby.Config{DataDir: t.TempDir()})
+	if err != nil || r.Status != 0 || r.Stdout != "ok\n" {
+		t.Fatal(r, err)
+	}
+}

@@ -107,7 +107,7 @@ func linkGemPackages(ctx context.Context, dir string, paths []string, log io.Wri
 			return err
 		}
 	}
-	for _, name := range []string{"memfs.patch", "memfs-cow.patch", "memfs-fork.patch", "scripts/locals/main.go"} {
+	for _, name := range []string{"memfs.patch", "memfs-cow.patch", "memfs-fork.patch", "memfs-preallocate.patch", "scripts/locals/main.go"} {
 		if err := copyGemFile(filepath.Join(src, name), filepath.Join(dir, name)); err != nil {
 			return err
 		}

@@ -8,7 +8,7 @@ test -s "$sdk/ruby-stdlib.zip"
 dst="$sdk/go-ruby"
 mkdir -p "$dst/internal"
 cd "$src"
-cp -f go.mod go.sum flags.sh Makefile memfs.patch memfs-cow.patch memfs-fork.patch config.go ruby.go run.go notices.go LICENSE LICENSE-RUBY LICENSE-BSDL LICENSE.wasm2go LICENSE.wasmify DISTRIBUTION.md "$dst/"
+cp -f go.mod go.sum flags.sh Makefile memfs.patch memfs-cow.patch memfs-fork.patch memfs-preallocate.patch config.go ruby.go run.go notices.go LICENSE LICENSE-RUBY LICENSE-BSDL LICENSE.wasm2go LICENSE.wasmify DISTRIBUTION.md "$dst/"
 # This generated directory can contain notices from a previous module pin.
 rm -rf "$dst/licenses"
 cp -R licenses "$dst/"

@@ -113,6 +113,11 @@ end
 IO.prepend(GuestRecordLocks::Operations)
 
 module Fcntl
+  F_PREALLOCATE = 42
+  F_ALLOCATECONTIG = 2
+  F_ALLOCATEALL = 4
+  F_ALLOCATEPERSIST = 8
+  F_PEOFPOSMODE = 3
   F_DUPFD = 0
   F_DUPFD_CLOEXEC = 1030
   F_DUP2FD = 10
@@ -129,7 +134,31 @@ module GuestDescriptors
     Fcntl::F_GETFD => "getfd", Fcntl::F_SETFD => "setfd"
   }.freeze
 
+  # Darwin fstore_t: flags, position mode, offset, length, bytes allocated.
+  # Guest memory has no physical volume offsets.
+  def self.preallocate(io, buffer)
+    data = String.try_convert(buffer) or raise TypeError, "expected packed fstore_t"
+    raise Errno::EINVAL if data.bytesize < 32
+    raise FrozenError, "frozen fstore_t" if data.frozen?
+    flags, position, offset, length = data.unpack("L<l<q<q<")
+    supported = Fcntl::F_ALLOCATECONTIG | Fcntl::F_ALLOCATEALL | Fcntl::F_ALLOCATEPERSIST
+    raise Errno::EINVAL unless (flags & ~supported).zero? && length.positive?
+    raise Errno::ENOTSUP unless position == Fcntl::F_PEOFPOSMODE
+    raise Errno::EINVAL unless offset.zero?
+    raise Errno::EFBIG if length > 64 << 20
+    raise Errno::ENOTSUP if IO::GuestPipe === io
+    require "go_services"
+    result = GoServices.request(op: "fcntl", mode: "preallocate", id: DESCRIPTOR.bind_call(io), target: length)
+    raise Errno.const_get(result["error"]) if result["error"]
+    data.bytesplice(24, 8, [result.fetch("value")].pack("q<"))
+    0
+  end
+
   def fcntl(command, *args)
+    if command == Fcntl::F_PREALLOCATE
+      raise ArgumentError unless args.size == 1
+      return GuestDescriptors.preallocate(self, args.first)
+    end
     op = COMMANDS[command]
     return super unless op
     fd = DESCRIPTOR.bind_call(self)

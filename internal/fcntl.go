@@ -3,6 +3,7 @@ package internal
 import (
 	"encoding/binary"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/syumai/rubywasm2go/base"
 )
@@ -16,6 +17,24 @@ func (r *Reactor) fcntl(fd int, command string, arg int) response {
 	}
 	if _, host := r.wasi.HostDescriptor(int32(fd)); host {
 		return response{"error": "ENOTSUP"}
+	}
+	if command == "preallocate" {
+		mem, ok := r.files.(*guestFS).memoryFor(".")
+		if !ok {
+			return response{"error": "ENOTSUP"}
+		}
+		switch r.wasi.PreallocateMemFile(mem, int32(fd), int64(arg)) {
+		case nil:
+			return response{"value": arg}
+		case syscall.EBADF:
+			return response{"error": "EBADF"}
+		case syscall.EINVAL:
+			return response{"error": "EINVAL"}
+		case syscall.EFBIG:
+			return response{"error": "EFBIG"}
+		default:
+			return response{"error": "ENOTSUP"}
+		}
 	}
 	// WASI writes the output word at an offset in the supplied module.
 	// Give it private scratch space instead of borrowing live Ruby memory.

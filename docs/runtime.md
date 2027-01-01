@@ -26,6 +26,16 @@ have separate close-on-exec flags. `F_GETFD`, `F_SETFD` and
 WASI slots report false. Setting a flag does not enable host process
 execution or change which streams are passed to independent child VMs.
 
+For writable guest memory files, `Fcntl::F_PREALLOCATE` accepts a mutable
+32-byte Darwin `fstore_t` packed with `L<l<q<q<q<`. Use
+`Fcntl::F_PEOFPOSMODE`, offset zero and a positive length. The runtime
+reserves that many additional contiguous bytes after the existing capacity
+and writes the allocated count to the last field. The operation preserves
+file contents, size, modification time and position. Reservations are
+all-or-nothing and persist on the inode after close. The backing store
+after an explicit reservation is limited to 64 MiB. Mounted files and
+physical volume placement are unsupported.
+
 After `require "fcntl"`, named regular files in guest memory support
 `F_GETLK`, `F_SETLK` and `F_SETLKW`. Pack the lock type, origin, start,
 length and PID using the wasm32-wasi layout `s<s<x4q<q<l<x4`. A zero
