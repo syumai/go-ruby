@@ -494,6 +494,8 @@ class TCPServer < TCPSocket
 end
 
 class UDPSocket < IPSocket
+  attr_accessor :timeout
+  def sync = true
   def self.new(family = 2)
     allocate.tap { |socket| socket.__send__(:initialize, family) }
   end
@@ -540,6 +542,20 @@ class UDPSocket < IPSocket
     @used -= data.bytesize + 1
     [data.byteslice(0, length), ["AF_INET", source.ip_port, source.ip_address, source.ip_address]]
   end
+  def recv_nonblock(length, flags = 0, buffer = nil, exception: true)
+    packet = recvfrom_nonblock(length, flags, exception: exception)
+    return packet if packet == :wait_readable
+    buffer ? buffer.replace(packet.first) : packet.first
+  end
+
+  def read_nonblock(length, buffer = nil, exception: true)
+    recv_nonblock(length, 0, buffer, exception: exception)
+  end
+
+  def write_nonblock(bytes, exception: true)
+    send(bytes, 0)
+  end
+
   alias recvfrom recvfrom_nonblock
   def recv(length, flags = 0) = recvfrom(length, flags).first
 

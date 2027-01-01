@@ -134,6 +134,14 @@ audit checks those names and their origin against the compiled version.
 [openssl-gems.txt](gemext/openssl-gems.txt) adds the optional `prime`
 dependency so the upstream suite defines `OpenSSL::TestBN#test_prime`.
 The runner fails if that test is missing.
+
+For DTLS, use libssl with the OpenSSL 3.2 event API or newer. Check
+`UPSTREAM_OPENSSL` for the build and runtime versions and
+`UPSTREAM_OPENSSL_SESSION` for `__dtls_open` from the same native entry
+as the stream bindings. The DTLS 1.3 test needs libssl 4.1. To test a
+second installation, prepend its `lib/pkgconfig` directory to
+`PKG_CONFIG_PATH` when running `compat/gem_suites.py` and keep each
+run's logs separately. The OpenSSL gem stays pinned to 4.1.0.
 Minitest may print a partial summary after a load failure. A missing summary, zero tests, a nonzero exit,
 a pending or skipped test, a failure or an error all keep the suite incomplete.
 

@@ -83,6 +83,25 @@ UDPSocket.open do |receiver|
     raise unless data == "ab" && source[1] == sender.local_address.ip_port
     raise unless receiver.recv(3) == "def"
     raise unless receiver.recvfrom_nonblock(1, exception: false) == :wait_readable
+    receiver.connect("127.0.0.1", sender.local_address.ip_port)
+    raise unless receiver.sync && receiver.timeout.nil?
+    receiver.timeout = 0.25
+    raise unless receiver.timeout == 0.25
+    raise unless receiver.read_nonblock(8, exception: false) == :wait_readable
+    begin
+      receiver.recv_nonblock(8)
+      raise "expected nonblocking UDP read to wait"
+    rescue IO::WaitReadable
+    end
+    UDPSocket.open do |other|
+      other.send("wrong peer", 0, "127.0.0.1", receiver.local_address.ip_port)
+    end
+    raise unless sender.write_nonblock("abc", exception: false) == 3
+    sender.write_nonblock("next")
+    buffer = +"old content"
+    raise unless receiver.read_nonblock(2, buffer).equal?(buffer) && buffer == "ab"
+    raise unless receiver.recv_nonblock(8, 0, buffer).equal?(buffer) && buffer == "next"
+    raise unless receiver.recv_nonblock(1, exception: false) == :wait_readable
     begin
       sender.send("forbidden", 0, "192.0.2.1", 1234)
       raise "unexpected external send"

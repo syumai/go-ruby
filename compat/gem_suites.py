@@ -45,6 +45,12 @@ def native_entry(text, name, marker):
         bindings = [line for line in lines if line.startswith("UPSTREAM_OPENSSL_BINDINGS ")]
         if bindings != [f"UPSTREAM_OPENSSL_BINDINGS {methods} {origins[0]}"]:
             return False
+        sessions = [line for line in lines if line.startswith("UPSTREAM_OPENSSL_SESSION ")]
+        dtls = any(line.strip() == "OpenSSL::TestDTLS:" for line in lines)
+        if dtls or any("__dtls_open" in line for line in sessions):
+            expected = "__session __tls_events __tls_cache __tls_cached_open __dtls_open"
+            if not dtls or sessions != [f"UPSTREAM_OPENSSL_SESSION {expected} {origins[0]}"]:
+                return False
     if name not in REQUIRED_BINDINGS:
         return True
     prefix = f"UPSTREAM_NATIVE {name} "

@@ -11,6 +11,19 @@ EVP_PKEY *gr_tls_tmp_key(SSL *ssl) { return (EVP_PKEY *)ossl_ssl_tmp_key((VALUE)
 VALUE gr_tls_number(int);
 #undef INT2NUM
 #define INT2NUM(n) gr_tls_number(n)
+#if defined(HAVE_SSL_GET_EVENT_TIMEOUT) && !defined(OPENSSL_NO_DTLS)
+static VALUE ossl_ssl_set_mtu(VALUE, VALUE);
+static VALUE ossl_ssl_get_event_timeout(VALUE);
+// Return microseconds through the integer SDK wire.
+#undef DBL2NUM
+#define DBL2NUM(sec) gr_tls_number((int)((sec) * 1000000.0))
+VALUE gr_dtls_timeout(SSL *ssl) { return ossl_ssl_get_event_timeout((VALUE)ssl); }
+void gr_dtls_mtu(SSL *ssl, VALUE mtu) { ossl_ssl_set_mtu((VALUE)ssl, mtu); }
+#ifndef OPENSSL_NO_SRTP
+static VALUE ossl_ssl_get_srtp_profile(VALUE);
+VALUE gr_dtls_profile(SSL *ssl) { return ossl_ssl_get_srtp_profile((VALUE)ssl); }
+#endif
+#endif
 static VALUE ossl_ssl_get_version(VALUE);
 static VALUE ossl_ssl_pending(VALUE);
 VALUE gr_tls_version(SSL *ssl) { return ossl_ssl_get_version((VALUE)ssl); }

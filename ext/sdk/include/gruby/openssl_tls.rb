@@ -246,7 +246,30 @@ module OpenSSL::SSL
     end
   end
 
+  private_constant :HAVE_SRTP if defined?(HAVE_SRTP)
+
   class SSLContext
+    if OpenSSL.respond_to?(:__dtls_open)
+      def self.dtls
+        new.tap { |ctx| ctx.instance_variable_set(:@datagram, true) }
+      end
+    end
+    if defined?(HAVE_SRTP)
+      attr_reader :srtp_profiles
+      def srtp_profiles=(profiles)
+        raise SSLError, "DTLS context required" unless @datagram
+        list = String.try_convert(profiles) or raise TypeError, "expected SRTP profiles"
+        id = OpenSSL.__dtls_open(false, VERIFY_NONE)
+        OpenSSL.__tls(id, 65, list)
+        @srtp_profiles = list.dup.freeze
+      rescue ArgumentError => error
+        raise SSLError, error.message
+      ensure
+        OpenSSL.__tls(id, 0, nil) if id
+      end
+    end
+
+    def datagram? = !!@datagram
     OpenSSL.__tls_cache(nil, 0, nil).each { |name, value| const_set(name, value) }
     CACHE_OWNERS = ObjectSpace::WeakMap.new
     CACHE_IDS = []
@@ -390,6 +413,9 @@ module OpenSSL::SSL
     end
     def self.protocol(value)
       return value if value.nil? || Integer === value
+      return DTLS1_VERSION if defined?(DTLS1_VERSION) && value.to_sym == :DTLS1
+      return DTLS1_2_VERSION if defined?(DTLS1_2_VERSION) && value.to_sym == :DTLS1_2
+      return DTLS1_3_VERSION if defined?(DTLS1_3_VERSION) && value.to_sym == :DTLS1_3
       VERSIONS.fetch(value.to_sym) { raise ArgumentError, "unknown SSL version" }
     end
     SETTINGS = {
@@ -492,6 +518,8 @@ module OpenSSL::SSL
     private_constant :TRANSPORTS
 
     def initialize(io, context = SSLContext.new, sync_close: false)
+      @datagram = defined?(DTLSSocket) && DTLSSocket === self
+      raise ArgumentError, "wrong SSL context type" unless !!@datagram == context.datagram?
       @io, @context = io, context
       @context.setup
       @sync_close = sync_close
@@ -611,8 +639,10 @@ module OpenSSL::SSL
         true
       end
       ctx = @context
-      @cache = ctx.cache_for(server) unless server && @identities
-      @id = if @cache
+      @cache = ctx.cache_for(server) unless @datagram || (server && @identities)
+      @id = if @datagram
+        OpenSSL.__dtls_open(server, ctx.verify_mode)
+      elsif @cache
         OpenSSL.__tls_cached_open(@cache, ctx.verify_mode)
       else
         OpenSSL.__tls_open(server, nil, nil, ctx.verify_mode)
@@ -648,7 +678,13 @@ module OpenSSL::SSL
           native(41, ctx.tmp_dh&.to_der)
         end
       end
-      native(17, ctx.options)
+      if @datagram
+        native(17, ctx.options | OP_NO_QUERY_MTU)
+        native(62, @mtu || 1200)
+        native(65, ctx.srtp_profiles) if defined?(HAVE_SRTP) && ctx.srtp_profiles
+      else
+        native(17, ctx.options)
+      end
       native(35, ctx.session_id_context) if ctx.session_id_context
       native(32, true) if !server && ctx.client_cert_cb
       Array(ctx.client_ca).each { |ca| native(34, ca.to_der) } if server
@@ -738,6 +774,7 @@ module OpenSSL::SSL
         end
         unless chosen.nil?
           raise ArgumentError, "servername_cb must return SSLContext or nil" unless SSLContext === chosen
+          raise ArgumentError, "wrong SSL context type" unless !!@datagram == chosen.datagram?
           chosen.setup
           @context = chosen
         end
@@ -829,6 +866,7 @@ module OpenSSL::SSL
     def ssl_write(s)
       s = s.to_s
       return 0 if s.empty?
+      raise SSLError, "DTLS message too big" if @datagram && s.bytesize > BLOCK_SIZE
       drive(5, s.byteslice(0, BLOCK_SIZE))
     end
 
@@ -836,6 +874,7 @@ module OpenSSL::SSL
       while (@output ||= native(2))
         n = @io.write_nonblock(@output, exception: false)
         return false if n == :wait_writable
+        raise IOError, "partial datagram write" if @datagram && n != @output.bytesize
         raise IOError, "invalid write count" unless n.between?(1, @output.bytesize)
         @output = n == @output.bytesize ? nil : @output.byteslice(n..)
       end
@@ -903,7 +942,7 @@ module OpenSSL::SSL
         end
         return result unless result == -1 || result == -2
         next if result == -2
-        data = @io.read_nonblock(BLOCK_SIZE, exception: false)
+        data = @io.read_nonblock(@datagram ? 65535 : BLOCK_SIZE, exception: false)
         unless data
           raise SSLError, "unexpected EOF" if @transport_eof
           @transport_eof = true
@@ -911,8 +950,49 @@ module OpenSSL::SSL
           next
         end
         return data if data == :wait_readable
+        return :wait_readable if @datagram && data.empty?
         raise IOError, "empty TLS record input" if data.empty?
         native(1, data)
+      end
+    end
+  end
+
+  # The gem's ssl.rb reopens this class to implement blocking operations,
+  # deadline accounting and retransmission over nonblocking datagram IO.
+  if OpenSSL.respond_to?(:__dtls_open)
+    class DTLSSocket < SSLSocket
+      def mtu=(value)
+        mtu = Integer.try_convert(value) or raise TypeError, "expected integer MTU"
+        raise SSLError, "invalid DTLS MTU" unless mtu.between?(1, 65535)
+        if @id
+          native(62, mtu)
+        else
+          id = OpenSSL.__dtls_open(false, VERIFY_NONE)
+          OpenSSL.__tls(id, 62, mtu)
+        end
+        @mtu = mtu
+        value
+      rescue ArgumentError => error
+        raise SSLError, error.message
+      ensure
+        OpenSSL.__tls(id, 0, nil) if id
+      end
+
+      def event_timeout
+        usec = native(63) if @id
+        usec && usec / 1_000_000.0
+      end
+
+      def handle_events
+        if @id
+          native(64)
+          drain
+        end
+        nil
+      end
+
+      if defined?(HAVE_SRTP)
+        def srtp_profile = @id && native(66)
       end
     end
   end

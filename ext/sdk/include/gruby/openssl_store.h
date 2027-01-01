@@ -171,6 +171,17 @@ static VALUE g_store_constants(VALUE self) {
 }
 static VALUE g_ssl_constants(VALUE self) {
   VALUE values = rb_ary_new();
+#if defined(G_HAS_DTLS) && !defined(OPENSSL_NO_DTLS)
+  G_STORE_CONST(, DTLS1_VERSION);
+  G_STORE_CONST(, DTLS1_2_VERSION);
+#ifdef DTLS1_3_VERSION
+  G_STORE_CONST(, DTLS1_3_VERSION);
+#endif
+  G_STORE_CONST(SSL_, OP_NO_QUERY_MTU);
+#ifndef OPENSSL_NO_SRTP
+  rb_ary_push(values, rb_ary_new_from_args(2, rb_str_new_cstr("HAVE_SRTP"), Qtrue));
+#endif
+#endif
 #ifdef SSL_OP_ALLOW_CLIENT_RENEGOTIATION
   G_STORE_CONST(SSL_, OP_ALLOW_CLIENT_RENEGOTIATION);
 #endif

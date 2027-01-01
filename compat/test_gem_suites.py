@@ -302,6 +302,18 @@ class UpstreamReports(unittest.TestCase):
                         [binding.replace(methods, both if methods == ec else ec)]):
                 self.assertFalse(native_entry("\n".join(lines + bad), "openssl", marker))
 
+        session = f"UPSTREAM_OPENSSL_SESSION __session __tls_events __tls_cache __tls_cached_open __dtls_open {origin}"
+        suite = "    OpenSSL::TestDTLS: "
+        def has_dtls(*extra):
+            return native_entry("\n".join(lines + [binding, *extra]), "openssl", marker)
+
+        self.assertTrue(has_dtls(session, suite))
+        self.assertFalse(has_dtls(session))
+        self.assertFalse(has_dtls(suite))
+        self.assertFalse(has_dtls(session, session, suite))
+        self.assertFalse(has_dtls(session.replace("__dtls_open ", ""), suite))
+        self.assertFalse(has_dtls(session.replace(origin, "/other.rb"), suite))
+
     def test_rspec_problems(self):
         log = ("Pending: (expected)\n  1) callback in a fork\n"
                "Failures:\n  1) callback with GC\n     Failure/Error: raise\n"

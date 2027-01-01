@@ -329,6 +329,9 @@ def compile(root, name, ext)
     if name == "openssl" && File.read("extconf.h").match?(/^#define HAVE_OSSL_HPKE_CTX_NEW\b/)
       adapter << "-DG_HAS_HPKE"
     end
+    if name == "openssl" && File.read("extconf.h").match?(/^#define HAVE_SSL_GET_EVENT_TIMEOUT\b/)
+      adapter << "-DG_HAS_DTLS"
+    end
     adapter << "-DGR_FFI_BINDINGS" if name == "ffi" && @ffi_objects
     run(*cc, "-fPIC", "-O2", *flags, *adapter, state, "-I#{SDK}/include", "-DGRUBY_INIT=#{symbol}",
         "-DGRUBY_ENTRY=#{entry}", "-c", "#{SDK}/entry.c", "-o", "adapter.o")

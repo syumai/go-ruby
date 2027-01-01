@@ -628,6 +628,17 @@ from the guest transport and never opens a network socket. Each VM has
 128 session slots. Close sockets explicitly to release them. Closing only
 the transport releases the slot at the next session allocation.
 
+When libssl provides DTLS and the OpenSSL 3.2 event API,
+`SSLContext.dtls` and `DTLSSocket` use native datagram memory BIOs.
+Connect two guest UDP sockets to each other before the handshake.
+The host library never receives a socket descriptor. The guest transport
+is limited to virtual loopback and preserves datagram boundaries. The
+upstream Ruby wrapper handles deadlines and retransmission with
+`event_timeout` and `handle_events`. SRTP profile negotiation is
+available when libssl was built with SRTP support. DTLS 1.3 requires
+a supporting libssl build. Datagram connections use separate contexts
+and do not share the stream session cache.
+
 `SSLContext#add_certificate` registers a certificate, key and optional
 chain for each key type. `SSLSocket#add_certificate` can override these
 before the handshake. Replacing a certificate clears its previous chain.

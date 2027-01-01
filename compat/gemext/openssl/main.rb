@@ -455,6 +455,45 @@ raise unless anchors.error == OpenSSL::X509::V_ERR_CERT_REJECTED
 raise unless anchors.verify(leaf)
 
 require "socket"
+if defined?(OpenSSL::SSL::DTLSSocket)
+  raise unless OpenSSL.method(:__dtls_open).source_location.first.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
+  [false, true].each do |trusted|
+    local = UDPSocket.new
+    remote = UDPSocket.new
+    begin
+      remote.bind("127.0.0.1", 0)
+      local.connect("127.0.0.1", remote.local_address.ip_port)
+      remote.connect("127.0.0.1", local.local_address.ip_port)
+      issuer = OpenSSL::SSL::SSLContext.dtls
+      issuer.add_certificate(copy, key)
+      peer = OpenSSL::SSL::SSLContext.dtls
+      peer.verify_mode = OpenSSL::SSL::VERIFY_PEER
+      peer.cert_store = OpenSSL::X509::Store.new.add_cert(copy) if trusted
+      if peer.respond_to?(:srtp_profiles=)
+        issuer.srtp_profiles = peer.srtp_profiles = "SRTP_AES128_CM_SHA1_80"
+      end
+      client = OpenSSL::SSL::DTLSSocket.new(local, peer)
+      server = OpenSSL::SSL::DTLSSocket.new(remote, issuer)
+      32.times do
+        c = client.connect_nonblock(exception: false)
+        s = server.accept_nonblock(exception: false)
+        break if c == client && s == server
+      end
+      raise "accepted untrusted DTLS peer" unless trusted
+      raise unless client.verify_result.zero? && client.peer_cert == copy
+      raise unless client.ssl_version.start_with?("DTLS")
+      raise unless !client.respond_to?(:srtp_profile) || client.srtp_profile == "SRTP_AES128_CM_SHA1_80"
+      %w[first second].each { |packet| client.syswrite(packet) }
+      %w[first second].each { |packet| raise unless server.sysread(64) == packet }
+    rescue OpenSSL::SSL::SSLError => error
+      raise if trusted || !error.message.include?("certificate verify failed")
+    ensure
+      local.close
+      remote.close
+    end
+  end
+end
+
 def tls_pair(cert, key, verify, host = nil, client_ca: nil, choose_cert: nil, store: nil, configure: nil, context: nil, server_context: nil, resume: nil)
   listener = TCPServer.new("127.0.0.1", 0)
   listener.setsockopt(:TCP, :NODELAY, 1)

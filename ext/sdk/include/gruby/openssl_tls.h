@@ -1,4 +1,12 @@
 // libssl sees only memory BIOs. Guest IO, scheduling and retries stay in Ruby.
+#if defined(G_HAS_DTLS) && !defined(OPENSSL_NO_DTLS)
+#define GR_DTLS 1
+word gr_dtls_timeout(SSL *);
+void gr_dtls_mtu(SSL *, word);
+#ifndef OPENSSL_NO_SRTP
+word gr_dtls_profile(SSL *);
+#endif
+#endif
 word gr_tls_version(SSL *);
 word gr_tls_pending(SSL *);
 word gr_tls_number(int n) { return (word)INT2NUM(n); }
@@ -69,7 +77,7 @@ static X509_STORE *g_tls_store(SSL *ssl) {
   return store ? store : SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl));
 }
 
-static VALUE g_tls_create(VALUE server, VALUE cert, VALUE key, VALUE verify, SSL_CTX *shared) {
+static VALUE g_tls_create(VALUE server, VALUE cert, VALUE key, VALUE verify, SSL_CTX *shared, int datagram) {
   int mode = NUM2INT(verify);
   if (mode != SSL_VERIFY_NONE && mode != SSL_VERIFY_PEER &&
       mode != (SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT))
@@ -85,7 +93,15 @@ static VALUE g_tls_create(VALUE server, VALUE cert, VALUE key, VALUE verify, SSL
     rb_raise(rb_eArgError, "TLS session limit reached");
 
   ERR_clear_error();
-  SSL_CTX *ctx = shared ? shared : SSL_CTX_new(TLS_method());
+  const SSL_METHOD *method = TLS_method();
+  const BIO_METHOD *bio = BIO_s_mem();
+#ifdef GR_DTLS
+  if (datagram) {
+    method = DTLS_method();
+    bio = BIO_s_dgram_mem();
+  }
+#endif
+  SSL_CTX *ctx = shared ? shared : SSL_CTX_new(method);
   SSL *ssl = ctx ? SSL_new(ctx) : NULL;
   if (!shared) SSL_CTX_free(ctx);
   if (!ssl) goto fail;
@@ -98,7 +114,7 @@ static VALUE g_tls_create(VALUE server, VALUE cert, VALUE key, VALUE verify, SSL
     // The same connection-local store also builds the outgoing chain.
     if (!SSL_set1_chain_cert_store(ssl, store)) goto fail;
   }
-  BIO *in = BIO_new(BIO_s_mem()), *out = BIO_new(BIO_s_mem());
+  BIO *in = BIO_new(bio), *out = BIO_new(bio);
   if (!in || !out) {
     BIO_free(in);
     BIO_free(out);
@@ -119,13 +135,18 @@ fail:
 }
 
 static VALUE g_tls_open(VALUE self, VALUE server, VALUE cert, VALUE key, VALUE verify) {
-  return g_tls_create(server, cert, key, verify, NULL);
+  return g_tls_create(server, cert, key, verify, NULL, 0);
 }
+#ifdef GR_DTLS
+static VALUE g_dtls_open(VALUE self, VALUE server, VALUE verify) {
+  return g_tls_create(server, Qnil, Qnil, verify, NULL, 1);
+}
+#endif
 static VALUE g_tls_cached_open(VALUE self, VALUE id, VALUE verify) {
   g_tls_cache *cache = *g_cache_find(NUM2LONG(id));
   if (cache->server && NUM2INT(verify) != SSL_VERIFY_NONE)
     rb_raise(rb_eArgError, "client authentication requires a fresh handshake");
-  return g_tls_create(cache->server ? Qtrue : Qfalse, Qnil, Qnil, verify, cache->ctx);
+  return g_tls_create(cache->server ? Qtrue : Qfalse, Qnil, Qnil, verify, cache->ctx, 0);
 }
 
 #include <gruby/openssl_tls_callbacks.h>
@@ -154,6 +175,16 @@ static VALUE g_session(VALUE self, VALUE data, VALUE operation, VALUE arg) {
   return result ? (VALUE)result : Qnil;
 }
 
+#ifdef GR_DTLS
+// Read a complete packet without consuming the SDK's per-call string arena.
+// Keep this buffer off the stack of ordinary stream and control operations.
+static __attribute__((noinline)) VALUE g_dtls_drain(BIO *out) {
+  char packet[65535];
+  int n = BIO_read(out, packet, sizeof(packet));
+  if (n <= 0) gr_ssl_fail(0);
+  return rb_str_new(packet, n);
+}
+#endif
 static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   long id = NUM2LONG(handle);
   int op = NUM2INT(operation);
@@ -169,6 +200,10 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
   if (callbacks && callbacks->failed && op != 0) gr_ssl_fail(0);
   BIO *in = SSL_get_rbio(ssl), *out = SSL_get_wbio(ssl);
   char buf[16384];
+  int datagram = 0;
+#ifdef GR_DTLS
+  datagram = SSL_is_dtls(ssl);
+#endif
   int n;
   ERR_clear_error();
   if (op >= 3 && op <= 6 && SSL_get_app_data(ssl) && g_tls_state(ssl)->verify.pending)
@@ -182,15 +217,19 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
     return Qnil;
   case 1:
     Check_Type(arg, T_STRING);
-    if (RSTRING_LEN(arg) > 16384 || BIO_ctrl_pending(in) > 65536 ||
+    if (RSTRING_LEN(arg) > (datagram ? 65535 : 16384) || BIO_ctrl_pending(in) > 65536 ||
         BIO_write(in, RSTRING_PTR(arg), RSTRING_LEN(arg)) != RSTRING_LEN(arg))
       gr_ssl_fail(0);
     return Qnil;
-  case 2:
+  case 2: {
     if (!BIO_ctrl_pending(out)) return Qnil;
+#ifdef GR_DTLS
+    if (datagram) return g_dtls_drain(out);
+#endif
     n = BIO_read(out, buf, sizeof(buf));
     if (n <= 0) gr_ssl_fail(0);
     return rb_str_new(buf, n);
+  }
   case 3:
     n = SSL_do_handshake(ssl);
     if (callbacks && callbacks->failed) gr_ssl_fail(0);
@@ -300,6 +339,27 @@ static VALUE g_tls(VALUE self, VALUE handle, VALUE operation, VALUE arg) {
     gr_ssl_reset();
     return Qnil;
   }
+#ifdef GR_DTLS
+  case 62:
+    if (!SSL_is_dtls(ssl)) gr_ssl_fail(0);
+    gr_dtls_mtu(ssl, (word)arg);
+    return Qnil;
+  case 63:
+    if (!SSL_is_dtls(ssl)) gr_ssl_fail(0);
+    { word result = gr_dtls_timeout(ssl); return result ? (VALUE)result : Qnil; }
+  case 64:
+    if (!SSL_is_dtls(ssl) || !SSL_handle_events(ssl)) gr_ssl_fail(0);
+    return Qnil;
+#ifndef OPENSSL_NO_SRTP
+  case 65:
+    Check_Type(arg, T_STRING);
+    if (!SSL_is_dtls(ssl) || SSL_set_tlsext_use_srtp(ssl, StringValueCStr(arg)) != 0) gr_ssl_fail(0);
+    return Qnil;
+  case 66:
+    if (!SSL_is_dtls(ssl)) gr_ssl_fail(0);
+    { word result = gr_dtls_profile(ssl); return result ? (VALUE)result : Qnil; }
+#endif
+#endif
   case 59:
     if (!SSL_is_server(ssl) || SSL_is_init_finished(ssl)) gr_ssl_fail(0);
     gr_cache_mode(SSL_get_SSL_CTX(ssl), (word)arg);
