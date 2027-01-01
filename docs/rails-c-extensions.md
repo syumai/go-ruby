@@ -1569,19 +1569,23 @@ Go テスト、ランナー 29 件、互換試験 67 件、Rails 統合試験、
 
 ### 上流テストの最新集計（13 件、RBS と bigdecimal は再実行）
 
-各モードで全 588 ファイルを読み込み、**38,746 件中 38,671 件成功**。
-失敗 0 件、エラー 10 件、スキップ・省略 63 件、保留 2 件。5 Gem が全件成功。
+各モードで全 588 ファイルを読み込み、**38,746 件中 38,674 件成功**。
+失敗 0 件、エラー 10 件、スキップ・省略 60 件、保留 2 件。5 Gem が全件成功。
 上流 C ソースとテストは無変更。独自の除外はない。
 
 - go-ruby `4b1409f` 相当のビルドで 13 件を再実行。各 38,746 件中 38,658 件成功、
   エラー 11 件、スキップ・省略 75 件、保留 2 件。前回（`7c47fef`）に対する
   件数・個別ケース比較では、前節の Nokogiri のバージョン分岐だけが差として検出された。
-- 下表の RBS の行を `9c4097e` の再実行で更新した。RBS は各モードで
+- `9c4097e` で RBS を再実行した。RBS は各モードで
   固定したリリースの 238 ファイルを 34 バッチに分けて各 1 回読み込み、
   4,804 件、78,291 アサーション。スキップ・省略は 42 件から 30 件に減った。
   パス依存の rbs-amber で 6 件、Minitest と RSpec で 3 件、パイプの
   pathconf・容量変更と主スクリプトの DATA で各 1 件が通過した。
   RubyGems の索引再構築後もテスト用 Gem を再解決できることを確認した。
+- RBS は `5158580` で全 238 ファイルを再実行した。上流ソース 42 ファイルを
+  照合し、両モードで各 4,804 件、78,321 アサーション。ゲストの
+  `Etc::Passwd` で age、comment、quota の読み書きが通過し、省略が 30 件から
+  27 件に減った。各モード 34 バッチを `--rbs-jobs 3` で実行した。
 - bigdecimal は `2a43800` で全 6 ファイルを再実行した。各モードで
   286 件、13,416 アサーション、279 件成功。上流の 11 ファイルを照合し、
   `bigdecimal.o` と `missing.o` の組み込みを確認した。SDK で
@@ -1608,7 +1612,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | [x] io-console 0.9.6 | 40 / 0 / 0 / 0 / 0 | 40 / 0 / 0 / 0 / 0 |
 | [ ] openssl 4.1.0 | 688 / 0 / 2 / 2 / 0 | 688 / 0 / 2 / 2 / 0 |
 | [x] prism 2.3.0 | 22623 / 0 / 0 / 0 / 0 | 22623 / 0 / 0 / 0 / 0 |
-| [ ] rbs 4.4.1 | 4804 / 0 / 2 / 30 / 0 | 4804 / 0 / 2 / 30 / 0 |
+| [ ] rbs 4.4.1 | 4804 / 0 / 2 / 27 / 0 | 4804 / 0 / 2 / 27 / 0 |
 | [ ] msgpack 1.8.8 | 474 / 0 / 0 / 0 / 1 | 474 / 0 / 0 / 0 / 1 |
 | [ ] nio4r 2.8.1 | 119 / 0 / 0 / 0 / 1 | 119 / 0 / 0 / 0 / 1 |
 | [x] ffi 1.17.4 | 5058 / 0 / 0 / 0 / 0 | 5058 / 0 / 0 / 0 / 0 |
@@ -1668,7 +1672,7 @@ date のアサーションは各 162,807 件、io-console は各 150 件。
 
 ```sh
 make gruby
-python3 compat/gem_suites.py --timeout 2400 --rbs-jobs 2 --rbs-network /etc/ssl/cert.pem --parallel-modes --seed 60866 \
+python3 compat/gem_suites.py --timeout 2400 --rbs-jobs 3 --rbs-network /etc/ssl/cert.pem --parallel-modes --seed 60866 \
   date bigdecimal json io-console openssl prism rbs msgpack nio4r
 python3 compat/gem_suites.py --timeout 2400 --parallel-modes --guest-fork --seed 60866 ffi sqlite3
 GRUBY_GUEST_UID=1001 python3 compat/gem_suites.py --timeout 2400 --parallel-modes --guest-fork --seed 60866 bootsnap
