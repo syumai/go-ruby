@@ -65,6 +65,11 @@ class UpstreamReports(unittest.TestCase):
                "Omission: skipped [test_missing(RBS::Unit)]\n")
         row = dict(tests=10, errors=1, failures=1, skipped=1)
         problems = unit_problems(log, row)
+        # Test::Unit also prints the assertion location on a separate line.
+        separate = log.replace("test_case(RBS::Unit):", "test_case(RBS::Unit)\n/test/unit.rb:42")
+        self.assertEqual(unit_problems(separate, row), problems)
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            unit_problems(separate.replace("Unit)\n/test", "Unit) suffix\n/test"), row)
         self.assertEqual(problems, {"test_file(DirTest)": "Error",
                                     "test_case(RBS::Unit)": "Failure",
                                     "test_missing(RBS::Unit)": "Omission"})

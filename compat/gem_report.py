@@ -203,7 +203,7 @@ def unit_problems(text, row):
     """Test::Unit names failures, errors, omissions and pending cases."""
     cases = {}
     for line in text.splitlines():
-        case = re.match(r"^(Error|Failure): (.+?\([\w:]+\)):", line)
+        case = re.match(r"^(Error|Failure): (.+?\([\w:]+\))(?::|$)", line)
         if not case:
             case = re.match(r"^(Omission|Pending): .*\[([^\[]+\([\w:]+\))\]$", line)
         if not case:
