@@ -147,9 +147,15 @@ to the same file. A request to keep the existing owner and group is
 accepted. Changing ownership remains unsupported. File modes include
 setuid, setgid and sticky bits as metadata only. Setting them cannot
 grant privileges. The guest starts with a private `/tmp` of mode 01777.
-`Etc` exposes a single virtual root user and group and reports the guest
-WASI platform. Named home lookup uses this account. These APIs do not
-consult host user or group databases.
+`Etc` exposes one virtual account and group (`root` for ID zero, `guest`
+otherwise) and reports the guest WASI platform. Named home lookup uses
+the guest home directory. Each lookup returns a fresh `Etc::Passwd`
+record. The first five fields retain the WASI order of name, UID, GID,
+home directory and shell. The extra fields describe the guest identity.
+The password field is locked (`*`), GECOS is the account name, and the
+comment identifies the WASI account. Password age and per-user quota are
+zero because neither is configured. Editing the record has no effect on
+guest permissions. These APIs never query host user or group databases.
 
 When guest processes are enabled, `Process.kill(0, pid)` checks the reactor
 and its pending children. The reactor has a single process group, normal

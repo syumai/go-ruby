@@ -328,6 +328,13 @@ func TestGuestAccount(t *testing.T) {
  raise unless Etc.getpwnam(account.name) == account && Dir.home(account.name) == Dir.home
  raise unless Etc.getgrnam(group.name) == group && group.gid == account.gid
  raise unless Etc::Group.each.to_a == [group] && Etc::Passwd.each.to_a == [account]
+ raise unless account.values_at(0, 1, 2, 3, 4) == [account.name, account.uid, account.gid, account.dir, account.shell]
+ raise unless account.passwd == "*" && account.gecos == account.name
+ raise unless account.age.zero? && account.quota.zero? && account.comment == "WASI #{account.name}"
+ copy = Etc.getpwnam(account.name)
+ copy.age, copy.quota, copy.comment = 42, 123, "edited"
+ raise unless copy.to_h.values_at(:age, :quota, :comment) == [42, 123, "edited"]
+ raise unless Etc.getpwuid == account
  Etc.setpwent
  raise unless Etc.getpwent == account && Etc.getpwent.nil?
  Etc.endpwent

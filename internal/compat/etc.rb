@@ -1,15 +1,28 @@
-# Keep the compiled extension's sysconf, processor count and passwd struct.
+# Keep the compiled extension's sysconf and processor count.
 # WASI has a single guest identity and no host account database.
 require "etc.so"
 
 module Etc
+  # Keep the WASI struct's positional fields first. The guest has no
+  # password login, password aging or per-user disk quotas.
+  fields = Passwd.members | %i[passwd gecos age comment quota]
+  if fields != Passwd.members
+    remove_const(:Passwd)
+    Passwd = Struct.new(*fields)
+  end
   Group = Struct.new(:name, :passwd, :gid, :mem) unless const_defined?(:Group, false)
 
   module GuestAccounts
     def getpwuid(uid = Process.uid)
       id = Integer.try_convert(uid) or raise TypeError, "expected uid"
       raise ArgumentError, "can't find user for #{id}" unless id == Process.uid
-      Passwd.new(id.zero? ? "root" : "guest", id, Process.gid, ENV.fetch("HOME", "/tmp"), "")
+      name = id.zero? ? "root" : "guest"
+      entry = Passwd.new
+      entry.name, entry.uid, entry.gid = name, id, Process.gid
+      entry.dir, entry.shell = ENV.fetch("HOME", "/tmp"), ""
+      entry.passwd, entry.age, entry.quota = "*", 0, 0
+      entry.gecos, entry.comment = name.dup, "WASI #{name}"
+      entry
     end
 
     def getgrgid(gid = Process.gid)
