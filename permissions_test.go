@@ -286,6 +286,13 @@ func TestGuestDescriptorDuplication(t *testing.T) {
 	r, err := ruby.Run(t.Context(), `
  require "fcntl"
  include Fcntl
+ IO.pipe do |reader, writer|
+   raise if reader.fileno == IO.instance_method(:fileno).bind_call(reader)
+   raise unless reader.fcntl(F_SETFD, true) == 0 && reader.close_on_exec?
+   raise unless reader.fcntl(F_SETFD, false) == 0 && !reader.close_on_exec?
+   raise unless writer.send(:close_on_exec=, 42).nil? && writer.close_on_exec?
+   raise unless writer.send(:close_on_exec=, nil).nil? && !writer.close_on_exec?
+ end
  File.write("/tmp/source", "abcdefghij")
  File.open("/tmp/source", "r+") do |source|
    source.close_on_exec = true
@@ -326,7 +333,7 @@ func TestGuestDescriptorDuplication(t *testing.T) {
  end
  raise unless File.read("/tmp/replaced").empty?
  puts "ok"
-`, ruby.Config{})
+`, ruby.Config{GuestProcesses: true})
 	if err != nil || r.Status != 0 || r.Stdout != "ok\n" {
 		t.Fatal(r, err)
 	}
