@@ -108,7 +108,7 @@ type serviceRequest struct {
 	Width, Height                                         int
 	Op, HTML, Format, Selector, Mode, Driver, SQL, Action string
 	Payload                                               string
-	ID                                                    int
+	ID, Target                                            int
 	Args                                                  []any
 	Attributes, Tags                                      []string
 }
@@ -143,6 +143,11 @@ func (f *guestFS) service(name string, flags int) (base.File, error) {
 	switch q.Op {
 	case "tcp":
 		return f.respond(name, flags, f.tcp.request(q))
+	case "fcntl":
+		if f.fcntl == nil {
+			return f.respond(name, flags, response{"error": "ENOTSUP"})
+		}
+		return f.respond(name, flags, f.fcntl(q.ID, q.Mode, q.Target))
 	case "flock":
 		if f.tryFlock == nil {
 			return f.respond(name, flags, response{"error": "ENOTSUP"})

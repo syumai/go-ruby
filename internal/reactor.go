@@ -53,6 +53,8 @@ func (r *Reactor) call(ctx context.Context, fn func() (string, error)) (result s
 			guest.x = &borrowed
 			defer func() { guest.x = nil; borrowed.in = nil; borrowed.out = nil }()
 		}
+		guest.fcntl = r.fcntl
+		defer func() { guest.fcntl = nil }()
 		guest.tryFlock = r.tryFlock
 		defer func() { guest.tryFlock = nil }()
 		guest.tcp.ctx = ctx

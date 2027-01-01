@@ -111,3 +111,47 @@ module GuestRecordLocks
   end
 end
 IO.prepend(GuestRecordLocks::Operations)
+
+module Fcntl
+  F_DUPFD = 0
+  F_DUPFD_CLOEXEC = 1030
+  F_DUP2FD = 10
+  F_DUP2FD_CLOEXEC = 18
+end
+
+module GuestDescriptors
+  COMMANDS = {
+    Fcntl::F_DUPFD => "dupfd", Fcntl::F_DUPFD_CLOEXEC => "dupfd",
+    Fcntl::F_DUP2FD => "dup2", Fcntl::F_DUP2FD_CLOEXEC => "dup2_cloexec",
+    Fcntl::F_GETFD => "getfd", Fcntl::F_SETFD => "setfd"
+  }.freeze
+
+  def fcntl(command, *args)
+    op = COMMANDS[command]
+    return super unless op && fileno >= 4
+    raise ArgumentError if args.size > 1
+    number = case arg = args.first
+             when true then 1
+             when false, nil then 0
+             else Integer.try_convert(arg)
+             end
+    raise TypeError, "expected descriptor or flags" unless number
+    raise RangeError, "descriptor or flags outside int range" unless number.between?(-2147483648, 2147483647)
+    require "go_services"
+    result = GoServices.request(op: "fcntl", mode: op, id: fileno, target: number)
+    raise Errno.const_get(result["error"]) if result["error"]
+    result.fetch("value")
+  end
+
+  def close_on_exec?
+    return super if fileno < 4
+    fcntl(Fcntl::F_GETFD) & Fcntl::FD_CLOEXEC != 0
+  end
+
+  def close_on_exec=(value)
+    return super if fileno < 4
+    fcntl(Fcntl::F_SETFD, value ? Fcntl::FD_CLOEXEC : 0)
+    value
+  end
+end
+IO.prepend(GuestDescriptors)

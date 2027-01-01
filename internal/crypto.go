@@ -35,6 +35,7 @@ type guestFS struct {
 	childSerial int
 	checkModes  bool
 	tryFlock    func(int, string) response
+	fcntl       func(int, string, int) response
 }
 
 func (f *guestFS) Close() error {

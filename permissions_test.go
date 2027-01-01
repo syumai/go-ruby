@@ -281,3 +281,53 @@ func TestGuestMemoryOpenFlags(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestGuestDescriptorDuplication(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+ require "fcntl"
+ include Fcntl
+ File.write("/tmp/source", "abcdefghij")
+ File.open("/tmp/source", "r+") do |source|
+   source.close_on_exec = true
+   raise unless source.fcntl(F_GETFD) == FD_CLOEXEC
+   raise unless source.fcntl(F_DUP2FD, 40) == 40
+   IO.open(40, "r+") do |copy|
+     raise if copy.close_on_exec?
+     raise unless copy.sysread(2) == "ab" && source.sysread(2) == "cd"
+     copy.fcntl(F_SETFD, true)
+     raise unless copy.close_on_exec?
+     copy.fcntl(F_SETFD, false)
+     raise if copy.close_on_exec?
+     raise unless source.close_on_exec?
+     fd = source.fcntl(F_DUPFD, 40)
+     raise unless fd == 41
+     IO.open(fd) { |other| raise unless other.close_on_exec? && other.sysread(2) == "ef" }
+   end
+   File.open("/tmp/replaced", "w+") do |target|
+     fd = target.fileno
+     raise unless source.fcntl(F_DUP2FD_CLOEXEC, fd) == fd
+     raise unless target.close_on_exec? && target.sysread(2) == "gh"
+     raise unless source.fcntl(F_DUP2FD, fd) == fd
+     raise if target.close_on_exec?
+   end
+   raise unless source.sysread(2) == "ij"
+   [0, 1, 2, 3].each do |reserved|
+     begin
+       source.fcntl(F_DUP2FD, reserved)
+       raise "overwrote reserved descriptor"
+     rescue Errno::EBADF
+     end
+   end
+   begin
+     source.fcntl(F_DUPFD, -1)
+     raise "accepted negative minimum"
+   rescue Errno::EINVAL
+   end
+ end
+ raise unless File.read("/tmp/replaced").empty?
+ puts "ok"
+`, ruby.Config{})
+	if err != nil || r.Status != 0 || r.Stdout != "ok\n" {
+		t.Fatal(r, err)
+	}
+}

@@ -15,6 +15,17 @@ up to a power of two between 4 KiB and 1 MiB. A resize below the unread
 byte count raises `Errno::EBUSY`. This limit applies to nonblocking writes
 within the current guest VM.
 
+After `require "fcntl"`, guest descriptors numbered 4 and above support
+`F_DUPFD`, `F_DUPFD_CLOEXEC`, `F_DUP2FD` and `F_DUP2FD_CLOEXEC`. The first
+two allocate the lowest free guest number at or above the requested
+minimum and set close-on-exec. The latter two select an exact slot,
+replacing its previous descriptor. Standard streams and the preopened
+root (0–3) cannot be replaced. Duplicates share the file position and
+have separate close-on-exec flags. `F_GETFD`, `F_SETFD` and
+`IO#close_on_exec?` expose the WASI descriptor table. New unmarked
+WASI slots report false. Setting a flag does not enable host process
+execution or change which streams are passed to independent child VMs.
+
 After `require "fcntl"`, named regular files in guest memory support
 `F_GETLK`, `F_SETLK` and `F_SETLKW`. Pack the lock type, origin, start,
 length and PID using the wasm32-wasi layout `s<s<x4q<q<l<x4`. A zero
