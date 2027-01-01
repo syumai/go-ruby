@@ -242,3 +242,42 @@ func TestAnonymousGuestFile(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestGuestMemoryOpenFlags(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+ path = "/tmp/flags"
+ File.open(path, File::DIRECT | File::RDWR | File::CREAT | File::EXCL, 0600) do |f|
+   raise unless f.sync && f.path == path && File.identical?(path, f)
+   f.write("a")
+   raise unless File.read(path) == "a"
+ end
+ File.open(path, File::WRONLY | File::DIRECT | File::APPEND) do |f|
+   f.write("b")
+   raise unless File.read(path) == "ab"
+ end
+ File.utime(100, 100, path)
+ before = File.atime(path)
+ IO.open(IO.sysopen(path, File::NOATIME | File::RDONLY)) do |io|
+   raise unless io.read == "ab"
+ end
+ raise unless before.to_i == 100 && File.atime(path) == before
+ File.open("/tmp", File::TMPFILE | File::DIRECT | File::RDWR, 0600) do |f|
+   raise unless f.stat.nlink.zero? && f.sync
+ end
+ File.chmod(0400, path)
+ [File::DIRECT, File::NOATIME].each do |flag|
+   [[path, File::WRONLY | File::TRUNC, Errno::EACCES],
+    ["/data/new", File::WRONLY | File::CREAT, Errno::ENOTSUP],
+    ["/tmp/../data/new", File::RDONLY, Errno::ENOTSUP]].each do |name, mode, error|
+     begin
+       File.open(name, mode | flag) { raise "unexpected open" }
+     rescue error
+     end
+   end
+ end
+ raise unless Dir.empty?("/data") && File.read(path) == "ab"
+`, ruby.Config{DataDir: t.TempDir()})
+	if err != nil || r.Status != 0 {
+		t.Fatal(r, err)
+	}
+}

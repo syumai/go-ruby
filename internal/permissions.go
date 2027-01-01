@@ -79,16 +79,35 @@ func (f *guestFS) memoryFor(name string) (*base.MemFS, bool) {
 	return mem, ok
 }
 
+func (f *guestFS) openGuest(name string, flags int, perm os.FileMode) (base.File, error) {
+	bits, anonymous := strings.CutPrefix(name, ".service-tmpfile-")
+	if !anonymous {
+		var special bool
+		bits, special = strings.CutPrefix(name, ".service-memfile-")
+		if !special {
+			return f.openPath(name, flags, perm)
+		}
+	}
+	if len(bits) != 3 {
+		return nil, syscall.EINVAL
+	}
+	mode, err := strconv.ParseUint(bits, 8, 9)
+	if err != nil {
+		return nil, syscall.EINVAL
+	}
+	target, err := f.memoryPath()
+	if err != nil {
+		return nil, err
+	}
+	if anonymous {
+		return f.openAnonymous(target, flags, os.FileMode(mode))
+	}
+	return f.openPath(target, flags, os.FileMode(mode))
+}
+
 // MemFS stores mode bits but does not check them on open. The guest is
 // the owner. Keep existing descriptors valid across permission changes.
-func (f *guestFS) openGuest(name string, flags int, perm os.FileMode) (base.File, error) {
-	if bits, ok := strings.CutPrefix(name, ".service-tmpfile-"); ok && len(bits) == 3 {
-		mode, err := strconv.ParseUint(bits, 8, 9)
-		if err != nil {
-			return nil, syscall.EINVAL
-		}
-		return f.openAnonymous(flags, os.FileMode(mode))
-	}
+func (f *guestFS) openPath(name string, flags int, perm os.FileMode) (base.File, error) {
 	if f.checkModes {
 		if mem, ok := f.memoryFor(name); ok {
 			if info, err := mem.Stat(name); err == nil {
@@ -182,30 +201,39 @@ func (f *guestFS) mkfifoGuest(name string, mode int) response {
 	return result
 }
 
-// Create and unlink within a single guest syscall. Never route this
-// operation through a host mount, even when the directory is a symlink.
-func (f *guestFS) openAnonymous(flags int, mode os.FileMode) (base.File, error) {
-	if flags&(os.O_WRONLY|os.O_RDWR) == 0 {
-		return nil, syscall.EINVAL
-	}
+// Both special open operations require private guest memory. MemFS reads
+// do not update timestamps and never go through a host disk cache.
+func (f *guestFS) memoryPath() (string, error) {
 	in, err := f.transport.OpenFile(".service-in", os.O_RDONLY, 0)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	defer in.Close()
 	data, err := io.ReadAll(io.LimitReader(in, 4097))
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if len(data) > 4096 {
-		return nil, syscall.ENAMETOOLONG
+		return "", syscall.ENAMETOOLONG
 	}
 	if len(data) == 0 || data[0] != '/' || strings.IndexByte(string(data), 0) >= 0 {
-		return nil, syscall.EINVAL
+		return "", syscall.EINVAL
 	}
-	dir := strings.TrimPrefix(path.Clean(string(data)), "/")
-	if dir == "" {
-		dir = "."
+	name := strings.TrimPrefix(path.Clean(string(data)), "/")
+	if name == "" {
+		name = "."
+	}
+	if _, ok := f.memoryFor(name); !ok {
+		return "", syscall.ENOTSUP
+	}
+	return name, nil
+}
+
+// Create and unlink within a single guest syscall. Never route this
+// operation through a host mount, even when the directory is a symlink.
+func (f *guestFS) openAnonymous(dir string, flags int, mode os.FileMode) (base.File, error) {
+	if flags&(os.O_WRONLY|os.O_RDWR) == 0 {
+		return nil, syscall.EINVAL
 	}
 	mem, ok := f.memoryFor(dir)
 	if !ok {

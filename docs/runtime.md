@@ -148,6 +148,16 @@ accepted. Changing ownership remains unsupported. File modes include
 setuid, setgid and sticky bits as metadata only. Setting them cannot
 grant privileges. The guest starts with a private `/tmp` of mode 01777.
 
+With integer modes, `File.open`, `File.new` and `IO.sysopen` accept
+`File::NOATIME` and `File::DIRECT` on guest memory files. Reads leave
+the access time unchanged. MemFS reports modification time as access
+time, so changing file contents can still change both. Memory files
+have no host disk cache. With `DIRECT`, File objects also use synchronous
+writes so other readers can see data before close. `IO.sysopen` returns
+a raw descriptor and the caller controls Ruby buffering when wrapping it.
+Both flags raise `Errno::ENOTSUP` on mounted host storage. These are
+guest flags, with no disk alignment or durability guarantees.
+
 Use `File.open("/tmp", File::RDWR | File::TMPFILE, 0600)` or
 `Tempfile.create(anonymous: true)` for anonymous guest files.
 The guest memory filesystem creates an exclusive file and removes its

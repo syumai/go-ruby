@@ -213,36 +213,48 @@ class IO
   end
 end
 
-# WASI preview1 has no O_TMPFILE. Open an unlinked guest MemFS inode.
+# These open flags require guest memory. WASI preview1 cannot pass them
+# to a host filesystem.
 File::Constants::TMPFILE = 0x400000
-module GuestAnonymousFile
+File::Constants::NOATIME = 0x40000
+File::Constants::DIRECT = 0x80000
+module GuestMemoryFile
+  FLAGS = File::TMPFILE | File::NOATIME | File::DIRECT
+  def self.descriptor_flags(mode)
+    mode &= ~File::EXCL if mode & File::TMPFILE != 0
+    mode & ~FLAGS
+  end
+
   def sysopen(path, mode = "r", perm = 0666)
-    return super unless Integer === mode && mode & File::TMPFILE != 0
-    raise Errno::EINVAL if mode & File::WRONLY == 0 || mode & File::CREAT != 0
+    return super unless Integer === mode && mode & GuestMemoryFile::FLAGS != 0
+    anonymous = mode & File::TMPFILE != 0
+    raise Errno::EINVAL if anonymous && (mode & File::WRONLY == 0 || mode & File::CREAT != 0)
+    service = anonymous ? "tmpfile" : "memfile"
     path = File.path(path)
     raise Errno::ENOENT if path.empty?
-    flags = mode & ~(File::TMPFILE | File::EXCL)
+    flags = GuestMemoryFile.descriptor_flags(mode)
     bits = perm.to_int & ~File.umask & 0777
     begin
       File.binwrite("/.service-in", File.absolute_path(path))
-      super("/.service-tmpfile-%03o" % bits, flags, bits)
+      super("/.service-#{service}-%03o" % bits, flags, bits)
     ensure
       File.binwrite("/.service-in", "")
     end
   end
 end
-IO.singleton_class.prepend(GuestAnonymousFile)
+IO.singleton_class.prepend(GuestMemoryFile)
 
 module WASIFileOperations
   def initialize(path, *args, **opts)
     mode = args.first || opts[:mode]
-    return super unless Integer === mode && mode & File::TMPFILE != 0 && !(Integer === path)
+    return super unless Integer === mode && mode & GuestMemoryFile::FLAGS != 0 && !(Integer === path)
     raise ArgumentError if args.size > 2
-    dir = File.path(path)
+    target = File.path(path)
     perm = args[1] || opts.fetch(:perm, 0666)
-    fd = IO.sysopen(dir, mode, perm)
+    fd = IO.sysopen(target, mode, perm)
     begin
-      super(fd, mode & ~(File::TMPFILE | File::EXCL), **opts.except(:mode, :perm), path: dir)
+      super(fd, GuestMemoryFile.descriptor_flags(mode), **opts.except(:mode, :perm), path: target)
+      self.sync = true if mode & File::DIRECT != 0
     rescue Exception
       IO.new(fd).close rescue nil
       raise
