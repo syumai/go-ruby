@@ -18,7 +18,7 @@ static void g_decimal_read(VALUE parts, gr_decimal *out) {
   long len = RSTRING_LEN(digits);
   const char *s = RSTRING_PTR(digits);
   if ((sign != -1 && sign != 1) || len < 1 || len > 1143 ||
-      NUM2LL(rb_ary_entry(parts, 2)) != 10 || exponent < -1000000 || exponent > 1000000)
+      NUM2LL(rb_ary_entry(parts, 2)) != 10 || exponent < INT32_MIN || exponent > INT32_MAX)
     rb_raise(rb_eArgError, "decimal outside SDK range");
   out->sign = (int)sign;
   int pad = (int)((9 - exponent % 9) % 9);
@@ -36,12 +36,19 @@ static VALUE g_decimal(VALUE self, VALUE lhs, VALUE rhs, VALUE multiply) {
   g_decimal_read(lhs, &a);
   g_decimal_read(rhs, &b);
   if (!RTEST(multiply)) return INT2NUM(g_compute(&a, &b, NULL));
+  // VpMult adds the component exponents before normalizing the product.
+  // Preserve the guest's overflow behavior even if normalization would
+  // bring the result back into range.
+  if (a.exponent + b.exponent > INT32_MAX / 9) return Qnil;
   g_compute(&a, &b, &c);
+  // Leave room for one component when the guest parses the literal.
+  int64_t scale = (c.exponent - (int64_t)c.count) * 9;
+  if (scale < INT32_MIN + 9) return Qnil;
   char text[9 * 256 + 32], *p = text;
   if (c.sign < 0) *p++ = '-';
   for (size_t i = 0; i < c.count; ++i)
     p += snprintf(p, 10, "%09u", (unsigned)c.digits[i]);
-  snprintf(p, 31, "e%lld", (long long)(c.exponent - (int64_t)c.count) * 9);
+  snprintf(p, 31, "e%lld", (long long)scale);
   return rb_str_new_cstr(text);
 }
 void gr_dec_register(gr_decimal_op fn) {
