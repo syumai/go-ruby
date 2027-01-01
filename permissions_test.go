@@ -382,3 +382,31 @@ func TestGuestFilePreallocation(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestGuestPathPredicateRestore(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+ [File, FileTest].each do |owner|
+   [:exist?, :directory?].each do |name|
+     klass = owner.singleton_class
+     klass.alias_method(:original_test, name)
+     klass.define_method(name) { |_| true }
+     raise unless owner.public_send(name, "")
+     klass.remove_method(name)
+     klass.alias_method(name, :original_test)
+     klass.remove_method(:original_test)
+     raise unless owner.public_send(name, "/tmp") && !owner.public_send(name, "")
+   end
+ end
+ raise unless system("absent-command --version", 2 => File::NULL).nil?
+ raise unless Kernel.system("absent-command", "--version").nil?
+ begin
+   system("absent-command", exception: true)
+   raise "unexpected command success"
+ rescue Errno::ENOENT
+ end
+ puts "ok"
+`, ruby.Config{})
+	if err != nil || r.Status != 0 || r.Stdout != "ok\n" {
+		t.Fatal(r, err)
+	}
+}

@@ -368,23 +368,33 @@ Ractor::Port.prepend(WASIPortReceive)
 
 # WASI resolves an empty relative path to the preopened directory. It
 # names no file for Ruby's existence and directory checks.
-module WASIPathPredicates
-  def exist?(file)
-    return false if String === file && file.empty?
-    super
-  end
-
-  def directory?(file)
-    return false if String === file && file.empty?
-    super
+# Capture the original method directly. A prepend wrapper using super
+# recurses after libraries alias and restore a singleton method.
+[File.singleton_class, FileTest.singleton_class, FileTest].each do |owner|
+  %i[exist? directory?].each do |predicate|
+    original = owner.instance_method(predicate)
+    owner.define_method(predicate) do |file|
+      !(String === file && file.empty?) && original.bind_call(self, file)
+    end
+    owner.send(:private, predicate) if owner == FileTest
   end
 end
-File.singleton_class.prepend(WASIPathPredicates)
-FileTest.singleton_class.prepend(WASIPathPredicates)
-FileTest.prepend(Module.new do
-  include WASIPathPredicates
-  private :exist?, :directory?
-end)
+
+# The WASI libc system stub reports success for commands it never runs.
+# With guest processes enabled gruby_process.rb replaces this fallback.
+module Kernel
+  def system(*args)
+    options = Hash === args.last ? args.pop : {}
+    args.shift if Hash === args.first
+    raise ArgumentError, "command argument expected" if args.empty?
+    command = Array === args.first ? args.first.first : args.first
+    name = String.try_convert(command) or raise TypeError, "expected command"
+    raise ArgumentError, "string contains null byte" if name.include?("\0")
+    raise Errno::ENOENT, name if options[:exception]
+    nil
+  end
+  module_function :system
+end
 
 # Path-based chmod on private guest files. The service declines mounted
 # storage. Special bits are metadata only.
