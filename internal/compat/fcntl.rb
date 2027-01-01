@@ -5,3 +5,109 @@ module Fcntl
   F_SETPIPE_SZ = 1031 unless const_defined?(:F_SETPIPE_SZ, false)
   F_GETPIPE_SZ = 1032 unless const_defined?(:F_GETPIPE_SZ, false)
 end
+
+module Fcntl
+  F_GETLK = 5
+  F_SETLK = 6
+  F_SETLKW = 7
+  F_RDLCK = 0
+  F_WRLCK = 1
+  F_UNLCK = 2
+end
+
+# MemFS lock owners are guest processes. A block fork snapshots the table
+# while the parent is suspended. Its locks remain visible to the child,
+# which cannot modify them. Child locks disappear with the child VM.
+module GuestRecordLocks
+  include Fcntl
+  # wasm32-wasi struct flock: short, short, padding, off_t, off_t, pid_t.
+  FORMAT = "s<s<x4q<q<l<x4"
+  LIMIT = 1 << 63
+  Entry = Struct.new(:first, :limit, :type, :pid, :handle)
+  TABLE = {}
+
+  def self.release(io)
+    return if TABLE.empty? || io.closed?
+    info = IO.instance_method(:stat).bind_call(io)
+    key = [info.dev, info.ino]
+    rows = TABLE[key] or return
+    rows.delete_if { |row| row.pid == Process.pid }
+    TABLE.delete(key) if rows.empty?
+  rescue IOError, SystemCallError
+    # Closing a stream without a file stat must still reach IO#close.
+  end
+
+  def self.apply(io, cmd, buffer)
+    require "weakref"
+    data = String.try_convert(buffer) or raise TypeError, "expected packed struct flock"
+    raise Errno::EINVAL if data.bytesize < 32
+    type, whence, offset, length = data.unpack(FORMAT)
+    raise Errno::EINVAL unless [F_RDLCK, F_WRLCK, F_UNLCK].include?(type)
+    raise Errno::EINVAL if cmd == F_GETLK && type == F_UNLCK
+    info = io.stat
+    raise Errno::ENOTSUP unless info.file? && WASIPathPermissions.lookup(io)
+    if cmd != F_GETLK && type != F_UNLCK
+      access = type == F_RDLCK ? O_RDONLY : O_WRONLY
+      raise Errno::EBADF if io.fcntl(F_GETFL) & access == 0
+    end
+    base = case whence
+           when IO::SEEK_SET then 0
+           when IO::SEEK_CUR then io.pos
+           when IO::SEEK_END then info.size
+           else raise Errno::EINVAL
+           end
+    first = base + offset
+    limit = length.zero? ? LIMIT : first + length
+    first, limit = limit, first if length.negative?
+    raise Errno::EINVAL if first < 0
+    raise Errno::EOVERFLOW if first >= LIMIT || limit > LIMIT
+
+    key = [info.dev, info.ino]
+    pid = Process.pid
+    rows = TABLE[key] || []
+    rows.delete_if { |row| row.pid == pid && (!row.handle.weakref_alive? || row.handle.closed?) }
+    conflict = rows.find do |row|
+      row.pid != pid && row.first < limit && first < row.limit &&
+        type != F_UNLCK && (type == F_WRLCK || row.type == F_WRLCK)
+    end
+    if cmd == F_GETLK
+      if conflict
+        size = conflict.limit == LIMIT ? 0 : conflict.limit - conflict.first
+        data.bytesplice(0, 32, [conflict.type, IO::SEEK_SET, conflict.first, size, conflict.pid].pack(FORMAT))
+      else
+        data.bytesplice(0, 2, [F_UNLCK].pack("s<"))
+      end
+      return 0
+    end
+    # The only competing process is a suspended ancestor.
+    raise Errno::EDEADLK if conflict && cmd == F_SETLKW
+    raise Errno::EAGAIN if conflict
+
+    updated = []
+    rows.each do |row|
+      if row.pid != pid || row.limit <= first || limit <= row.first
+        updated << row
+      else
+        updated << row.dup.tap { |part| part.limit = first } if row.first < first
+        updated << row.dup.tap { |part| part.first = limit } if limit < row.limit
+      end
+    end
+    updated << Entry.new(first, limit, type, pid, WeakRef.new(io)) unless type == F_UNLCK
+    updated.empty? ? TABLE.delete(key) : TABLE[key] = updated.sort_by!(&:first)
+    0
+  end
+
+  module Operations
+    def fcntl(command, *args)
+      return super unless [Fcntl::F_GETLK, Fcntl::F_SETLK, Fcntl::F_SETLKW].include?(command)
+      raise ArgumentError unless args.size == 1
+      GuestRecordLocks.apply(self, command, args.first)
+    end
+
+    def close
+      GuestRecordLocks.release(self)
+      super
+    end
+  end
+end
+IO.prepend(GuestRecordLocks::Operations)

@@ -91,3 +91,60 @@ func TestGuestBlockFork(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestRecordLocks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	r, err := Run(ctx, `
+ require "fcntl"
+ include Fcntl
+ format = "s<s<x4q<q<l<x4"
+ record = ->(type, start, length, base = IO::SEEK_SET) { [type, base, start, length, 0].pack(format) }
+ path = "/tmp/lock"
+ File.write(path, "x" * 40)
+ file = File.open(path, "r+")
+ file.pos = 10
+ file.fcntl(F_SETLK, record.call(F_WRLCK, 0, 0, IO::SEEK_CUR))
+ file.fcntl(F_SETLK, record.call(F_UNLCK, -10, -10, IO::SEEK_END))
+ file.fcntl(F_SETLKW, record.call(F_RDLCK, 30, 0))
+ def check_child(&block)
+   pid = Process.fork { block.call; exit! 0 }
+   raise "child failed" unless Process.wait2(pid).last.success?
+ end
+ query = lambda do |start|
+   buf = record.call(F_WRLCK, start, 1)
+   file.fcntl(F_GETLK, buf)
+   buf.unpack(format)
+ end
+ parent = Process.pid
+ raise unless query.call(10).first == F_UNLCK
+ check_child do
+   raise unless query.call(9).first == F_UNLCK
+   raise unless query.call(10) == [F_WRLCK, 0, 10, 10, parent]
+   raise unless query.call(20).first == F_UNLCK
+   raise unless query.call(90) == [F_RDLCK, 0, 30, 0, parent]
+   file.fcntl(F_SETLK, record.call(F_RDLCK, 30, 0))
+   file.fcntl(F_SETLK, record.call(F_WRLCK, 20, 10))
+   [[F_SETLK, Errno::EAGAIN], [F_SETLKW, Errno::EDEADLK]].each do |cmd, error|
+     begin
+       file.fcntl(cmd, record.call(F_RDLCK, 19, 1))
+       raise "expected lock conflict"
+     rescue error
+     end
+   end
+ end
+ File.open(path, "r") do |other|
+   begin
+     other.fcntl(F_SETLK, record.call(F_WRLCK, 0, 0))
+     raise "locked read-only file for writing"
+   rescue Errno::EBADF
+   end
+ end
+ check_child { raise unless query.call(10).first == F_UNLCK }
+ file.close
+ puts "ok"
+`, Config{GuestFork: true})
+	if err != nil || r.Status != 0 || r.Stdout != "ok\n" {
+		t.Fatal(r, err)
+	}
+}

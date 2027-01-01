@@ -14,6 +14,21 @@ ends support `F_GETPIPE_SZ` and `F_SETPIPE_SZ`. The guest rounds capacity
 up to a power of two between 4 KiB and 1 MiB. A resize below the unread
 byte count raises `Errno::EBUSY`. This limit applies to nonblocking writes
 within the current guest VM.
+
+After `require "fcntl"`, named regular files in guest memory support
+`F_GETLK`, `F_SETLK` and `F_SETLKW`. Pack the lock type, origin, start,
+length and PID using the wasm32-wasi layout `s<s<x4q<q<l<x4`. A zero
+length covers future growth. A negative length covers bytes before the
+start. `F_GETLK` writes the conflicting record or `F_UNLCK` into the
+supplied mutable string. Closing a descriptor for the file releases
+the process's locks. Locks are advisory and separate from `File#flock`.
+
+A block fork that copies the Wasm heap sees its suspended parent's locks.
+A conflicting request raises `Errno::EAGAIN` for `F_SETLK` and
+`Errno::EDEADLK` for `F_SETLKW` because the parent cannot resume until
+the child finishes. The lock table is local to this fork tree. It does
+not coordinate independent VMs, host mounts or relay-based children.
+
 [GuestProcesses](../compat/README.md#full-upstream-tests-for-the-13-explicit-native-profiles) enables cooperative
 tasks and synchronous Ruby children in separate Wasm sessions.
 For a Ruby child launched from a script file, CRuby's Ripper lexer checks
