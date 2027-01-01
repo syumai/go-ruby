@@ -18,11 +18,11 @@ static void g_decimal_read(VALUE parts, gr_decimal *out) {
   long len = RSTRING_LEN(digits);
   const char *s = RSTRING_PTR(digits);
   if ((sign != -1 && sign != 1) || len < 1 || len > 1143 ||
-      NUM2LL(rb_ary_entry(parts, 2)) != 10 || exponent < INT32_MIN || exponent > INT32_MAX)
+      NUM2LL(rb_ary_entry(parts, 2)) != 10)
     rb_raise(rb_eArgError, "decimal outside SDK range");
   out->sign = (int)sign;
   int pad = (int)((9 - exponent % 9) % 9);
-  out->exponent = (exponent + pad) / 9;
+  out->exponent = exponent / 9 + (exponent % 9 > 0);
   out->count = (size_t)(pad + len + 8) / 9;
   for (size_t i = 0; i < out->count * 9; ++i) {
     long j = (long)i - pad;
@@ -39,11 +39,13 @@ static VALUE g_decimal(VALUE self, VALUE lhs, VALUE rhs, VALUE multiply) {
   // VpMult adds the component exponents before normalizing the product.
   // Preserve the guest's overflow behavior even if normalization would
   // bring the result back into range.
-  if (a.exponent + b.exponent > INT32_MAX / 9) return Qnil;
+  int64_t sum = a.exponent + b.exponent;
+  if (sum > INT64_MAX / 9 || sum < (INT64_MIN + 8) / 9 + 1) return Qnil;
   g_compute(&a, &b, &c);
   // Leave room for one component when the guest parses the literal.
-  int64_t scale = (c.exponent - (int64_t)c.count) * 9;
-  if (scale < INT32_MIN + 9) return Qnil;
+  int64_t blocks = c.exponent - (int64_t)c.count;
+  if (blocks < INT64_MIN / 9 + 1) return Qnil;
+  int64_t scale = blocks * 9;
   char text[9 * 256 + 32], *p = text;
   if (c.sign < 0) *p++ = '-';
   for (size_t i = 0; i < c.count; ++i)

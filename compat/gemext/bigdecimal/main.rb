@@ -17,8 +17,8 @@ BigDecimal.save_limit do
   BigDecimal.limit(3)
   raise unless decimals[4] * decimals[5] == decimals[4].__wasm_mul(decimals[5])
 end
-large = BigDecimal("2e2000000000")
-tiny = BigDecimal("3e-1900000000")
+large = BigDecimal("2e5000000000000000000")
+tiny = BigDecimal("3e-4999999999900000000")
 raise unless BigDecimal.__native_decimal(large.split, tiny.split, false) == 1
 raise unless BigDecimal(BigDecimal.__native_decimal(large.split, tiny.split, true)) == BigDecimal("6e100000000")
 raise unless (large * tiny).split == large.__wasm_mul(tiny).split
@@ -27,16 +27,40 @@ raise unless (large * tiny).split == large.__wasm_mul(tiny).split
   raise unless (v * v).split == v.__wasm_mul(v).split
 end
 
+# The decimal exponent now has its own width, independent of guest pointers.
+require "rbconfig/sizeof"
+raise unless RbConfig::SIZEOF["void*"] == 4
+BigDecimal.save_exception_mode do
+  BigDecimal.mode(BigDecimal::EXCEPTION_OVERFLOW, false)
+  BigDecimal.mode(BigDecimal::EXCEPTION_UNDERFLOW, false)
+  top = ((1 << 63) - 1).div(9) * 9
+  bottom = -(1 << 63)
+  hi = BigDecimal("0.1e#{top}")
+  lo = BigDecimal("0.1e#{bottom}")
+  raise unless hi.exponent == top && lo.exponent == bottom
+  raise unless (hi * BigDecimal(10)).infinite? == 1
+  raise unless (lo * BigDecimal("-0.1")).sign == BigDecimal::SIGN_NEGATIVE_ZERO
+  raise unless BigDecimal("0.1e#{top + 1}").infinite? == 1
+  raise unless BigDecimal("0.1e#{bottom - 1}").sign == BigDecimal::SIGN_POSITIVE_ZERO
+  nearby = BigDecimal("0.11e#{bottom + 1}")
+  raise unless (nearby - lo) == BigDecimal("0.1e#{bottom + 1}")
+  x = BigDecimal("0.101e#{bottom + 1}")
+  y = BigDecimal("0.102e#{bottom + 1}")
+  raise unless (x - y).sign == BigDecimal::SIGN_NEGATIVE_ZERO
+  raise unless (y - x).sign == BigDecimal::SIGN_POSITIVE_ZERO
+end
+
 # Compare normalized results (including signed zero) and exceptions at
-# both ends of the wasm32 exponent range, with traps on and off.
+# both ends of the 64-bit exponent range, with traps on and off.
 def decimal_outcome
   yield.split
 rescue FloatDomainError => e
   [e.class, e.message]
 end
 
-exponents = [-2147483645, -2147483637, -2000000001, -1000001, -10, -1,
-             0, 1, 8, 9, 10, 1000001, 2000000001, 2147483637, 2147483646]
+exponents = [-9223372036854775808, -9223372036854775799, -1000000000000, -2147483645, -2147483637, -2000000001, -1000001, -10, -1,
+             0, 1, 8, 9, 10, 1000001, 2000000001, 2147483637, 2147483646,
+             1000000000000, 9223372036854775800]
 values = exponents.flat_map do |exponent|
   %w[0.1 -0.99999999999999999999999999].map { |m| BigDecimal("#{m}e#{exponent}") }
 end

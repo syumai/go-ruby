@@ -1569,8 +1569,8 @@ Go テスト、ランナー 29 件、互換試験 67 件、Rails 統合試験、
 
 ### 上流テストの最新集計（13 件、RBS と bigdecimal は再実行）
 
-各モードで全 588 ファイルを読み込み、**38,746 件中 38,680 件成功**。
-失敗 0 件、エラー 10 件、スキップ・省略 54 件、保留 2 件。5 Gem が全件成功。
+各モードで全 588 ファイルを読み込み、**38,746 件中 38,683 件成功**。
+失敗 3 件、エラー 4 件、スキップ・省略 54 件、保留 2 件。5 Gem が全件成功。
 上流 C ソースとテストは無変更。独自の除外はない。
 
 - go-ruby `4b1409f` 相当のビルドで 13 件を再実行。各 38,746 件中 38,658 件成功、
@@ -1635,7 +1635,7 @@ RSpec のテスト外エラーはエラー欄に含める。読み込み未完�
 | Gem | link | load |
 | --- | --- | --- |
 | [x] date 3.7.1 | 168 / 0 / 0 / 0 / 0 | 168 / 0 / 0 / 0 / 0 |
-| [ ] bigdecimal 4.1.4 | 286 / 0 / 6 / 1 / 0 | 286 / 0 / 6 / 1 / 0 |
+| [ ] bigdecimal 4.1.4 | 286 / 3 / 0 / 1 / 0 | 286 / 3 / 0 / 1 / 0 |
 | [x] json 3.3.2 | 742 / 0 / 0 / 0 / 0 | 742 / 0 / 0 / 0 / 0 |
 | [x] io-console 0.9.6 | 40 / 0 / 0 / 0 / 0 | 40 / 0 / 0 / 0 / 0 |
 | [ ] openssl 4.1.0 | 688 / 0 / 2 / 2 / 0 | 688 / 0 / 2 / 2 / 0 |
@@ -1655,12 +1655,24 @@ date のアサーションは各 162,807 件、io-console は各 150 件。
 
 - **json** は GC 圧縮中の生成・解析コールバックを含む 742 件、4,760 アサーションが成功した。
 - **msgpack** は [上流の spec](https://github.com/msgpack/msgpack-ruby/blob/v1.8.8/spec/msgpack_spec.rb#L119) に無条件の `skip` がある。未変更のままでは保留 0 件にならない。
-- **bigdecimal** のネイティブ比較・乗算から指数の絶対値 100 万の制限を外した。
-  Ruby オブジェクトを保持する Wasm 版の `Real.exponent` は引き続き 32 ビットの
-  `SIGNED_VALUE`。入力の指数が範囲を超える `test_add_sub_huge_exponent_difference`
-  と `test_log`、演算で範囲を超える `test_erfc`、`test_exp_rational`、`test_expm1`、
-  `test_gamma` がエラーになる。上流は `EXPONENT_MAX` に応じて
-  `test_power_almost_infinite` を省略する。
+- **bigdecimal** は `bigdecimal-wide-exponents` ブランチで再検証した。
+  この集計では他の 12 Gem の前回結果を引き継いだ。
+  [ruby-wasm b9c0b1e](https://github.com/syumai/ruby-wasm/commit/b9c0b1e) と
+  [rubywasm2go 8553972a](https://github.com/syumai/rubywasm2go/commit/8553972a) の
+  64 ビット指数に対応したランタイムを使用。上流 11 ファイルの一致と
+  `bigdecimal.o`、`missing.o` を確認し、両モードでテスト全 6 ファイルを読み込んだ。
+  各 286 件、13,619 アサーション、282 件成功、終了コード 1。
+  - 前回エラーの `test_add_sub_huge_exponent_difference`、`test_log`、
+    `test_erfc`、`test_exp_rational`、`test_expm1`、`test_gamma` は通過した。
+  - [上流の境界計算](https://github.com/ruby/bigdecimal/blob/v4.1.4/test/bigdecimal/test_bigdecimal.rb#L32-L33)
+    は `RbConfig::LIMITS` の `INTPTR_MAX` と `INTPTR_MIN` を使う。Wasm のポインタは
+    32 ビットのため、`test_BigDecimal`、`test_mult_div_overflow_underflow_sign` は
+    有限値 `0.1e2147483647` に対して無限大を期待し、`test_add_sub_underflow` は
+    `0.1e-2147483646` に対してゼロを期待する。3 件とも新規失敗として記録した。
+    `test_power_almost_infinite` は上流の条件で省略された。
+  - `compat/gem_report.py --audit` でログと集計の一致を確認した。
+    `--compare --compare-cases` は両モードで新規失敗 3 件を検出して終了コード 1 となる。
+    ゲストの整数限界、上流の期待値、監査の合否条件は変更していない。
 - **prism** は [test_encoding_cases](https://github.com/ruby/prism/blob/v2.3.0/test/prism/regexp_parity_test.rb#L152) を含む各 22,623 件、2,530,034 アサーションが成功した。
 - **rbs** は DBM の読み込み、RDoc 索引作成、引数転送構文、子 VM の作業ディレクトリ、Ractor の受信タイムアウトでの異常終了を修正した。外部通信を許可した実行では OpenSSL の AES-GCM と keylog_cb で 2 件のエラーが残る。
 - **ffi** は go-ruby `a69c529` で上流 255 ファイルの一致を確認した。

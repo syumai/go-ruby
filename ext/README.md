@@ -821,10 +821,14 @@ options and unsupported input types. Run `sh scripts/test-json.sh` for both mode
 `gruby ext build -o decimal.grubyext bigdecimal@4.1.4` uses BigDecimal_mult and VpComp. The SDK converts split components to bounded native
 operands and returns the exact product as decimal text. Finite BigDecimal
 pairs with up to 1143 significant digits per operand use native ordering,
-equality and unlimited-precision multiplication across the wasm32 exponent
-range. Wasm handles products near the exponent limits when adding the
+equality and unlimited-precision multiplication across the 64-bit decimal
+exponent range. Wasm handles products near the exponent limits when adding the
 component exponents or parsing the result could overflow or underflow.
-Precision-limited multiplication also stays in Wasm.
+Precision-limited multiplication also stays in Wasm. The reactor uses a
+private build header for the upstream C source. Guest pointers and Ruby
+VALUEs remain 32-bit. For widely separated exponents, prefer `add` and
+`sub` with a precision or use exponential output. An exact result or
+fixed-point string may exceed guest memory.
 
 The SDK bounds the discarded tail of `BigMath.erf` before computing
 `exp(-x*x)`. When that bound determines the rounded result, BigDecimal
