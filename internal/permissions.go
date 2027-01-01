@@ -1,10 +1,13 @@
 package internal
 
 import (
+	"crypto/rand"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -79,6 +82,13 @@ func (f *guestFS) memoryFor(name string) (*base.MemFS, bool) {
 // MemFS stores mode bits but does not check them on open. The guest is
 // the owner. Keep existing descriptors valid across permission changes.
 func (f *guestFS) openGuest(name string, flags int, perm os.FileMode) (base.File, error) {
+	if bits, ok := strings.CutPrefix(name, ".service-tmpfile-"); ok && len(bits) == 3 {
+		mode, err := strconv.ParseUint(bits, 8, 9)
+		if err != nil {
+			return nil, syscall.EINVAL
+		}
+		return f.openAnonymous(flags, os.FileMode(mode))
+	}
 	if f.checkModes {
 		if mem, ok := f.memoryFor(name); ok {
 			if info, err := mem.Stat(name); err == nil {
@@ -170,4 +180,55 @@ func (f *guestFS) mkfifoGuest(name string, mode int) response {
 		mem.Unlink(key)
 	}
 	return result
+}
+
+// Create and unlink within a single guest syscall. Never route this
+// operation through a host mount, even when the directory is a symlink.
+func (f *guestFS) openAnonymous(flags int, mode os.FileMode) (base.File, error) {
+	if flags&(os.O_WRONLY|os.O_RDWR) == 0 {
+		return nil, syscall.EINVAL
+	}
+	in, err := f.transport.OpenFile(".service-in", os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer in.Close()
+	data, err := io.ReadAll(io.LimitReader(in, 4097))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > 4096 {
+		return nil, syscall.ENAMETOOLONG
+	}
+	if len(data) == 0 || data[0] != '/' || strings.IndexByte(string(data), 0) >= 0 {
+		return nil, syscall.EINVAL
+	}
+	dir := strings.TrimPrefix(path.Clean(string(data)), "/")
+	if dir == "" {
+		dir = "."
+	}
+	mem, ok := f.memoryFor(dir)
+	if !ok {
+		return nil, syscall.ENOTSUP
+	}
+	info, err := mem.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, syscall.ENOTDIR
+	}
+	if info.Mode()&0300 != 0300 {
+		return nil, syscall.EACCES
+	}
+	name := path.Join(dir, ".tmp-"+rand.Text())
+	file, err := mem.OpenFile(name, flags|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return nil, err
+	}
+	if err = mem.Unlink(name); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
 }

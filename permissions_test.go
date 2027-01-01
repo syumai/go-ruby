@@ -199,3 +199,46 @@ raise unless Process.wait2(pid).last.success?
 		}
 	}
 }
+
+func TestAnonymousGuestFile(t *testing.T) {
+	r, err := ruby.Run(t.Context(), `
+ require "tempfile"
+ dir = "/tmp/anonymous"
+ Dir.mkdir(dir)
+ flags = File::RDWR | File::TMPFILE
+ File.open(dir, flags, 0600) do |first|
+   raise unless first.path == dir && first.stat.nlink.zero? && first.stat.mode & 0777 == 0600
+   first.write("private")
+   first.rewind
+   File.open(dir, mode: flags | File::EXCL) do |second|
+     raise unless second.stat.ino != first.stat.ino && second.read.empty?
+     raise unless first.read == "private" && Dir.empty?(dir)
+   end
+ end
+ fd = IO.sysopen(dir, File::WRONLY | File::TMPFILE)
+ IO.open(fd, "w") { |io| raise unless io.stat.nlink.zero? && io.write("abc") == 3 }
+ Tempfile.create("", dir, anonymous: true) do |f|
+   raise unless f.path == dir + "/" && f.stat.mode & 0777 == 0600 && f.stat.nlink.zero? && Dir.empty?(dir)
+   f.write("abc")
+   f.rewind
+   raise unless f.read == "abc"
+ end
+ File.write("/tmp/existing", "untouched")
+ File.chmod(0500, dir)
+ [[dir, File::RDONLY | File::TMPFILE, Errno::EINVAL],
+  [dir, flags | File::CREAT, Errno::EINVAL],
+  [dir, flags, Errno::EACCES],
+  ["/tmp/existing", flags, Errno::ENOTDIR],
+  ["/tmp/missing", flags, Errno::ENOENT],
+  ["/data", flags, Errno::ENOTSUP]].each do |path, mode, error|
+   begin
+     File.open(path, mode) { raise "opened #{path}" }
+   rescue error
+   end
+ end
+ raise unless File.read("/tmp/existing") == "untouched" && Dir.empty?("/data")
+`, ruby.Config{DataDir: t.TempDir()})
+	if err != nil || r.Status != 0 {
+		t.Fatal(r, err)
+	}
+}

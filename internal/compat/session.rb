@@ -213,7 +213,42 @@ class IO
   end
 end
 
+# WASI preview1 has no O_TMPFILE. Open an unlinked guest MemFS inode.
+File::Constants::TMPFILE = 0x400000
+module GuestAnonymousFile
+  def sysopen(path, mode = "r", perm = 0666)
+    return super unless Integer === mode && mode & File::TMPFILE != 0
+    raise Errno::EINVAL if mode & File::WRONLY == 0 || mode & File::CREAT != 0
+    path = File.path(path)
+    raise Errno::ENOENT if path.empty?
+    flags = mode & ~(File::TMPFILE | File::EXCL)
+    bits = perm.to_int & ~File.umask & 0777
+    begin
+      File.binwrite("/.service-in", File.absolute_path(path))
+      super("/.service-tmpfile-%03o" % bits, flags, bits)
+    ensure
+      File.binwrite("/.service-in", "")
+    end
+  end
+end
+IO.singleton_class.prepend(GuestAnonymousFile)
+
 module WASIFileOperations
+  def initialize(path, *args, **opts)
+    mode = args.first || opts[:mode]
+    return super unless Integer === mode && mode & File::TMPFILE != 0 && !(Integer === path)
+    raise ArgumentError if args.size > 2
+    dir = File.path(path)
+    perm = args[1] || opts.fetch(:perm, 0666)
+    fd = IO.sysopen(dir, mode, perm)
+    begin
+      super(fd, mode & ~(File::TMPFILE | File::EXCL), **opts.except(:mode, :perm), path: dir)
+    rescue Exception
+      IO.new(fd).close rescue nil
+      raise
+    end
+  end
+
   # WASI preview1 lacks flock. Retry contended locks on the Ruby side so
   # another guest fiber can release its descriptor between attempts.
   def flock(operation)
@@ -281,6 +316,16 @@ module WASIFileOperations
 
   def stat
     info = super
+    # Preview1 omits permissions. The descriptor retains its service name
+    # even after Tempfile wraps it in a new File with a different path.
+    if info.nlink.zero? && info.file?
+      target = File.readlink("/dev/fd/#{fileno}") rescue nil
+      if target && (bits = target[%r{\A/\.service-tmpfile-([0-7]{3})\z}, 1])
+        info.extend(WASIPathPermissions::GuestStatPermissions)
+        info.instance_variable_set(:@guest_permissions, bits.oct)
+      end
+      return info
+    end
     return info unless path && File.identical?(self, path)
     File.stat(path)
   end
