@@ -332,6 +332,7 @@ cert.not_before = Time.at(1)
 cert.not_after = Time.at(2_000_000_000)
 cert.public_key = pub
 cert.add_extension(OpenSSL::X509::ExtensionFactory.new.create_extension("basicConstraints", "CA:FALSE", true))
+cert.add_extension(OpenSSL::X509::ExtensionFactory.new.create_extension("subjectAltName", "DNS:guest"))
 cert.sign(key, "SHA256")
 copy = OpenSSL::X509::Certificate.new(cert.to_pem)
 raise unless copy == cert && copy.serial == cert.serial && copy.verify(pub)
