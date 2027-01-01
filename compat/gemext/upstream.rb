@@ -1,7 +1,7 @@
 # Frozen release tests live in the guest project, with no host project lib/.
 name, version, mode, pattern = ARGV.shift(4)
 ENV["MT_CPU"] = "0" # WASI has no worker threads. These suites run serially.
-abort "wrong runtime" unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_MODE == mode &&
+abort "wrong runtime" unless %w[wasm32-wasi wasm64-wasi].include?(RUBY_PLATFORM) && GRUBY_NATIVE_MODE == mode &&
   GRUBY_NATIVE_GEMS.fetch(name) == version
 if name == "rbs"
   ENV["SSL_CERT_FILE"] = "/rbs-roots.pem" if File.file?("/rbs-roots.pem")

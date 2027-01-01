@@ -32,13 +32,12 @@ func TestReactorSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(r.Release)
-		r.wasi = base.NewWASI(Config{FS: r.files})
+		wasi := base.NewWASI(Config{FS: r.files})
 		m := src.m.g
-		size := m.MemSize.Load()
-		mem := make([]byte, 64<<20)
-		copy(mem, wasm2go.Memory(m)[:size])
-		r.m = &Module{g: wasm2go.NewFromSnapshot(r.wasi, mem, size, base.SaveGlobals(m))}
-		r.handle = src.handle
+		memory := wasm2go.Memory(m)[:m.MemSize.Load()]
+		if err := r.restoreMemory(wasi, memory, base.SaveGlobals(m), src.handle, m.MaxMem); err != nil {
+			t.Fatal(err)
+		}
 		return r
 	}
 	a, b := clone(), clone()

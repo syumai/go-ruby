@@ -540,7 +540,7 @@ type Module struct {
 // the bridge boundary is a wptr; the transpiled wasm2go package's
 // export/import signatures use the same width, so the two packages
 // stay in lock-step from the one substitution the generator makes.
-type wptr = int32
+type wptr = int64
 
 var (
 	globalModule *Module
@@ -732,21 +732,30 @@ func invokeMethod(svc, mid int32, req []byte, call func(*base.Module, wptr, wptr
 	return resp, nil
 }
 
-// wptrOff widens a guest pointer to an unsigned slice offset. wasm32
-// pointers are UNSIGNED i32s: past the 2 GiB line the bit pattern is
-// negative in Go, so a signed slice index would panic.
+// wptrOff widens a guest pointer to an unsigned slice offset.
 func wptrOff(p wptr) uint64 {
-	return uint64(uint32(p))
+	return uint64(p)
 }
 
-func decodeResult(_ *base.Module, packed int64) (uint64, uint64) {
-	return uint64(packed) >> 32, uint64(packed) & 0xFFFFFFFF
+func decodeResult(g *base.Module, packed int64) (uint64, uint64) {
+	if packed == 0 {
+		return 0, 0
+	}
+	mem := wasm2go.Memory(g)
+	d := uint64(packed)
+	return binary.LittleEndian.Uint64(mem[d:]), binary.LittleEndian.Uint64(mem[d+8:])
 }
 
 func encodeCallbackResult(m *Module, resp []byte) int64 {
 	ptr := wasm2go.WasmAlloc(m.g, wptr(len(resp)))
 	copy(wasm2go.Memory(m.g)[wptrOff(ptr):], resp)
-	return int64(ptr)<<32 | int64(len(resp))
+	if m.cbDesc == 0 {
+		m.cbDesc = wasm2go.WasmAlloc(m.g, 16)
+	}
+	mem := wasm2go.Memory(m.g)
+	binary.LittleEndian.PutUint64(mem[wptrOff(m.cbDesc):], uint64(ptr))
+	binary.LittleEndian.PutUint64(mem[wptrOff(m.cbDesc)+8:], uint64(len(resp)))
+	return int64(m.cbDesc)
 }
 
 var _ = fmt.Errorf

@@ -306,3 +306,24 @@ func TestGuestPipe(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestBigDecimalExponentLimits(t *testing.T) {
+	s := session(t)
+	r, err := s.Eval(t.Context(), `
+		require "bigdecimal"
+		require "rbconfig/sizeof"
+		limits = RbConfig::LIMITS
+		min = limits.fetch("INTPTR_MIN")
+		max = limits.fetch("INTPTR_MAX").div(9) * 9
+		BigDecimal.save_exception_mode do
+		  BigDecimal.mode(BigDecimal::EXCEPTION_UNDERFLOW, false)
+		  BigDecimal.mode(BigDecimal::EXCEPTION_OVERFLOW, false)
+		  [RbConfig::SIZEOF["void*"], BigDecimal("0.1e#{min}").exponent,
+		   BigDecimal("0.1e#{max}").exponent, BigDecimal("0.1e#{min-1}").zero?,
+		   BigDecimal("0.1e#{max+1}").infinite?]
+		end
+	`)
+	if err != nil || r.Exception != "" || r.Value != "[8, -9223372036854775808, 9223372036854775800, true, 1]" {
+		t.Fatal(r, err)
+	}
+}

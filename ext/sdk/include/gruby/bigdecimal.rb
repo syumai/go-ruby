@@ -29,23 +29,26 @@ class BigDecimal
   end
 end
 
-# On wasm32 the intermediate exp(-x*x) can underflow even though erf(x)
-# rounds to a representable number. Leave erfc itself and the VM's
-# overflow/underflow traps unchanged.
+# BigDecimal 4.1.4 evaluates erf(-x) by negating erf(x). Reverse directed
+# rounding while evaluating a negative tail, preserving the upstream method.
 module BigMath::Erf
-  module BoundedTail
+  module DirectedTail
     def erf(x, prec)
-      prec = BigDecimal::Internal.coerce_validate_prec(prec, :erf)
-      x = BigDecimal::Internal.coerce_to_bigdecimal(x, prec, :erf)
-      return super(x, prec) unless x.finite? && x.abs >= Integer.sqrt(3 * (prec + 1)) + 1
-
-      # For t = |x|, erfc(t) < exp(-t*t)/(t*sqrt(pi)) < 10^(-prec-1).
-      # The result lies strictly between the last midpoint and +/-1.
-      # Round a value in the same open interval using BigDecimal, so
-      # directed rounding still distinguishes a finite input from infinity.
-      unit = BigDecimal(x.negative? ? -1 : 1)
-      unit.sub(unit._decimal_shift(-prec - 1), prec)
+      if (Integer === x || BigDecimal === x) && x < -8
+        mode = BigDecimal.mode(BigDecimal::ROUND_MODE)
+        reverse = case mode
+                  when BigDecimal::ROUND_CEILING then BigDecimal::ROUND_FLOOR
+                  when BigDecimal::ROUND_FLOOR then BigDecimal::ROUND_CEILING
+                  end
+        if reverse
+          return BigDecimal.save_rounding_mode do
+            BigDecimal.mode(BigDecimal::ROUND_MODE, reverse)
+            -super(-x, prec)
+          end
+        end
+      end
+      super
     end
   end
-  singleton_class.prepend(BoundedTail)
+  singleton_class.prepend(DirectedTail)
 end

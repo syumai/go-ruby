@@ -1,5 +1,7 @@
 # go-ruby
 
+This experimental branch uses Memory64 CRuby. See the [BigDecimal compatibility notes](docs/wasm64.md) for the ABI, test commands and distribution notices. The CI badges below track main.
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/syumai/go-ruby/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/syumai/go-ruby/actions/workflows/test.yml)
 [![Ruby compatibility](https://github.com/syumai/go-ruby/actions/workflows/compat.yml/badge.svg?branch=main)](https://github.com/syumai/go-ruby/actions/workflows/compat.yml)
