@@ -64,8 +64,8 @@ module OpenSSL
     class CipherError < OpenSSLError; end
     def initialize(name)
       @mode = name.downcase
-      raise CipherError, 'unsupported cipher' unless %w[aes-256-ctr aes-256-cbc aes-256-gcm].include?(@mode)
-      @size = @mode == 'aes-256-gcm' ? 12 : 16
+      raise CipherError, 'unsupported cipher' unless %w[aes-256-ctr aes-256-cbc aes-128-gcm aes-256-gcm].include?(@mode)
+      @size = authenticated? ? 12 : 16
       encrypt
     end
     def encrypt
@@ -80,9 +80,9 @@ module OpenSSL
       self
     end
     attr_writer :key, :iv, :auth_data, :auth_tag
-    def key_len = 32
+    def key_len = @mode == 'aes-128-gcm' ? 16 : 32
     def iv_len = @size
-    def authenticated? = @mode == 'aes-256-gcm'
+    def authenticated? = @mode.end_with?('-gcm')
     def iv_len=(n)
       raise CipherError unless n == @size
     end
@@ -94,7 +94,7 @@ module OpenSSL
       @auth_tag
     end
     def update(bytes)
-      raise CipherError unless @key&.bytesize == 32 && @iv&.bytesize == @size
+      raise CipherError unless @key&.bytesize == key_len && @iv&.bytesize == @size
       iv, @iv = @iv, nil
       return OpenSSL.dispatch(@mode, @key, iv, bytes) if @mode == 'aes-256-ctr'
       if @mode == 'aes-256-cbc'

@@ -253,5 +253,10 @@ func rackProject(ctx context.Context, entry string, rails bool) (fs.FS, error) {
 	if err := s.dependencies(ctx, base); err != nil {
 		return nil, err
 	}
+	if rails && s[".gruby-bundle.rb"] != nil {
+		if err := s.railsBundle(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return s.filesystem()
 }
