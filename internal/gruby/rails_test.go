@@ -50,3 +50,39 @@ func TestRailsProject(t *testing.T) {
 		}
 	}
 }
+
+func TestRailsCredentials(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("GRUBY_RAILS_CREDENTIALS", "production")
+	if err := os.MkdirAll("config/credentials", 0700); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		s := snapshot{}
+		err := stageRails(os.DirFS("."), s)
+		if want == "" {
+			if err == nil {
+				t.Fatal("expected missing credentials or invalid name")
+			}
+			return
+		}
+		if err != nil || len(s) != 2 || string(s[want]) != want {
+			t.Fatalf("unexpected inputs %v (%v)", s, err)
+		}
+	}
+	for _, name := range []string{"config/application.rb", "config/master.key", "config/credentials/production.key", "config/credentials/test.yml.enc", "config/credentials.yml.enc", "config/credentials/production.yml.enc"} {
+		if err := os.WriteFile(name, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if name == "config/credentials/test.yml.enc" {
+			check("")
+		}
+		if name == "config/credentials.yml.enc" {
+			check(name)
+		}
+	}
+	check("config/credentials/production.yml.enc")
+	t.Setenv("GRUBY_RAILS_CREDENTIALS", "../test")
+	check("")
+}

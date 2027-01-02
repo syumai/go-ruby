@@ -155,7 +155,11 @@ func (s snapshot) dependencies(ctx context.Context, base string) error {
 	if err != nil {
 		return err
 	}
-	pins, locked, err := mod.Parse(strings.ReplaceAll(string(data), "\r\n", "\n"), "ruby", "", "")
+	return s.vendorGems(ctx, string(data))
+}
+
+func (s snapshot) vendorGems(ctx context.Context, manifest string) error {
+	pins, locked, err := mod.Parse(strings.ReplaceAll(manifest, "\r\n", "\n"), "ruby", "", "")
 	if err != nil {
 		return err
 	}

@@ -75,7 +75,7 @@ func (f *guestFS) OpenFile(name string, flags int, perm os.FileMode) (base.File,
 		if req.Op == "compare" {
 			reply = []byte{byte(subtle.ConstantTimeCompare(req.Key, req.Data))}
 		} else if req.Op == "gcm-seal" || req.Op == "gcm-open" {
-			if len(req.Key) != 32 || len(req.IV) != 12 {
+			if (len(req.Key) != 16 && len(req.Key) != 32) || len(req.IV) != 12 {
 				return nil, os.ErrInvalid
 			}
 			block, err := aes.NewCipher(req.Key)
