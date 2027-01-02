@@ -122,12 +122,15 @@ if name == "ffi"
   puts "UPSTREAM_NATIVE ffi EmbedTest.testfunc #{origin}"
   puts "UPSTREAM_NATIVE ffi __bound_call #{origin}"
 end
-files = if %w[rbs ffi].include?(name) && !ARGV.empty?
+files = if name == "sqlite3" && ARGV.first&.start_with?("test/")
+  [File.expand_path(ARGV.shift)]
+elsif %w[rbs ffi].include?(name) && !ARGV.empty?
   ARGV.shift(ARGV.length).map { |path| File.expand_path(path) }
 else
   Dir.glob("/" + pattern).sort
 end
 abort "empty suite" if files.empty?
+puts "UPSTREAM_PLATFORM #{RUBY_PLATFORM}"
 puts "UPSTREAM #{name} #{version} #{mode} #{files.size} #{origin}"
 if pattern.start_with?("spec/")
   require "rspec/core"
@@ -160,6 +163,7 @@ else
   end
   puts "UPSTREAM_LOADED #{name} #{mode} #{files.size}"
   options = ["--no-use-color"]
+  options << "--verbose" if %w[bigdecimal prism].include?(name)
   # OpenSSL defines tests conditionally based on the linked library.
   # Record the selected cases so version changes can be audited by name.
   if name == "openssl"

@@ -155,12 +155,12 @@ end
 }
 
 func TestMemoryLimit(t *testing.T) {
-	for _, n := range []uint64{1, (1 << 30) + 1} {
+	for _, n := range []uint64{1, (3 << 30) + 1} {
 		if _, err := ruby.NewSession(t.Context(), ruby.Config{MaxMemoryBytes: n}); err == nil || !strings.Contains(err.Error(), "linear memory limit") {
 			t.Fatal(n, err)
 		}
 	}
-	for _, limit := range []uint64{64 << 20, 1 << 30} {
+	for _, limit := range []uint64{128 << 20, 1 << 30, 3 << 30} {
 		r, err := ruby.Run(t.Context(), "puts 42", ruby.Config{MaxMemoryBytes: limit})
 		if err != nil || r.Stdout != "42\n" {
 			t.Fatal(r, err)
@@ -324,6 +324,25 @@ func TestBigDecimalExponentLimits(t *testing.T) {
 		end
 	`)
 	if err != nil || r.Exception != "" || r.Value != "[8, -9223372036854775808, 9223372036854775800, true, 1]" {
+		t.Fatal(r, err)
+	}
+}
+
+func TestGCStressWasmLocals(t *testing.T) {
+	s := session(t)
+	r, err := s.Eval(t.Context(), `
+		require "bigdecimal"
+		begin
+		  GC.stress = true
+		  10.upto(20) do |i|
+		    raise unless BigDecimal("1" + "0" * i).split == [1, "1", 10, i + 1]
+		  end
+		ensure
+		  GC.stress = false
+		end
+		:ok
+	`)
+	if err != nil || r.Exception != "" || r.Value != ":ok" {
 		t.Fatal(r, err)
 	}
 }

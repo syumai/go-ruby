@@ -7,7 +7,7 @@ require "msgpack"
   rescue EOFError
   end
 end
-raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("msgpack") == "1.8.8"
+raise unless RUBY_PLATFORM == "wasm64-wasi" && GRUBY_NATIVE_GEMS.fetch("msgpack") == "1.8.8"
 raise unless MessagePack.method(:__native_pack).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 [0, 127, 128, 255, 256, 65536, 1 << 40, (1 << 64) - 1, -33, -200, -(1 << 40), 1.5,
  nil, false, true, "日本語", "\x00\xff".b, [1, 2, nil], {"nested" => ["a", true, {"id" => 123}]}].each do |value|

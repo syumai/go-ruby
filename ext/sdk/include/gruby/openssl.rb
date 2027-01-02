@@ -153,7 +153,7 @@ class OpenSSL::Cipher
   end.select { |_, name| CIPHERS.include?(name) }.freeze
   def self.ciphers = CIPHERS + ALIASES.keys
   remove_method :auth_tag, :key_len, :authenticated?, :encrypt, :decrypt, :key=, :iv=,
-                :auth_data=, :iv_len=, :final, :update, :random_iv
+                :auth_data=, :auth_tag=, :iv_len=, :final, :update, :random_iv
   module NativeInitialization
     def initialize(name)
       raise TypeError, "already initialized" if @mode
@@ -203,6 +203,14 @@ class OpenSSL::Cipher
   def auth_data=(data)
     raise CipherError, "cipher does not support AEAD" unless authenticated?
     @auth_data = data.b
+  end
+  def auth_tag=(value)
+    raise CipherError, "cipher does not support AEAD" unless authenticated?
+    bytes = String.try_convert(value) || raise(TypeError, "expected a string")
+    # The native call is deferred until update. Snapshot the tag now, as
+    # OpenSSL does when it receives it, even if the caller reuses its buffer.
+    @auth_tag = bytes.b
+    bytes
   end
   def auth_tag_len=(value)
     raise CipherError, "unsupported tag length setting" unless @mode.end_with?("-ccm", "-ocb") && !@used

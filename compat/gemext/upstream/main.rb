@@ -1,6 +1,6 @@
 $LOAD_PATH.unshift(*Dir['/vendor/*/lib'])
 require 'rubygems'
-abort "not Wasm" unless RUBY_PLATFORM == "wasm32-wasi"
+abort "not Wasm" unless RUBY_PLATFORM == "wasm64-wasi"
 if ARGV.shift == 'minitest'
   ENV["MT_CPU"] = "0"
   require "/murmurhash3/test/test_murmur.rb"

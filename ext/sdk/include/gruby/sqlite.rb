@@ -41,6 +41,12 @@ module SQLite3
       end
     end
     class << self
+      # SQLite's prepare, bind and result APIs take a signed C int length.
+      # Check in the guest before copying a potentially huge string across the bridge.
+      def check_byte_length(value)
+        raise RangeError, "string length exceeds INT_MAX" if value.bytesize > 0x7fff_ffff
+      end
+
       def open(owner)
         collect if @databases.size + @statements.size >= 16
         id = NativeMemory.open
@@ -245,6 +251,7 @@ module SQLite3
       __sql_result(result)
     end
     def __sql_result(result)
+      MemoryHandles.check_byte_length(result) if String === result
       result = result.b if SQLite3::Blob === result
       return NativeMemory.supply(@native_id, result) if String === result && result.bytesize > 24576
       case result
@@ -491,6 +498,7 @@ module SQLite3
 
   module MemoryStatement
     def prepare(db, sql)
+      MemoryHandles.check_byte_length(sql) if String === sql
       text = sql.dup.freeze
       @native_id, rest = MemoryHandles.prepare(self, db.native_id, text, db.authorized? && db)
       rest
@@ -536,10 +544,12 @@ module SQLite3
     def bind_param(key, value)
       key = ":" + key.to_s.delete_prefix(":") if Symbol === key || String === key
       if String === value
+        MemoryHandles.check_byte_length(value)
         value = value.b if SQLite3::Blob === value
         unless value.encoding == Encoding::BINARY || value.encoding == Encoding::UTF_8 ||
                (value.ascii_only? && GrubyExtension.respond_to?(:__native_scalar) && Integer === key)
           value = value.encode(Encoding::UTF_8)
+          MemoryHandles.check_byte_length(value)
         end
       end
       value = value.to_f if Integer === value && value.bit_length > 63

@@ -1,5 +1,5 @@
 require "ffi"
-raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("ffi") == "1.17.4"
+raise unless RUBY_PLATFORM == "wasm64-wasi" && GRUBY_NATIVE_GEMS.fetch("ffi") == "1.17.4"
 raise unless FFI.method(:__native_call).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 raise unless FFI.method(:__memory).source_location.first == FFI.method(:__native_call).source_location.first
 memory = FFI::Buffer.alloc_inout(:uint32, 2)

@@ -37,7 +37,7 @@ for mode in link load; do
     printf '%s %s\n' "$gem" "$version"
   done > "$tmp/expected"
   LC_ALL=C sort -o "$tmp/expected" "$tmp/expected"
-  awk -v mode="$mode" '$1 == "ok" && $2 == "wasm32-wasi" && $3 == mode {print $4, $5}' "$tmp/results" | LC_ALL=C sort > "$tmp/actual"
+  awk -v mode="$mode" '$1 == "ok" && $2 == "wasm64-wasi" && $3 == mode {print $4, $5}' "$tmp/results" | LC_ALL=C sort > "$tmp/actual"
   diff -u "$tmp/expected" "$tmp/actual"
   grep -Fxq 'PASS ActiveSupport verifier and encryptor' "$tmp/results"
   grep -Fxq "PASS ActiveRecord SQLite3::Database" "$tmp/results"

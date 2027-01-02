@@ -1,5 +1,5 @@
 require "openssl"
-raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
+raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm64-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("openssl") == "4.1.0"
 raise unless OpenSSL.errors == [] && [true, false].include?(OpenSSL.fips_mode)
 raise unless OpenSSL::Cipher.ciphers.include?("aes-128-gcm")
@@ -135,7 +135,20 @@ end
     end
   end
   encrypted = cipher.update("sample") + cipher.final
-  tag = cipher.auth_tag if cipher.authenticated?
+  if cipher.authenticated?
+    tag = cipher.auth_tag
+    raise "GCM requires a full tag" unless tag.bytesize == 16 && cipher.auth_tag(16) == tag
+    cipher.decrypt
+    cipher.key = key
+    cipher.iv = iv
+    supplied = tag.dup
+    wrapper = Object.new
+    wrapper.define_singleton_method(:to_str) { supplied }
+    raise "auth_tag= conversion" unless cipher.send(:auth_tag=, wrapper).equal?(supplied)
+    supplied.clear
+    cipher.auth_data = "context"
+    raise "auth_tag= retained caller buffer" unless cipher.update(encrypted) + cipher.final == "sample"
+  end
   decode = lambda do |aad|
     cipher.decrypt
     cipher.key = key

@@ -15,7 +15,7 @@ import (
 )
 
 func TestTemplate(t *testing.T) {
-	cfg := ruby.Config{Env: []string{"TEST_ENV=boot"}, Args: []string{"hello"}, LoadPaths: []string{"/lib"}, MaxMemoryBytes: 64 << 20, FS: fstest.MapFS{"lib/test_app.rb": {Data: []byte(`
+	cfg := ruby.Config{Env: []string{"TEST_ENV=boot"}, Args: []string{"hello"}, LoadPaths: []string{"/lib"}, MaxMemoryBytes: 128 << 20, FS: fstest.MapFS{"lib/test_app.rb": {Data: []byte(`
  raise unless ENV.fetch("TEST_ENV")=="boot" && ARGV==["hello"]
  raise if File.exist?("/tmp/seen")
  File.write("/tmp/seen","yes")

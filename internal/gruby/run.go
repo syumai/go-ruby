@@ -95,7 +95,7 @@ func evaluateFS(ctx context.Context, tree fs.FS, args []string, in *os.File, out
 	flags := flag.NewFlagSet("gruby", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
 	root := flags.String("root", "", "copy a directory into the guest filesystem")
-	memory := flags.Uint64("max-memory", 0, "Wasm linear memory limit in bytes (0 uses 256 MiB, maximum 1 GiB)")
+	memory := flags.Uint64("max-memory", 0, "Wasm linear memory limit in bytes (0 uses 256 MiB, maximum set by linked reactor)")
 	dataDir := flags.String("data-dir", "", "mount an existing writable host directory at /data")
 	var paths []string
 	flags.Func("I", "guest library path (repeatable)", func(path string) error { paths = append(paths, path); return nil })

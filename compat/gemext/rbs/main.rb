@@ -1,6 +1,6 @@
 $LOAD_PATH.unshift(*Dir["/vendor/*/lib"]) if Dir.exist?("/vendor")
 require "rbs"
-raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("rbs") == "4.4.1"
+raise unless RUBY_PLATFORM == "wasm64-wasi" && GRUBY_NATIVE_GEMS.fetch("rbs") == "4.4.1"
 raise unless RBS.method(:__native_parse).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 raise unless RBS::Repository.default.gems.key?("date")
 raise unless File.file?(File.join(RBS::EnvironmentLoader::DEFAULT_CORE_ROOT, "array.rbs"))

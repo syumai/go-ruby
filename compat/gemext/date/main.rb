@@ -1,5 +1,5 @@
 require "date"
-raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("date") == "3.7.1"
+raise unless RUBY_PLATFORM == "wasm64-wasi" && GRUBY_NATIVE_GEMS.fetch("date") == "3.7.1"
 raise unless Date.method(:__native_valid).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 raise unless Date.valid_date?(2024, 2, 29) && !Date.valid_civil?(1900, 2, 29)
 raise unless !Date.valid_date?(1582, 10, 12) && Date.valid_date?(1582, 10, 12, Date::JULIAN)

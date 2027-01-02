@@ -1,5 +1,5 @@
 require "nio"
-raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("nio4r") == "2.8.1"
+raise unless RUBY_PLATFORM == "wasm64-wasi" && GRUBY_NATIVE_GEMS.fetch("nio4r") == "2.8.1"
 raise unless NIO::Selector.method(:__native_backends).source_location.first.include?("/gruby_entry_")
 raise unless NIO::Selector.__native_backends.include?(:select)
 buf = NIO::ByteBuffer.new(8)

@@ -1,5 +1,5 @@
 require "bootsnap"
-raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("bootsnap") == "1.27.1"
+raise unless RUBY_PLATFORM == "wasm64-wasi" && GRUBY_NATIVE_GEMS.fetch("bootsnap") == "1.27.1"
 native = Bootsnap::LoadPathCache::Native
 raise unless native.method(:__native_trusted_owner).source_location.first.include?("/gruby_entry_")
 raise unless native.__native_trusted_owner(42, 21, 42)

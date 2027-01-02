@@ -1,7 +1,7 @@
 require "nokogiri/version"
 raise unless Nokogiri::VERSION_INFO["libxml"]["source"] == "packaged"
 require "nokogiri"
-raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm32-wasi"
+raise RUBY_PLATFORM unless RUBY_PLATFORM == "wasm64-wasi"
 raise unless GRUBY_NATIVE_GEMS.fetch("nokogiri") == "1.20.0"
 raise unless Nokogiri::PACKAGED_LIBRARIES && !Nokogiri::PRECOMPILED_LIBRARIES
 raise unless Nokogiri::LIBXML_COMPILED_VERSION == "2.13.9" && Nokogiri::LIBXML_LOADED_VERSION == "21309"

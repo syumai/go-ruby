@@ -21,7 +21,7 @@ begin
   raise "invalid JSON accepted"
 rescue JSON::ParserError
 end
-raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("json") == "3.3.2"
+raise unless RUBY_PLATFORM == "wasm64-wasi" && GRUBY_NATIVE_GEMS.fetch("json") == "3.3.2"
 raise unless JSON.method(:__native_generate).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 [{}, [], nil, true, false, -42, 1.25, 1.0, -0.0, 1.0e-17, (1 << 62), "日本語", (0..31).map(&:chr).join.force_encoding("UTF-8"),
  {title: "a\"b\\c", count: 42}, {"a" => [nil, {}, [], "ok"]}].each do |value|

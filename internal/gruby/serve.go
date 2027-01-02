@@ -68,7 +68,7 @@ func serveFS(ctx context.Context, args []string, out, diagnostics io.Writer, emb
 	data := f.String("data-dir", "", "writable host directory mounted at /data")
 	var cfg ruby.Config
 	smtpEnv := f.String("smtp", "", "host variable with SMTP relay URL (trusted apps only)")
-	f.Uint64Var(&cfg.MaxMemoryBytes, "max-memory", 0, "linear memory limit per worker in bytes (0 uses 256 MiB, maximum 1 GiB)")
+	f.Uint64Var(&cfg.MaxMemoryBytes, "max-memory", 0, "linear memory limit per worker in bytes (0 uses 256 MiB, maximum set by linked reactor)")
 	var paths []string
 	f.Func("I", "guest load path or directory glob (repeatable)", func(s string) error { paths = append(paths, s); return nil })
 	f.Func("env", "guest NAME=value or host variable NAME (repeatable)", func(s string) error {

@@ -23,7 +23,7 @@ type Config struct {
 	GuestFork bool
 	// SendMail grants trusted guest code access to a host-supplied mail delivery callback.
 	SendMail func(from string, to []string, message []byte) error
-	// MaxMemoryBytes limits Wasm linear memory. Zero uses 256 MiB. Maximum 1 GiB.
+	// MaxMemoryBytes limits Wasm linear memory. Zero uses 256 MiB. The linked reactor sets the maximum (3 GiB in the standard build).
 	MaxMemoryBytes uint64
 	// FS is copied into a private writable filesystem. Symlinks are skipped.
 	FS fs.FS

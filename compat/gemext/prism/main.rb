@@ -1,5 +1,5 @@
 require "prism"
-raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("prism") == "2.3.0"
+raise unless RUBY_PLATFORM == "wasm64-wasi" && GRUBY_NATIVE_GEMS.fetch("prism") == "2.3.0"
 raise unless Prism.method(:__native_serialize).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 raise unless Prism.method(:parse_success?).source_location.first.include?("/gruby_entry_")
 # Raw comment bytes affect regexp encoding, ASCII escape text does not.

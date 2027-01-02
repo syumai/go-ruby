@@ -39,9 +39,18 @@ def build_extension(root, config, objects, log, timeout):
             "init": "Init_embed_test", "module": "EmbedTest", "method": "testfunc", "register": "do_work"}
 
 
-def build(root, config, log, timeout):
+def fixture_args(gruby, timeout):
+    target = subprocess.check_output([gruby, "-e", "print RUBY_PLATFORM"],
+                                     text=True, timeout=timeout).strip()
+    if target not in ("wasm32-wasi", "wasm64-wasi"):
+        raise ValueError(f"unexpected FFI guest platform: {target!r}")
+    cpu, os_name = target.split("-")
+    return [f"CPU={cpu}", f"OS={os_name}"]
+
+
+def build(root, config, log, timeout, gruby):
     fixture = root / "spec/ffi/fixtures"
-    args = ["CPU=wasm32", "OS=wasi"]
+    args = fixture_args(gruby, timeout)
     env = os.environ.copy()
     if sys.platform == "darwin":
         # The gruby SDK's Darwin partial link consumes LLVM bitcode.

@@ -151,11 +151,12 @@ def rbs_batches(files):
         yield [path]
 
 
-def run_rbs(row, root, pattern, binary, log, timeout, jobs=1):
+def run_batches(row, root, pattern, binary, log, timeout, jobs=1):
+    name = row['gem']
     files = sorted(p.relative_to(root).as_posix() for p in root.glob(pattern) if p.is_file())
-    batches = list(rbs_batches(files))
+    batches = list(rbs_batches(files)) if name == "rbs" else [[f] for f in files]
     if len(files) != row["files"] or sorted(f for b in batches for f in b) != files:
-        raise ValueError("RBS suite file mismatch")
+        raise ValueError(f"{name} suite file mismatch")
     mode = row["mode"]
     row.update(batches=[], exit=0, native=True, loaded_all=True, summarized_files=0)
 
@@ -163,7 +164,12 @@ def run_rbs(row, root, pattern, binary, log, timeout, jobs=1):
         result = dict(paths=batch)
         with tempfile.TemporaryFile() as output:
             try:
-                proc = subprocess.run([binary, "rbs", row["version"], mode, pattern, *batch],
+                args = [binary, name, row["version"], mode, pattern, *batch]
+                if name == "sqlite3":
+                    args.append("--verbose")
+                    if "seed" in row:
+                        args.extend(["--seed", str(row["seed"])])
+                proc = subprocess.run(args,
                                       env=dict(os.environ, GRUBY_GUEST_PROCESSES="1",
                                                GRUBY_TCP_ALLOW=",".join(row.get("tcp_allow", [])),
                                                GRUBY_MAX_MEMORY=str(row["max_memory"])),
@@ -184,10 +190,9 @@ def run_rbs(row, root, pattern, binary, log, timeout, jobs=1):
             log.write(data)
             log.flush()
             text = data.decode(errors="replace")
-            marker = f'UPSTREAM rbs {row["version"]} {mode} {len(batch)} '
-            result["native"] = any(line.startswith(marker) and "/gruby_entry_" in line
-                                   for line in text.splitlines())
-            result["loaded_all"] = loaded_all(text, "rbs", mode, len(batch), pattern)
+            marker = f'UPSTREAM {name} {row["version"]} {mode} {len(batch)} '
+            result["native"] = native_entry(text, name, marker)
+            result["loaded_all"] = loaded_all(text, name, mode, len(batch), pattern)
             counts = summary(text)
             result.update(counts)
             if counts and result["loaded_all"]:
@@ -237,10 +242,11 @@ def isolate_ffi(row, root, pattern, binary, timeout):
     (directory / "results.json").write_text(json.dumps(results, indent=2) + "\n")
 
 
-def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_modes=False, rbs_network=None):
+def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_modes=False, rbs_network=None,
+        max_memory=1 << 30, sqlite3_files=False):
     repo, tag, pattern, digest, count = RELEASES[name]
     rows = [dict(gem=name, version=tag[1:], mode=m, files=int(count), sha256=digest,
-                 max_memory=1 << 30, guest_uid=int(os.getenv("GRUBY_GUEST_UID") or 0),
+                 max_memory=max_memory, guest_uid=int(os.getenv("GRUBY_GUEST_UID") or 0),
                  guest_fork=os.getenv("GRUBY_GUEST_FORK") == "1", passed=False) for m in ("link", "load")]
     with tempfile.TemporaryDirectory(dir=REPORT) as work:
         work = Path(work)
@@ -296,7 +302,7 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_mo
                 build_env.pop("GRUBY_FFI_BINDINGS", None)
                 if name == "ffi":
                     import ffi_fixture
-                    build_env["GRUBY_FFI_BINDINGS"] = ffi_fixture.build(root, CONFIG, log, timeout)
+                    build_env["GRUBY_FFI_BINDINGS"] = ffi_fixture.build(root, CONFIG, log, timeout, GRUBY)
                 subprocess.run([GRUBY, "ext", "build", "-o", package, *gems],
                                stdout=log, stderr=subprocess.STDOUT, check=True, timeout=timeout, env=build_env)
         except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as exc:
@@ -315,8 +321,10 @@ def run(name, vendor, timeout, seed=None, isolate=False, rbs_jobs=1, parallel_mo
                                    env=dict(os.environ, GRUBYNATIVE=mode), stdout=log,
                                    stderr=subprocess.STDOUT, check=True, timeout=timeout)
                     built = True
-                    if name == "rbs":
-                        run_rbs(row, project, pattern, binary, log, timeout, rbs_jobs)
+                    if name == "rbs" or (name == "sqlite3" and sqlite3_files):
+                        if name == "sqlite3" and seed is not None:
+                            row["seed"] = seed
+                        run_batches(row, project, pattern, binary, log, timeout, rbs_jobs if name == "rbs" else 1)
                         return
                     args = [binary, name, version, mode, pattern]
                     if name in ("bootsnap", "sqlite3", "nokogiri"):
@@ -379,11 +387,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gems", nargs="*")
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--max-memory", type=int, default=1 << 30,
+                        help="linear memory cap per guest in bytes (default 1 GiB)")
     parser.add_argument("--seed", type=int, help="Minitest seed for sqlite3, bootsnap and nokogiri")
     parser.add_argument("--isolate-ffi", action="store_true",
                         help="also run every FFI spec in a separate VM for diagnosis")
     parser.add_argument("--parallel-modes", action="store_true",
                         help="build and run link and load concurrently (RBS jobs apply per mode)")
+    parser.add_argument("--sqlite3-files", action="store_true",
+                        help="run every sqlite3 test file in its own VM to release large allocations")
     parser.add_argument("--rbs-jobs", type=int, default=1,
                         help="number of independent RBS batch VMs to run concurrently")
     parser.add_argument("--rbs-network", type=Path, metavar="CA_FILE",
@@ -393,6 +405,8 @@ def main():
     args = parser.parse_args()
     os.environ["GRUBY_GUEST_FORK"] = "1" if args.guest_fork else "0"
     os.environ.pop("GRUBY_TCP_ALLOW", None)
+    if args.max_memory <= 0:
+        parser.error("--max-memory must be positive")
     if args.rbs_jobs < 1:
         parser.error("--rbs-jobs must be positive")
     names = args.gems or list(RELEASES)
@@ -413,7 +427,7 @@ def main():
                 dependencies = Path(tmp) / name
                 layout = ["-gem-home"] if name == "rbs" else []
                 subprocess.run([GRUBY, "gem", "install", *layout, "-dir", dependencies, manifest], check=True)
-            results = run(name, dependencies, args.timeout, args.seed, args.isolate_ffi, args.rbs_jobs, args.parallel_modes, args.rbs_network)
+            results = run(name, dependencies, args.timeout, args.seed, args.isolate_ffi, args.rbs_jobs, args.parallel_modes, args.rbs_network, args.max_memory, args.sqlite3_files)
             rows.extend(results)
             print(json.dumps(results), flush=True)
             (REPORT / f"{name}.json").write_text(json.dumps(results, indent=2) + "\n")

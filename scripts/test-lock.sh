@@ -89,7 +89,7 @@ PLATFORMS\
   arm64-darwin\
 
 ' original >Gemfile.lock
-echo 'abort unless Bundler.local_platform.to_s == "arm64-darwin" && RUBY_PLATFORM == "wasm32-wasi"' >variant.rb
+echo 'abort unless Bundler.local_platform.to_s == "arm64-darwin" && RUBY_PLATFORM == "wasm64-wasi"' >variant.rb
 GRUBY_GEM_PLATFORM=arm64-darwin "$gruby" run variant.rb
 cp original Gemfile.lock
 sed '/^CHECKSUMS$/,/^$/d' original >Gemfile.lock

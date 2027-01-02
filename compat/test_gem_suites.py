@@ -8,10 +8,53 @@ import unittest
 
 from gem_report import checklist, compare_cases, format_row, minitest_problems, unit_problems, regressions, rspec_problems, verbose_cases
 
-from gem_suites import RELEASES, loaded_all, merge_test_pins, native_entry, rbs_batches, run, run_rbs, summary
+from gem_suites import RELEASES, loaded_all, merge_test_pins, native_entry, rbs_batches, run, run_batches, summary
 
 
 class UpstreamReports(unittest.TestCase):
+    def test_unresolved_requires_named_skips_and_counts_by_status(self):
+        from gem_report import unresolved_cases
+        row = dict(tests=2, skipped=1)
+        text = "  1) Skipped:\nSuite#test_one [/test/example.rb:42]:\nrequires feature\n"
+        self.assertEqual(unresolved_cases("bootsnap", text, row),
+                         {"Suite#test_one": ("Skipped", "requires feature")})
+        for invalid in ("", text * 2, text.replace("Skipped", "Failure")):
+            with self.assertRaises(ValueError):
+                unresolved_cases("bootsnap", invalid, row)
+
+    def test_unresolved_preserves_reasons(self):
+        from gem_report import unresolved_cases
+        self.assertEqual(unresolved_cases("rbs", "Omission: no VM [test_a(Suite)]\n",
+                                          dict(tests=1, skipped=1)),
+                         {"test_a(Suite)": ("Omission", "no VM")})
+        self.assertEqual(unresolved_cases("msgpack", "Pending:\n  1) example\n     # pending reason\n",
+                                          dict(tests=1, failures=0, pending=1)),
+                         {"example": ("Pending", "pending reason")})
+
+    def test_ffi_fixture_uses_guest_cpu(self):
+        from ffi_fixture import fixture_args
+        for cpu in ("wasm32", "wasm64"):
+            with patch("subprocess.check_output", return_value=cpu + "-wasi") as probe:
+                self.assertEqual(fixture_args("gruby", 30), ["CPU=" + cpu, "OS=wasi"])
+                probe.assert_called_once_with(["gruby", "-e", "print RUBY_PLATFORM"],
+                                              text=True, timeout=30)
+        with patch("subprocess.check_output", return_value="arm64-darwin"):
+            with self.assertRaises(ValueError):
+                fixture_args("gruby", 30)
+
+    def test_guest_platform_per_vm(self):
+        from gem_report import audit_vm
+        text = ("UPSTREAM date 3.7.1 link 1 /gruby_entry_test.rb\n"
+                "UPSTREAM_LOADED date link 1\n"
+                "1 runs, 2 assertions, 0 failures, 0 errors, 0 skips\n")
+        row = dict(gem="date", version="3.7.1", mode="link", native=True,
+                   loaded_all=True, **summary(text))
+        marker = "UPSTREAM_PLATFORM wasm64-wasi\n"
+        audit_vm(row, row, marker + text, "*", 1, "wasm64-wasi")
+        for prefix in ("", marker * 2, "UPSTREAM_PLATFORM wasm32-wasi\n"):
+            with self.assertRaisesRegex(ValueError, "platform"):
+                audit_vm(row, row, prefix + text, "*", 1, "wasm64-wasi")
+
     def test_suite_specific_versions(self):
         with tempfile.TemporaryDirectory() as tmp:
             base, suite = Path(tmp) / "shared", Path(tmp) / "suite"
@@ -153,6 +196,40 @@ class UpstreamReports(unittest.TestCase):
             self.assertIn([name], batches)
         self.assertTrue(all(1 <= len(batch) <= 8 for batch in batches))
 
+    def test_sqlite3_files(self):
+        from gem_report import audit_run
+        from gem_suites import REQUIRED_BINDINGS
+        row = dict(gem="sqlite3", mode="load", version="2.12.0", files=2,
+                   max_memory=3 << 30, seed=60866)
+        origin = "/gruby_entry_fixture.rb"
+        calls = []
+
+        def execute(args, stdout, env, **kwargs):
+            calls.append(args[5])
+            self.assertEqual(args[6:], ["--verbose", "--seed", "60866"])
+            self.assertEqual(env["GRUBY_MAX_MEMORY"], str(3 << 30))
+            lines = [f"UPSTREAM_NATIVE sqlite3 {key} {origin}" for key in REQUIRED_BINDINGS["sqlite3"]]
+            lines.extend(["UPSTREAM_PLATFORM wasm64-wasi", f"UPSTREAM sqlite3 2.12.0 load 1 {origin}",
+                          "UPSTREAM_LOADED sqlite3 load 1", f"X#test_{len(calls)} = 0.01 s = .",
+                          "1 runs, 2 assertions, 0 failures, 0 errors, 0 skips"])
+            stdout.write(("\n".join(lines) + "\n").encode())
+            return subprocess.CompletedProcess(args, 0)
+
+        with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", execute):
+            root = Path(tmp)
+            (root / "test").mkdir()
+            for f in ["test_b.rb", "test_a.rb"]:
+                (root / "test" / f).touch()
+            log = io.BytesIO()
+            pattern = "test/**/test_*.rb"
+            run_batches(row, root, pattern, "app", log, 1)
+            self.assertEqual(calls, ["test/test_a.rb", "test/test_b.rb"])
+            self.assertTrue(row["passed"])
+            text = log.getvalue().decode()
+            audit_run(row, text, pattern, "wasm64-wasi")
+            with self.assertRaisesRegex(ValueError, "duplicate example"):
+                audit_run(row, text.replace("X#test_2", "X#test_1"), pattern, "wasm64-wasi")
+
     def test_rbs_incomplete_batch(self):
         def execute(args, stdout, **kwargs):
             if args[-1] == "test/a_test.rb":
@@ -168,8 +245,8 @@ class UpstreamReports(unittest.TestCase):
             (root / "test/a_test.rb").touch()
             (root / "test/stdlib/Encoding_test.rb").touch()
             for jobs in (1, 2):
-                row = dict(mode="link", version="4.4.1", files=2, max_memory=1 << 30)
-                run_rbs(row, root, "test/**/*_test.rb", "app", io.BytesIO(), 1, jobs)
+                row = dict(gem="rbs", mode="link", version="4.4.1", files=2, max_memory=1 << 30)
+                run_batches(row, root, "test/**/*_test.rb", "app", io.BytesIO(), 1, jobs)
                 self.assertFalse(row["passed"])
                 self.assertFalse(row["loaded_all"])
                 self.assertEqual(row["exit"], 124)
@@ -263,7 +340,7 @@ class UpstreamReports(unittest.TestCase):
         batch = dict(paths=["a.rb"], exit=0)
         row = dict(gem="rbs", mode="link", files=2, summarized_files=2,
                    batches=[batch, batch], exit=0)
-        with self.assertRaisesRegex(ValueError, "duplicate RBS"):
+        with self.assertRaisesRegex(ValueError, "duplicate suite"):
             audit_run(row, "BATCH a.rb\nBATCH a.rb\n", "test/*")
 
     def test_native_bindings_share_one_origin(self):

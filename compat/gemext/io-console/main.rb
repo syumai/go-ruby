@@ -1,6 +1,6 @@
 require "io/console"
 require "io/console/size"
-raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("io-console") == "0.9.6"
+raise unless RUBY_PLATFORM == "wasm64-wasi" && GRUBY_NATIVE_GEMS.fetch("io-console") == "0.9.6"
 raise unless IO.instance_method(:goto).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 class TerminalProbe < IO
   attr_reader :output

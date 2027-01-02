@@ -213,6 +213,11 @@ native method. Keep the `.buildlog`, `.link.log`, `.load.log` and `.json`
 files together. A failing suite can pass this consistency check. Use
 `--audit --compare --compare-cases PREVIOUS` to also check for regressions.
 
+Use `--unresolved cases.csv` to run the audit and export one row per
+non-passing case and mode. This requires verbose Minitest diagnostics.
+The export fails if names are duplicated or status totals disagree with
+the summary. It preserves the first diagnostic line from each report.
+
 `python3 -B compat/gem_report.py --compare` checks each
 mode against the [reviewed counts](../docs/rails-c-extensions.md). It flags
 missing results, newly incomplete suites, abnormal exits, fewer tests or
@@ -255,6 +260,17 @@ To reproduce Minitest ordering in both modes, use the seed printed in the
 log, for example `python3 -B compat/gem_suites.py --seed 60866 sqlite3`.
 This option applies to sqlite3, bootsnap and nokogiri. It changes execution
 order only. The runner records the requested seed in each applicable report.
+
+On Memory64, sqlite3 exercises seven cases that allocate strings larger
+than INT_MAX. To isolate each file in a fresh VM, use a reactor built with
+a 3 GiB ceiling and run
+`python3 -B compat/gem_suites.py --sqlite3-files --max-memory 3221225472 --guest-fork --seed 60866 --parallel-modes --timeout 4500 sqlite3`.
+This partitions the complete pinned file list. Each child receives the
+same seed. Keep the original single-VM logs in another directory for
+comparison. Use `python3 -B compat/gem_report.py --platform wasm64-wasi --compare-cases PREVIOUS`
+on the full report directory to check the platform of every VM and
+compare the individual sqlite3 case names and outcomes. A single-VM
+allocation failure remains a separate result.
 
 Per-mode logs, build logs and per-gem JSON reports are in `bin/gemtests`.
 The reports record suite-level native loading. Individual calls can still use

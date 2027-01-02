@@ -1,5 +1,6 @@
 """Print the checklist for one set of compat/gem_suites.py reports."""
 import argparse
+import csv
 import json
 import re
 from pathlib import Path
@@ -57,28 +58,30 @@ def checklist(directory):
         yield f"| [{'x' if done else ' '}] {gem} {version} | {link} | {load} |"
 
 
-def audit_run(row, text, pattern):
+def audit_run(row, text, pattern, platform=None):
     """Reconcile each native VM's raw output with the stored report."""
     gem = row["gem"]
     if "error" in row or abnormal_exit(row):
         raise ValueError("incomplete run or abnormal exit")
-    if gem == "rbs":
+    if gem == "rbs" or (gem == "sqlite3" and "batches" in row):
         batches = row.get("batches", [])
         paths = [p for batch in batches for p in batch["paths"]]
         chunks = re.split(r"^BATCH ", text, flags=re.M)[1:]
         if (len(paths) != row["files"] or len(set(paths)) != len(paths)
                 or row.get("summarized_files") != len(paths) or len(chunks) != len(batches)):
-            raise ValueError("incomplete or duplicate RBS batches")
+            raise ValueError("incomplete or duplicate suite batches")
         for batch, chunk in zip(batches, chunks):
             names, _, output = chunk.partition("\n")
             if names != " ".join(batch["paths"]):
-                raise ValueError("RBS batch paths disagree")
-            audit_vm(row, batch, output, pattern, len(batch["paths"]))
+                raise ValueError("suite batch paths disagree")
+            audit_vm(row, batch, output, pattern, len(batch["paths"]), platform)
         for key in ("tests", "assertions", "failures", "errors", "pending", "skipped"):
+            if key == "pending" and gem == "sqlite3":
+                continue
             if sum(b[key] for b in batches) != row.get(key):
-                raise ValueError(f"RBS {key} total disagrees")
+                raise ValueError(f"{gem} {key} total disagrees")
     else:
-        audit_vm(row, row, text, pattern, row["files"])
+        audit_vm(row, row, text, pattern, row["files"], platform)
     if not row.get("native") or not row.get("loaded_all") or row.get("passed") != passed(row):
         raise ValueError("invalid suite status")
     if gem == "sqlite3":
@@ -93,7 +96,9 @@ def audit_run(row, text, pattern):
         raise ValueError("missing native TLS evidence")
 
 
-def audit_vm(row, vm, text, pattern, count):
+def audit_vm(row, vm, text, pattern, count, platform=None):
+    if platform and re.findall(r"^UPSTREAM_PLATFORM (.*)$", text, re.M) != [platform]:
+        raise ValueError(f"expected exactly one VM platform marker for {platform}")
     gem, mode = row["gem"], row["mode"]
     marker = f'UPSTREAM {gem} {row["version"]} {mode} {count} '
     if (not vm.get("native") or not vm.get("loaded_all") or "error" in vm
@@ -105,7 +110,7 @@ def audit_vm(row, vm, text, pattern, count):
         raise ValueError("test summary disagrees with report")
 
 
-def audit(directory):
+def audit(directory, platform=None):
     for gem, _, modes in read_reports(directory):
         try:
             build = (directory / f"{gem}.buildlog").read_text(errors="replace")
@@ -121,7 +126,7 @@ def audit(directory):
         for mode in ("link", "load"):
             try:
                 text = (directory / f"{gem}.{mode}.log").read_text(errors="replace")
-                audit_run(modes[mode], text, RELEASES[gem][2])
+                audit_run(modes[mode], text, RELEASES[gem][2], platform)
             except (OSError, ValueError, KeyError) as error:
                 yield f"{gem} {mode}: {error}"
 
@@ -255,6 +260,52 @@ def rspec_problems(text, row):
     return cases
 
 
+def unresolved_cases(gem, text, row):
+    """Require one named diagnostic per non-passing result, including skips."""
+    cases = {}
+    if gem in ("sqlite3", "bootsnap", "nokogiri"):
+        for match in re.finditer(r"^ *\d+\) (Skipped|Error|Failure):\n(.+)\n(.+)", text, re.M):
+            name = match[2].split(" [/test/")[0].removesuffix(":")
+            if name in cases:
+                raise ValueError(f"duplicate example {name}")
+            cases[name] = (match[1], match[3].strip())
+    elif RELEASES[gem][2].startswith("spec/"):
+        for name, status in rspec_problems(text, row).items():
+            detail = re.search(r"^  +\d+\) " + re.escape(name) + r"\n(.+)", text, re.M)
+            cases[name] = (status, detail[1].strip(" #") if detail else "")
+    else:
+        lines = text.splitlines()
+        for name, status in unit_problems(text, row).items():
+            prefix = status + ": "
+            suffix = "[" + name + "]"
+            message = next(line[len(prefix):] for line in lines if line.startswith(prefix)
+                           and (line.endswith(suffix) or line[len(prefix):].startswith(name + ":")))
+            cases[name] = (status, message.removesuffix(suffix).removeprefix(name + ":").strip())
+    keys = {"Failure": "failures", "Error": "errors", "Skipped": "skipped",
+            "Omission": "skipped", "Pending": "pending"}
+    totals = dict.fromkeys(keys.values(), 0)
+    for status, reason in cases.values():
+        if not reason:
+            raise ValueError(f"missing {status} diagnostic")
+        totals[keys[status]] += 1
+    if not row.get("tests") or any(row.get(k, 0) != n for k, n in totals.items()):
+        raise ValueError(f"incomplete diagnostics for {gem}: {totals}")
+    return cases
+
+
+def export_unresolved(directory, output):
+    rows = []
+    for gem, _, modes in read_reports(directory):
+        for mode in ("link", "load"):
+            log = (directory / f"{gem}.{mode}.log").read_text(errors="replace")
+            cases = unresolved_cases(gem, log, modes[mode])
+            rows.extend((gem, mode, name, *cases[name]) for name in sorted(cases))
+    with output.open("w", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(("gem", "mode", "case", "status", "reason"))
+        writer.writerows(rows)
+
+
 def case_regressions(directory, previous):
     verbose = ("bootsnap", "openssl")
 
@@ -314,15 +365,21 @@ if __name__ == "__main__":
     parser.add_argument("--compare", action="store_true", help="check for regressions against the published table")
     parser.add_argument("--compare-cases", type=Path, metavar="PREVIOUS",
                         help="compare verbose results and named problems across upstream suites")
+    parser.add_argument("--platform", choices=("wasm32-wasi", "wasm64-wasi"),
+                        help="audit every VM, including each RBS batch, against this guest platform")
+    parser.add_argument("--unresolved", type=Path, metavar="CSV",
+                        help="audit all modes and export named non-passing cases and reasons")
     args = parser.parse_args()
     print("\n".join(checklist(args.directory)))
     problems = []
     if args.compare:
         path = Path(__file__).resolve().parents[1] / "docs/rails-c-extensions.md"
         problems = list(regressions(args.directory, path.read_text()))
-    if args.audit:
-        problems.extend(audit(args.directory))
+    if args.audit or args.platform or args.unresolved:
+        problems.extend(audit(args.directory, args.platform))
     if args.compare_cases:
         problems.extend(case_regressions(args.directory, args.compare_cases))
     if problems:
         raise SystemExit("\n".join(problems))
+    if args.unresolved:
+        export_unresolved(args.directory, args.unresolved)

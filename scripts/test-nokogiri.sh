@@ -8,7 +8,7 @@ gruby="$PWD/bin/gruby"
 for mode in link load; do
   GRUBYNATIVE=$mode "$gruby" build -root compat/gemext/nokogiri -ext "$tmp/noko.grubyext" -o "$tmp/test"
   GRUBY_GUEST_FORK=1 PATH="$tmp" "$tmp/test" > "$tmp/result"
-  grep -Fx "ok wasm32-wasi $mode nokogiri 1.20.0 readers" "$tmp/result"
+  grep -Fx "ok wasm64-wasi $mode nokogiri 1.20.0 readers" "$tmp/result"
   "$tmp/test" licenses -strict > "$tmp/notices"
   grep -q 'libxml2 2.13.9 (document and schema engines)' "$tmp/notices"
   grep -q 'libxslt and libexslt 1.1.43' "$tmp/notices"

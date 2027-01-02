@@ -1,4 +1,4 @@
-raise "host interpreter" unless RUBY_PLATFORM == "wasm32-wasi"
+raise "host interpreter" unless RUBY_PLATFORM == "wasm64-wasi"
 raise "unexpected mode" unless %w[link load].include?(GRUBY_NATIVE_MODE)
 
 def check(name, method)

@@ -339,7 +339,7 @@ func TestGuestAccount(t *testing.T) {
  raise unless Etc.getpwent == account && Etc.getpwent.nil?
  Etc.endpwent
  raise unless Etc.getpwent == account
- raise unless Etc.uname[:machine] == "wasm32" && Etc.confstr(Etc::CS_PATH).include?("/usr/local/bin")
+ raise unless Etc.uname[:machine] == "wasm64" && Etc.confstr(Etc::CS_PATH).include?("/usr/local/bin")
  begin
    Dir.home("nonexistent")
    raise "accepted an unknown user"

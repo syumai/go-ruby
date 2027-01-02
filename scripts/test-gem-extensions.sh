@@ -21,7 +21,7 @@ for mode in link load; do
   GRUBYNATIVE=$mode "$gruby" test -c -ext "$tmp/gems.grubyext" -o "$tmp/checks"
   PATH="$tmp" "$tmp/checks" > "$tmp/results"
   cat "$tmp/results"
-  awk -v mode="$mode" '/^    [a-z]/ {gsub(/[()]/,"",$2); print "ok wasm32-wasi",mode,$1,$2}' Gemfile.lock | LC_ALL=C sort > "$tmp/expected"
+  awk -v mode="$mode" '/^    [a-z]/ {gsub(/[()]/,"",$2); print "ok wasm64-wasi",mode,$1,$2}' Gemfile.lock | LC_ALL=C sort > "$tmp/expected"
   grep "^ok " "$tmp/results" | LC_ALL=C sort > "$tmp/actual"
   diff -u "$tmp/expected" "$tmp/actual"
   "$tmp/checks" licenses -strict > "$tmp/notices"

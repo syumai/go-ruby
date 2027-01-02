@@ -1,0 +1,83 @@
+gem,mode,case,status,reason
+openssl,link,test_aes_gcm(OpenSSL::TestCipher),Error,OpenSSL::Cipher::CipherError: OpenSSL::Cipher::CipherError
+openssl,link,test_fips_mode_get_is_true_on_fips_mode_enabled(OpenSSL::TestFIPS),Omission,Only for FIPS mode environment
+openssl,link,test_fips_mode_get_with_fips_mode_set(OpenSSL::TestFIPS),Omission,Only for FIPS mode environment
+openssl,link,test_keylog_cb(OpenSSL::TestSSL),Error,NoMethodError: undefined method 'keylog_cb=' for an instance of OpenSSL::SSL::SSLContext
+openssl,load,test_aes_gcm(OpenSSL::TestCipher),Error,OpenSSL::Cipher::CipherError: OpenSSL::Cipher::CipherError
+openssl,load,test_fips_mode_get_is_true_on_fips_mode_enabled(OpenSSL::TestFIPS),Omission,Only for FIPS mode environment
+openssl,load,test_fips_mode_get_with_fips_mode_set(OpenSSL::TestFIPS),Omission,Only for FIPS mode environment
+openssl,load,test_keylog_cb(OpenSSL::TestSSL),Error,NoMethodError: undefined method 'keylog_cb=' for an instance of OpenSSL::SSL::SSLContext
+rbs,link,test_aes_gcm(OpenSSLCipherTest),Error,OpenSSL::Cipher::CipherError: OpenSSL::Cipher::CipherError
+rbs,link,test_for_yield(RBS::RuntimePrototypeTest),Omission,Ruby 3.4 uses Prism and needs migration
+rbs,link,test_install(GemSingletonTest),Omission,due to side-effect
+rbs,link,test_keylog_cb(OpenSSLSSLSSLContextTest),Error,NoMethodError: undefined method 'keylog_cb' for an instance of OpenSSL::SSL::SSLContext
+rbs,link,test_lex(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,link,test_loaded_specs(GemSingletonTest),Omission,due to Bundler::StubSpecification returns
+rbs,link,test_max_compile_time_ns(RubyVM::YJITSingletonTest),Omission,YJIT is not available
+rbs,link,test_max_compile_time_ns=(RubyVM::YJITSingletonTest),Omission,YJIT is not available
+rbs,link,test_parse_error_raises_parsing_error(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,link,test_parse_method_type(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,link,test_parse_signature_structure(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,link,test_parse_type(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,link,test_parse_type_params(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,link,test_parses_every_bundled_signature(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,link,test_total_compile_time_ns(RubyVM::YJITSingletonTest),Omission,YJIT is not available
+rbs,link,test_userinfo=(URIGenericInstanceTest),Omission,"userinfo= returns an array, but we want String?"
+rbs,load,test_aes_gcm(OpenSSLCipherTest),Error,OpenSSL::Cipher::CipherError: OpenSSL::Cipher::CipherError
+rbs,load,test_for_yield(RBS::RuntimePrototypeTest),Omission,Ruby 3.4 uses Prism and needs migration
+rbs,load,test_install(GemSingletonTest),Omission,due to side-effect
+rbs,load,test_keylog_cb(OpenSSLSSLSSLContextTest),Error,NoMethodError: undefined method 'keylog_cb' for an instance of OpenSSL::SSL::SSLContext
+rbs,load,test_lex(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,load,test_loaded_specs(GemSingletonTest),Omission,due to Bundler::StubSpecification returns
+rbs,load,test_max_compile_time_ns(RubyVM::YJITSingletonTest),Omission,YJIT is not available
+rbs,load,test_max_compile_time_ns=(RubyVM::YJITSingletonTest),Omission,YJIT is not available
+rbs,load,test_parse_error_raises_parsing_error(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,load,test_parse_method_type(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,load,test_parse_signature_structure(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,load,test_parse_type(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,load,test_parse_type_params(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,load,test_parses_every_bundled_signature(RBS::WASM::JRubyParserTest),Omission,Only runs on the JRuby/WebAssembly parser
+rbs,load,test_total_compile_time_ns(RubyVM::YJITSingletonTest),Omission,YJIT is not available
+rbs,load,test_userinfo=(URIGenericInstanceTest),Omission,"userinfo= returns an array, but we want String?"
+msgpack,link,MessagePack with other things raises an error on #unpack with garbage,Pending,but nothing was raised. why?
+msgpack,load,MessagePack with other things raises an error on #unpack with garbage,Pending,but nothing was raised. why?
+nio4r,link,UDPSocket behaves like an NIO selectable does not select unwritable objects,Pending,come up with a UDPSocket that's blocked on writing
+nio4r,load,UDPSocket behaves like an NIO selectable does not select unwritable objects,Pending,come up with a UDPSocket that's blocked on writing
+bootsnap,link,Bootsnap::YJITCompileCacheTest#test_cache_is_reused_when_yjit_is_toggled,Skipped,YJIT unavailable
+bootsnap,load,Bootsnap::YJITCompileCacheTest#test_cache_is_reused_when_yjit_is_toggled,Skipped,YJIT unavailable
+nokogiri,link,Nokogiri::CSS::integration tests::Nokogiri::XML::Document#test_0040_selects attribute names that are not XPath names,Skipped,XML does not allow these attribute names
+nokogiri,link,Nokogiri::HTML4::TestDocumentFragment::Nokogiri::HTML4::DocumentFragment#test_malformed_html5_fragment_serializes_like_gumbo,Skipped,pending libxml2 does not serialize HTML5 like gumbo (yet) [/test/html4/test_document_fragment.rb:240:in 'test_malformed_html5_fragment_serializes_like_gumbo']
+nokogiri,link,Nokogiri::XML::TestXPath#test_slow_jruby_xpath,Skipped,testing against an absolute time is brittle. help make this better! see https://github.com/sparklemotion/nokogiri/issues/741
+nokogiri,link,Nokogiri::XML::XPathContext::Xalan DTM manager#test_0001_evaluates XPath and XSLT when Xalan is loaded by a parent of the JRuby class loader,Skipped,this test should only run with jruby
+nokogiri,link,Nokogiri::XML::XPathContext::Xalan DTM manager#test_0002_does not set the JVM-wide system property,Skipped,this test should only run with jruby
+nokogiri,link,Nokogiri::XML::XPathContext::Xalan DTM manager#test_0003_uses XalanDTMManagerPatch,Skipped,this test should only run with jruby
+nokogiri,link,Nokogiri::XSLT::TestCustomFunctions#test_global_function_jruby_not_impl,Skipped,only testing not-impl on java
+nokogiri,link,Nokogiri::XSLT::TestExceptionHandling#test_java_exception_handling,Skipped,This test is for Java only
+nokogiri,link,TestHtml5Encoding#test_inner_html_encoded_replacement,Skipped,replacement not supported
+nokogiri,link,TestHtml5Encoding#test_parse_encoded_replacement,Skipped,replacement not supported
+nokogiri,link,TestHtml5Encoding#test_parse_encoded_replacement_with_encoding,Skipped,replacement not supported
+nokogiri,link,TestHtml5Encoding#test_roundtrip_through_ISO-2022-JP,Skipped,https://bugs.ruby-lang.org/issues/15033
+nokogiri,link,TestHtml5Encoding#test_roundtrip_through_ISO-2022-JP_with_encoding,Skipped,https://bugs.ruby-lang.org/issues/15033
+nokogiri,link,TestHtml5Encoding#test_roundtrip_through_replacement,Skipped,replacement not supported
+nokogiri,link,TestHtml5Encoding#test_roundtrip_through_replacement_with_encoding,Skipped,replacement not supported
+nokogiri,link,TestVersionInfo::RequireNokogiri#test_version_info_for_xerces_and_nekohtml,Skipped,xerces/nekohtml is only used for JRuby
+nokogiri,link,TestVersionInfo::RequireVersionFileOnly#test_version_info_for_xerces_and_nekohtml,Skipped,xerces/nekohtml is only used for JRuby
+nokogiri,load,Nokogiri::CSS::integration tests::Nokogiri::XML::Document#test_0040_selects attribute names that are not XPath names,Skipped,XML does not allow these attribute names
+nokogiri,load,Nokogiri::HTML4::TestDocumentFragment::Nokogiri::HTML4::DocumentFragment#test_malformed_html5_fragment_serializes_like_gumbo,Skipped,pending libxml2 does not serialize HTML5 like gumbo (yet) [/test/html4/test_document_fragment.rb:240:in 'test_malformed_html5_fragment_serializes_like_gumbo']
+nokogiri,load,Nokogiri::XML::TestXPath#test_slow_jruby_xpath,Skipped,testing against an absolute time is brittle. help make this better! see https://github.com/sparklemotion/nokogiri/issues/741
+nokogiri,load,Nokogiri::XML::XPathContext::Xalan DTM manager#test_0001_evaluates XPath and XSLT when Xalan is loaded by a parent of the JRuby class loader,Skipped,this test should only run with jruby
+nokogiri,load,Nokogiri::XML::XPathContext::Xalan DTM manager#test_0002_does not set the JVM-wide system property,Skipped,this test should only run with jruby
+nokogiri,load,Nokogiri::XML::XPathContext::Xalan DTM manager#test_0003_uses XalanDTMManagerPatch,Skipped,this test should only run with jruby
+nokogiri,load,Nokogiri::XSLT::TestCustomFunctions#test_global_function_jruby_not_impl,Skipped,only testing not-impl on java
+nokogiri,load,Nokogiri::XSLT::TestExceptionHandling#test_java_exception_handling,Skipped,This test is for Java only
+nokogiri,load,TestHtml5Encoding#test_inner_html_encoded_replacement,Skipped,replacement not supported
+nokogiri,load,TestHtml5Encoding#test_parse_encoded_replacement,Skipped,replacement not supported
+nokogiri,load,TestHtml5Encoding#test_parse_encoded_replacement_with_encoding,Skipped,replacement not supported
+nokogiri,load,TestHtml5Encoding#test_roundtrip_through_ISO-2022-JP,Skipped,https://bugs.ruby-lang.org/issues/15033
+nokogiri,load,TestHtml5Encoding#test_roundtrip_through_ISO-2022-JP_with_encoding,Skipped,https://bugs.ruby-lang.org/issues/15033
+nokogiri,load,TestHtml5Encoding#test_roundtrip_through_replacement,Skipped,replacement not supported
+nokogiri,load,TestHtml5Encoding#test_roundtrip_through_replacement_with_encoding,Skipped,replacement not supported
+nokogiri,load,TestVersionInfo::RequireNokogiri#test_version_info_for_xerces_and_nekohtml,Skipped,xerces/nekohtml is only used for JRuby
+nokogiri,load,TestVersionInfo::RequireVersionFileOnly#test_version_info_for_xerces_and_nekohtml,Skipped,xerces/nekohtml is only used for JRuby
+sqlite3,link,SQLite3::TestSQLite3#test_non_main_ractor_cannot_open_a_database_unless_ractor_safe,Skipped,Requires a build that is not Ractor-safe
+sqlite3,load,SQLite3::TestSQLite3#test_non_main_ractor_cannot_open_a_database_unless_ractor_safe,Skipped,Requires a build that is not Ractor-safe

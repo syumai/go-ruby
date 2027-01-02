@@ -1,5 +1,5 @@
 require "sqlite3"
-raise unless RUBY_PLATFORM == "wasm32-wasi" && GRUBY_NATIVE_GEMS.fetch("sqlite3") == "2.12.0"
+raise unless RUBY_PLATFORM == "wasm64-wasi" && GRUBY_NATIVE_GEMS.fetch("sqlite3") == "2.12.0"
 %w[open packaged_version prepare step bind receive supply errmsg errcode_ enable_load_extension load_extension_internal set_busy_timeout backup_init register_function register_collation callback_step callback_batch authorized_prepare].each do |op|
   raise op unless SQLite3::NativeMemory.method(op).source_location&.first&.match?(%r{/gruby_entry_[a-f0-9]{64}\.rb$})
 end
